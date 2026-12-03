@@ -312,7 +312,7 @@ export function SubsidyForm({ categories, triggerButton }: Props) {
                             selected={field.value}
                             onSelect={field.onChange}
                             locale={ja}
-                            initialFocus
+                            autoFocus
                           />
                         </PopoverContent>
                       </Popover>

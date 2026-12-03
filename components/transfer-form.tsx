@@ -158,7 +158,7 @@ function TransferFormInner({
                         date > new Date() || date < new Date("1900-01-01")
                       }
                       locale={ja}
-                      initialFocus
+                      autoFocus
                     />
                   </PopoverContent>
                 </Popover>

@@ -186,7 +186,7 @@ export function ItemsEditDialog({
                             onEditFormChange({ ...editForm, date: date ?? undefined })
                           }
                           locale={ja}
-                          initialFocus
+                          autoFocus
                         />
                       </PopoverContent>
                     </Popover>
