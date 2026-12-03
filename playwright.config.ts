@@ -3,6 +3,8 @@ import { defineConfig, devices } from "@playwright/test";
 // Override when port 3000 is taken by another local dev server.
 const PORT = process.env.E2E_PORT ?? "3000";
 
+const RESPONSIVE_SPEC = /responsive\.spec\.ts$/;
+
 export default defineConfig({
   testDir: "./e2e",
   globalSetup: "./e2e/global-setup.ts",
@@ -16,10 +18,26 @@ export default defineConfig({
     trace: "on-first-retry",
     screenshot: "only-on-failure",
   },
+  // Functional specs run on desktop only to keep CI time flat; the responsive
+  // spec is the only one that runs on every device class. Only Chromium is
+  // installed in CI, so the iPad descriptor is forced onto Chromium.
+  // Keep "desktop" first: global-setup reads config.projects[0].use.baseURL.
   projects: [
     {
-      name: "chromium",
+      name: "desktop",
       use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 1000 } },
+    },
+    {
+      // 810px wide: at or above the md (768px) breakpoint, so the sidebar layout.
+      name: "tablet",
+      testMatch: RESPONSIVE_SPEC,
+      use: { ...devices["iPad (gen 7)"], defaultBrowserType: "chromium" },
+    },
+    {
+      // 412px wide: below md, so the hamburger menu and bottom navigation.
+      name: "mobile",
+      testMatch: RESPONSIVE_SPEC,
+      use: { ...devices["Pixel 7"] },
     },
   ],
   webServer: {
