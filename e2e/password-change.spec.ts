@@ -108,11 +108,17 @@ test("an expired temporary password cannot log in and an expiring session is sig
       app_metadata: { temp_password_expires_at: PAST },
     });
     if (expired.error) throw expired.error;
+    // A sibling request can observe signOut and overwrite its expiry redirect.
+    await Promise.all(Array.from({ length: 4 }, () => page.evaluate(async () => {
+      const response = await fetch("/settings");
+      return response.status;
+    })));
     await page.reload();
     await expect(page).toHaveURL("/login?reason=temp_password_expired");
     await expect(page.getByRole("alert").filter({ hasText: EXPIRED_MESSAGE })).toBeVisible();
     await page.goto("/");
-    await expect(page).toHaveURL("/login");
+    await expect(page).toHaveURL("/login?reason=temp_password_expired");
+    await expect(page.getByRole("alert").filter({ hasText: EXPIRED_MESSAGE })).toBeVisible();
   } finally {
     await context.close();
     await retireThrowaway(member.userId);

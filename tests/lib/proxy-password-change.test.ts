@@ -74,11 +74,18 @@ describe("proxy forced password change", () => {
     expect(locationOf(response)).toBe("/login?reason=temp_password_expired");
   });
 
-  it("renders /login for an expired user instead of looping", async () => {
+  it("redirects an expired user on /login to the reason URL instead of looping", async () => {
     signedIn({ must_change_password: true, temp_password_expires_at: PAST });
     const response = await proxy(request("/login"));
     expect(signOut).toHaveBeenCalledTimes(1);
-    expect(response.headers.get("location")).toBeNull();
+    expect(locationOf(response)).toBe("/login?reason=temp_password_expired");
+  });
+
+  it("preserves the expiry reason for an unauthenticated follow-up request", async () => {
+    signedIn(null);
+    const response = await proxy(request("/settings", { temp_password_expired_notice: "1" }));
+    expect(signOut).not.toHaveBeenCalled();
+    expect(locationOf(response)).toBe("/login?reason=temp_password_expired");
   });
 
   it("answers 401 for API calls of an expired user", async () => {

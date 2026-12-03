@@ -8,6 +8,8 @@ import {
 } from "@/lib/password-policy";
 
 const PUBLIC_PATHS = ["/login", "/api", "/_next", "/favicon.ico"];
+const EXPIRED_PASSWORD_NOTICE_COOKIE = "temp_password_expired_notice";
+const EXPIRED_PASSWORD_NOTICE_SECONDS = 30;
 const STATIC_EXTENSIONS =
   /\.(svg|png|jpg|jpeg|gif|webp|ico|css|js|woff|woff2|ttf|eot)$/;
 
@@ -43,6 +45,19 @@ function clearAuthCookies(request: NextRequest, response: NextResponse): void {
     .getAll()
     .filter(({ name }) => name.startsWith("sb-") && name.includes("-auth-token"))
     .forEach(({ name }) => response.cookies.delete(name));
+}
+
+function markExpiredPasswordNotice(
+  request: NextRequest,
+  response: NextResponse,
+): void {
+  response.cookies.set(EXPIRED_PASSWORD_NOTICE_COOKIE, "1", {
+    httpOnly: true,
+    maxAge: EXPIRED_PASSWORD_NOTICE_SECONDS,
+    path: "/",
+    sameSite: "lax",
+    secure: request.nextUrl.protocol === "https:",
+  });
 }
 
 function redirectTo(
@@ -107,14 +122,49 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
       console.error("[proxy] signOut for expired password failed:", signOutError);
       clearAuthCookies(request, response);
     }
+    // 並行リクエストが signOut 後に届いても、期限切れ理由をログイン画面に残す
+    markExpiredPasswordNotice(request, response);
     if (matchesPath(pathname, "/api")) {
       return withAuthCookies(
         NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
         response,
       );
     }
-    // signOut に失敗してもリダイレクトが循環しないよう、/login はそのまま表示する
-    if (pathname === "/login") return response;
+    if (
+      pathname === "/login" &&
+      request.nextUrl.searchParams.get("reason") === TEMP_PASSWORD_EXPIRED_REASON
+    ) {
+      return response;
+    }
+    return redirectTo(
+      request,
+      "/login",
+      response,
+      `?reason=${TEMP_PASSWORD_EXPIRED_REASON}`,
+    );
+  }
+
+  const hasExpiredPasswordNotice =
+    request.cookies.get(EXPIRED_PASSWORD_NOTICE_COOKIE)?.value === "1";
+
+  if (user && hasExpiredPasswordNotice) {
+    response.cookies.set(EXPIRED_PASSWORD_NOTICE_COOKIE, "", {
+      expires: new Date(0),
+      httpOnly: true,
+      maxAge: 0,
+      path: "/",
+      sameSite: "lax",
+      secure: request.nextUrl.protocol === "https:",
+    });
+  }
+
+  if (
+    !user &&
+    hasExpiredPasswordNotice &&
+    pathname === "/login" &&
+    request.method === "GET" &&
+    request.nextUrl.searchParams.get("reason") !== TEMP_PASSWORD_EXPIRED_REASON
+  ) {
     return redirectTo(
       request,
       "/login",
@@ -144,7 +194,12 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
   }
 
   if (!user && !isPublicPath(pathname)) {
-    return redirectTo(request, "/login", response);
+    return redirectTo(
+      request,
+      "/login",
+      response,
+      hasExpiredPasswordNotice ? `?reason=${TEMP_PASSWORD_EXPIRED_REASON}` : "",
+    );
   }
 
   return response;
