@@ -133,7 +133,11 @@ enable_refresh_token_rotation = true
 # Requires enable_refresh_token_rotation = true.
 refresh_token_reuse_interval = 10
 # Allow/disallow new user signups to your project.
-enable_signup = true
+# Public signup stays disabled: members are created only via the service-role
+# `auth.admin.createUser`, which this setting does not block. Production and
+# staging must match (dashboard: Authentication > Sign In / Providers >
+# "Allow new users to sign up"). See GHSA-ghc7-fwxr-3cwm.
+enable_signup = false
 # Allow/disallow anonymous sign-ins to your project.
 enable_anonymous_sign_ins = false
 # Allow/disallow testing manual linking of accounts
