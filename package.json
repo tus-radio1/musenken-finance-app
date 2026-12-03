@@ -55,7 +55,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
-    "@supabase/mcp-server-supabase": "^0.5.10",
+    "@supabase/mcp-server-supabase": "^0.21.0",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^22",
     "@types/react": "^19",
