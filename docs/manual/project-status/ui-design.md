@@ -32,7 +32,7 @@
 | 5 | コンテンツ幅 | `max-w-7xl`（ホーム・経費・支援金・出納帳・支援金管理）、`max-w-6xl`（部員情報・部員管理）、`max-w-5xl`（予算）、`max-w-2xl`（設定）が混在している | `grep -rnoE "max-w-(2xl\|…\|7xl)" app --include=page.tsx` | 低〜中 |
 | 6 | ページ見出し | 多くのページは `<h1 className="text-2xl font-bold tracking-tight">`。支援金管理は `<h2>`、部員情報・部員管理は h1 が無く `CardTitle` で代用、出納帳は h1 の中に `Select` を埋め込んでいる | `subsidies/manage/page.tsx:69`, `members/page.tsx:76-81`, `members/manage/page.tsx:152-157`, `components/ledger-view.tsx:328-341` | 中（見出し構造と a11y） |
 | 7 | 縦方向の間隔 | ページ直下の `space-y-8`（ホーム・予算・出納帳）と `space-y-6`（経費・支援金・設定・支援金管理）が混在している | `page.tsx:141`, `budget/page.tsx:213`, `applications/page.tsx:80` | 低 |
-| 8 | 権限エラー表示 | 予算は `Card`、部員管理は赤い `h1`、支援金管理は `text-destructive` の `p`。同じ「権限なし」が 3 通りの見た目になっている | `budget/page.tsx:119-133`, `members/manage/page.tsx:82-95`, `subsidies/manage/page.tsx:55-63` | 中 |
+| 8 | 権限エラー表示 | 予算は `Card`、部員管理は赤い `h1`、支援金管理は `text-destructive` の `p`。同じ「権限なし」が 3 通りの見た目になっている | `budget/page.tsx:119-133`, `members/manage/page.tsx:92-106`, `subsidies/manage/page.tsx:55-63` | 中 |
 | 9 | エラー表示 | ホームだけ英語の生メッセージ `Error loading data: {error.message}` を `text-red-500` で出す（DB のエラー文言がそのまま画面に出る） | `app/(authenticated)/page.tsx:131-137` | 中（文言と情報露出） |
 | 10 | エラー境界 | `error.tsx` が 7 つあり、文言以外はほぼ同じ内容のコピペ | `app/error.tsx`, `app/(authenticated)/{admin,applications,budget,ledger,members,subsidies}/error.tsx` | 低（保守性） |
 | 11 | ローディング | 各ページの `loading.tsx` は `PageLoadingShell` を使うが、`app/loading.tsx` は同じ構造を手書きしている。`(authenticated)/loading.tsx` が無いので、ホームのスケルトンはサイドバーの外側（ルートレイアウト直下）で描画される | `app/loading.tsx:1-34`, `components/page-loading.tsx:16-27` | 低〜中 |
@@ -95,7 +95,7 @@
 ### レスポンシブ
 
 - **ブレークポイントが 2 段**: ナビゲーションは `md`（768px）で切り替わり（`components/app-sidebar.tsx:21`, `components/mobile-bottom-nav.tsx:18`）、一覧の表とカードは `xl`（1280px）で切り替わります（`components/applications-table.tsx:209,332`, `components/ledger/ledger-desktop-table.tsx:109`）。768〜1279px ではデスクトップのサイドバーとモバイル用カードが同時に出ます。意図的な設計なら問題ありませんが、意図であることを明文化しておくべきです。
-- **部員一覧はカード表示が無い**: `members-table` と `manage-members-client` は表だけで、狭い画面では横スクロールになります（`app/(authenticated)/members/manage/_components/manage-members-client.tsx:375`）。
+- **部員一覧はカード表示が無い**: `members-table` と `manage-members-client` は表だけで、狭い画面では横スクロールになります（`app/(authenticated)/members/manage/_components/manage-members-client.tsx:421`）。
 - **モバイル余白の決め打ち**: ハンバーガーボタンとボトムナビの高さを、各ページの `pt-16` / `pb-20` で避けています（上表 #4）。ボトムナビの高さ（`h-14`）を変えると全ページの修正が必要になります。
 - **`h-screen`**: 認証後レイアウトは `h-screen` を使っています（`app/(authenticated)/layout.tsx:14`）。iOS Safari ではアドレスバーの分だけ下端が隠れることがあるので、`h-dvh` を推奨します。
 - **フォームの二重描画**: 経費・支援金ページは、同じフォームダイアログを `hidden md:block` と `md:hidden` で 2 つ描画しています（`app/(authenticated)/applications/page.tsx:90-92,136-138`, `app/(authenticated)/subsidies/page.tsx:148-150,241-243`）。見た目には 1 つでも DOM と状態は 2 つあります。

@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { loginAction } from "@/app/login/actions";
 
-const { ipCheck, accountCheck, signIn, createClient, getClientIp } = vi.hoisted(() => ({
-  ipCheck: vi.fn(), accountCheck: vi.fn(), signIn: vi.fn(), createClient: vi.fn(), getClientIp: vi.fn(),
+const { ipCheck, accountCheck, signIn, signOut, createClient, getClientIp } = vi.hoisted(() => ({
+  ipCheck: vi.fn(), accountCheck: vi.fn(), signIn: vi.fn(), signOut: vi.fn(), createClient: vi.fn(), getClientIp: vi.fn(),
 }));
 vi.mock("@/lib/rate-limit", () => ({
   loginRateLimiter: { check: ipCheck }, loginAccountRateLimiter: { check: accountCheck },
@@ -16,8 +16,9 @@ beforeEach(() => {
   ipCheck.mockResolvedValue(allowed);
   accountCheck.mockResolvedValue(allowed);
   getClientIp.mockResolvedValue("203.0.113.1");
-  createClient.mockResolvedValue({ auth: { signInWithPassword: signIn } });
+  createClient.mockResolvedValue({ auth: { signInWithPassword: signIn, signOut } });
   signIn.mockResolvedValue({ error: null });
+  signOut.mockResolvedValue({ error: null });
 });
 
 describe("loginAction rate limits", () => {
@@ -49,5 +50,44 @@ describe("loginAction rate limits", () => {
     expect(await loginAction(studentNumber, password)).toHaveProperty("error");
     expect(ipCheck).not.toHaveBeenCalled();
     expect(accountCheck).not.toHaveBeenCalled();
+  });
+});
+
+describe("loginAction temporary password expiry", () => {
+  const EXPIRED_ERROR =
+    "初期パスワードの有効期限が切れています。部員管理の権限者にパスワードの再発行を依頼してください。";
+  const signedInWith = (appMetadata: Record<string, unknown>) => ({
+    data: { user: { id: "user-1", app_metadata: appMetadata }, session: {} },
+    error: null,
+  });
+
+  it("signs out and rejects an expired temporary password", async () => {
+    signIn.mockResolvedValue(signedInWith({
+      must_change_password: true,
+      temp_password_expires_at: "2000-01-01T00:00:00.000Z",
+    }));
+    expect(await loginAction("9900001", "00rc9900001")).toEqual({ error: EXPIRED_ERROR });
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails closed when a flagged user has no readable expiry", async () => {
+    signIn.mockResolvedValue(signedInWith({ must_change_password: true }));
+    expect(await loginAction("9900001", "00rc9900001")).toEqual({ error: EXPIRED_ERROR });
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets a flagged user with a valid temporary password sign in", async () => {
+    signIn.mockResolvedValue(signedInWith({
+      must_change_password: true,
+      temp_password_expires_at: "2999-01-01T00:00:00.000Z",
+    }));
+    expect(await loginAction("9900001", "00rc9900001")).toEqual({ success: true });
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("ignores an expiry left without the change flag", async () => {
+    signIn.mockResolvedValue(signedInWith({ temp_password_expires_at: "2000-01-01T00:00:00.000Z" }));
+    expect(await loginAction("9900001", "Passw0rd")).toEqual({ success: true });
+    expect(signOut).not.toHaveBeenCalled();
   });
 });

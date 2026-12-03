@@ -4,6 +4,10 @@ import { createClient } from "@/utils/supabase/server";
 import { loginAccountRateLimiter, loginRateLimiter } from "@/lib/rate-limit";
 import { getClientIp } from "@/lib/client-ip";
 import { deriveEmail } from "@/lib/account";
+import {
+  TEMP_PASSWORD_EXPIRED_ERROR,
+  evaluatePasswordChangeState,
+} from "@/lib/password-policy";
 
 /**
  * Server-side login action with rate limiting.
@@ -40,13 +44,23 @@ export async function loginAction(studentNumber: string, password: string) {
   const supabase = await createClient();
   const email = deriveEmail(normalizedStudentNumber, true);
 
-  const { error } = await supabase.auth.signInWithPassword({
+  const { data, error } = await supabase.auth.signInWithPassword({
     email,
     password,
   });
 
   if (error) {
     return { error: "学籍番号またはパスワードが正しくありません" };
+  }
+
+  // 有効期限切れの一時パスワード（初期・再発行）ではログインさせない
+  const passwordState = evaluatePasswordChangeState(
+    data?.user?.app_metadata,
+    new Date(),
+  );
+  if (passwordState.status === "expired") {
+    await supabase.auth.signOut();
+    return { error: TEMP_PASSWORD_EXPIRED_ERROR };
   }
 
   return { success: true };

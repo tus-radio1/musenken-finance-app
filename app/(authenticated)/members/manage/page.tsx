@@ -15,6 +15,8 @@ import {
 import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { AccessDenied } from "@/components/feedback/access-denied";
+import { createAdminClient } from "@/utils/supabase/server";
+import { fetchPendingPasswordChanges } from "@/lib/password-change-status";
 
 type RoleAssignment = {
   name?: string | null;
@@ -43,10 +45,18 @@ export default async function MembersManagePage() {
     );
   }
 
-  const [profiles, { data: rolesData }, { data: allUserRoles }] = await Promise.all([
+  // パスワード未変更の判定は Auth の app_metadata にしかないため、権限確認後に
+  // service role で取得する（部員管理の権限者だけに表示する）。
+  const [
+    profiles,
+    { data: rolesData },
+    { data: allUserRoles },
+    pendingPasswordChanges,
+  ] = await Promise.all([
     fetchMemberProfiles(supabase),
     supabase.from("roles").select("id, name").order("name"),
     supabase.from("user_roles").select("user_id, role_id, roles(name)"),
+    fetchPendingPasswordChanges(createAdminClient(), new Date()),
   ]);
 
   const allRoles: RoleOption[] = (
@@ -81,6 +91,7 @@ export default async function MembersManagePage() {
       grade: p.grade ?? 0,
       role_names: userRoles.names,
       role_ids: userRoles.ids,
+      pending_password_change: pendingPasswordChanges?.get(p.id) ?? null,
     };
   });
 
@@ -94,7 +105,13 @@ export default async function MembersManagePage() {
       />
       <Card>
         <CardContent>
-          <ManageMembersClient members={members} allRoles={allRoles} isAdmin={actorIsAdmin} />
+          <ManageMembersClient
+            members={members}
+            allRoles={allRoles}
+            isAdmin={actorIsAdmin}
+            currentUserId={auth.userId}
+            passwordStatusUnavailable={pendingPasswordChanges === null}
+          />
         </CardContent>
       </Card>
     </PageShell>

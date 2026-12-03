@@ -13,8 +13,8 @@
 | フォーム | react-hook-form + zod（`lib/schema.ts`、`lib/validations.ts`） | `package.json` |
 | データ取得 | Server Components + Server Actions、サイドバーのみ SWR（`lib/use-sidebar-data.ts`） | |
 | DB / 認証 / ストレージ | Supabase（Postgres + RLS、Supabase Auth、Storage バケット `receipts`）。`@supabase/ssr` でクッキーセッションを扱う | `utils/supabase/*.ts`、`proxy.ts` |
-| 認証ガード | `proxy.ts`（Next.js 16 の middleware 相当）で未ログイン時に `/login` へリダイレクト | `proxy.ts:57-61` |
-| ログイン方式 | 学籍番号 + パスワード | `app/login/actions.ts:12` |
+| 認証ガード | `proxy.ts`（Next.js 16 の middleware 相当）で未ログイン時に `/login` へリダイレクト | `proxy.ts:146-148` |
+| ログイン方式 | 学籍番号 + パスワード | `app/login/actions.ts:16` |
 | Edge Function | `update-fiscal-year`（毎年 4/1 0:00 JST に `pg_cron` + `pg_net` で起動） | `supabase/functions/update-fiscal-year/index.ts`、`supabase/migrations/20260401023041_schedule_update_fiscal_year.sql` |
 | ホスティング | フロントエンドは Vercel の Git 連携、DB は GitHub Actions からデプロイ | `README.md`、`docs/manual/dev-environment/ci-cd.md` |
 | パッケージ管理 | npm（`package-lock.json`）。Node.js 22 | `README.md` |
@@ -52,7 +52,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | ログイン / ログアウト | `app/login/page.tsx`、`app/login/actions.ts`、`app/actions.ts:65`（`signOut`） | 完了 | 学籍番号でログイン。`lib/rate-limit.ts` にログイン用のレート制限あり |
 | ホーム（直近 5 件・今年度集計） | `app/(authenticated)/page.tsx`、`components/dashboard-stats.tsx`、`components/recent-applications.tsx` | 完了 | 経費と支援金を合算して集計（`page.tsx:112-120`） |
 | 経費申請 一覧・新規・編集・削除 | `app/(authenticated)/applications/page.tsx`、`components/applications-table.tsx`、`components/transaction-form.tsx`、`components/transaction-row-actions.tsx`、`app/actions.ts` | 一部 | 検索・フィルタ・ソートあり。仕様では「削除は admin のみ」だが、実装は作成者本人が `pending` のものを削除できる（`app/actions.ts:9`、RLS `transactions_delete_own_pending`）。仕様側の更新漏れの可能性あり |
-| 経費の承認 / 却下 | `components/approval-actions.tsx`、`app/actions.ts:292`（`updateTransactionStatus`） | 完了 | admin または対象グループの leader。本人の申請は承認不可 |
+| 経費の承認 / 却下 | `components/approval-actions.tsx`、`app/actions.ts:293`（`updateTransactionStatus`） | 完了 | admin または対象グループの leader。本人の申請は承認不可 |
 | 領収書アップロード（経費） | `components/transaction/receipt-upload.tsx`、`lib/image.ts`、`app/actions.ts:73` | 一部 | 詳細は後述。ボタンでファイルを選ぶ方式のみで、D&D はない |
 | 支援金申請 一覧・新規・編集・削除 | `app/(authenticated)/subsidies/page.tsx`、`components/subsidy-form.tsx`、`components/subsidy-items-table.tsx`、`components/subsidy/items-edit-dialog.tsx`、`app/(authenticated)/subsidies/actions.ts` | 一部 | 新規申請時は「根拠書類」（見積書等）のアップロードが必須。仕様 C3 の「領収書（必須）」とは異なり、領収書は承認後に提出する流れ（`subsidies/actions.ts:9`）。実装が新しく、仕様書が古い可能性が高い |
 | 支援金管理（ステータス変更・詳細編集・削除） | `app/(authenticated)/subsidies/manage/*` | 完了 | admin / 会計のみ（`subsidies/manage/actions.ts:21`）。過年度は admin 以外は読み取り専用（`subsidies/manage/page.tsx:53`） |
@@ -60,7 +60,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 部全体会計・財布別残高 | `supabase/migrations/20260612120000_add_club_wide_ledger.sql`、`components/ledger/club-ledger-summary.tsx`、`lib/auth/permissions.ts`（`canViewClubLedger`） | 一部 | 閲覧・集計・財布フィルタは実装済み。財布マスタ（`financial_accounts`）の管理 UI はユーザー判断で延期（2026-10-25） |
 | 資金移動（金庫 ⇔ 銀行） | `components/transfer-form.tsx`、`components/ledger-view.tsx`、RPC `create_transfer` | 完了 | 2026-10-25：部全体出納帳に会計・admin のみ表示。両行を作成時に承認し、承認者・承認日時・登録履歴を一括保存。片側の編集・削除は不可 |
 | 部員情報 | `app/(authenticated)/members/page.tsx`、`components/members-table.tsx` | 完了 | |
-| 部員管理（追加・編集・退部・削除・PW リセット） | `app/(authenticated)/members/manage/*` | 完了 | 会計・部長・副部長・admin。追加時に「仮部員」ロールを自動付与（`members/manage/actions.ts:106`） |
+| 部員管理（追加・編集・退部・削除・PW リセット） | `app/(authenticated)/members/manage/*` | 完了 | 会計・部長・副部長・admin。追加時に「仮部員」ロールを自動付与（`members/manage/actions.ts:111`） |
 | 予算管理（年度予算・グループ追加・有効/無効・年度データ削除） | `app/(authenticated)/budget/*` | 完了 | 繰入金・収入（carryover）にも対応（`20260426130000_add_carryover_and_income.sql`） |
 | 会計年度の自動切替 | `supabase/functions/update-fiscal-year/index.ts` | 完了 | 本番では `pg_cron` / `pg_net` / `supabase_vault` 拡張の有効化が前提（マイグレーション内の NOTE） |
 | 設定（パスワード変更・テーマ） | `app/(authenticated)/settings/*` | 完了 | |
@@ -152,13 +152,13 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 1. **ファイル選択**: 非表示の `<Input type="file" accept="image/*,.pdf">` を、ボタンの `onClick` から `document.getElementById(...).click()` で開く方式です。D&D、クリップボードからの貼り付け、複数ファイル選択はありません。
 2. **クライアント側の検証**: **ありません**。選んだファイルはそのまま state に入り、形式やサイズは送信時にサーバーで初めて検証されます。
 3. **画像圧縮**: `lib/image.ts` の `compressImageToWebp()` が、PDF 以外を Canvas で最大 1200px、品質 0.7 の WebP に変換します。
-4. **アップロード**: `uploadReceiptAction()`（`app/actions.ts:73-159`）が Server Action として受け取ります。処理内容は次のとおりです。
+4. **アップロード**: `uploadReceiptAction()`（`app/actions.ts:73-160`）が Server Action として受け取ります。処理内容は次のとおりです。
    - 認証チェック
    - レート制限（1 ユーザーあたり 10 回 / 時、`lib/rate-limit.ts:137-139`）
    - MIME 形式の許可リスト（`app/actions.ts:99`、9 種）
    - サイズ上限 10MB（`app/actions.ts:118`）
    - ファイル名のサニタイズ
-   - service role で Storage にアップロード（`app/actions.ts:151`、`upsert: true`）
+   - service role で Storage にアップロード（`app/actions.ts:152`、`upsert: true`）
 5. **保存先**: Supabase Storage の `receipts` バケット直下です。DB には相対パスだけを `transactions.receipt_url` / `subsidy_items.receipt_url` / `subsidy_items.evidence_url` として保存します。1 レコードに 1 ファイルです。
 6. **表示**: `${NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/receipts/<path>` という公開 URL を組み立てて表示します（`applications/page.tsx:53-72`、`subsidies/page.tsx:77-108`、`subsidies/manage/client-page.tsx:90`）。
 

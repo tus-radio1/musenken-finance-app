@@ -38,14 +38,14 @@
 | 会計 | `roles.name = '会計'`（`type` は `accounting`） | `lib/roles/constants.ts:12`、`lib/roles/parse.ts:54-56`、DB 関数 `has_role('会計')`、`supabase/migrations/20261023110000_set_accounting_role_type.sql`、`supabase/seed.sql:33-39` | 経費の承認・却下、取引の編集・削除、部全体会計の記帳と資金移動、支援金管理、予算管理（現年度）、部員管理（一部）、変更履歴の閲覧 |
 | 部長・副部長 | `roles.name = '部長'` / `'副部長'` | `lib/roles/constants.ts:13-14`、`lib/roles/permissions.ts:47-56`、DB 関数 `can_view_club_ledger()`（`supabase/migrations/20261022150000_club_ledger_readonly_for_bucho.sql`） | 全グループと部全体会計の出納帳を閲覧（部全体会計は閲覧のみ）、全グループへの経費申請、部員管理（一部） |
 | グループ所属ロール（班長など） | `roles.accounting_group_id` が設定された役職（`type` は `leader` や `general`） | `lib/roles/permissions.ts:58-63`（`hasRoleInGroup`）、DB 関数 `can_file_into_group()`（`supabase/migrations/20261024100000_guard_transaction_approval_and_filing.sql:11-29`） | 所属グループの出納帳の閲覧と、そのグループへの経費申請。`type = 'leader'` であっても承認・予算編集・他人の取引の編集はできない（決定事項 D1・D4・D6） |
-| 仮部員 | `roles.name = '仮部員'` | `lib/roles/constants.ts:15`。部員追加時に自動付与（`app/(authenticated)/members/manage/actions.ts:169-185`） | 権限の判定には使われない（ロールなしと同じ扱い） |
-| OB・OG | `roles.name = 'OB・OG'` | `lib/roles/constants.ts:16`。退部処理で付与（`app/(authenticated)/members/manage/actions.ts:343-382`） | 権限の判定には使われない（ロールなしと同じ扱い） |
+| 仮部員 | `roles.name = '仮部員'` | `lib/roles/constants.ts:15`。部員追加時に自動付与（`app/(authenticated)/members/manage/actions.ts:180-196`） | 権限の判定には使われない（ロールなしと同じ扱い） |
+| OB・OG | `roles.name = 'OB・OG'` | `lib/roles/constants.ts:16`。退部処理で付与（`app/(authenticated)/members/manage/actions.ts:359-398`） | 権限の判定には使われない（ロールなしと同じ扱い） |
 | ロールなし（画面表示は「一般部員」） | 役職を 1 つも持たない | `app/(authenticated)/members/page.tsx:64` で「一般部員」と表示するだけで、`roles` の行はない | ログイン後の共通画面のみ |
 
 補足:
 
 - `会計` という名前のシステム用アカウント（ログイン不可）が seed で作られ、取引の `created_by` / `approved_by` の既定値として使われます（`supabase/seed.sql:41-89`、`lib/system-config.shared.ts:1-2`）。
-- 「仮部員」「OB・OG」の役職行は migration にも `supabase/seed.sql` にもなく、本番 DB にだけある前提でコードが書かれています（名前で検索している。`app/(authenticated)/members/manage/actions.ts:170-174`、`:344-348`）。本番 DB に 2 行があることは確認済みです（2026-12-03）。ローカル環境には行がありません。**要確認**: 本番での `type`（`general` でないと管理者以外が付け外しできない）。
+- 「仮部員」「OB・OG」の役職行は migration にも `supabase/seed.sql` にもなく、本番 DB にだけある前提でコードが書かれています（名前で検索している。`app/(authenticated)/members/manage/actions.ts:181-185`、`:360-364`）。本番 DB に 2 行があることは確認済みです（2026-12-03）。ローカル環境には行がありません。**要確認**: 本番での `type`（`general` でないと管理者以外が付け外しできない）。
 - 役職の行（`roles`）を追加・編集する画面はありません。旧管理画面 `/admin/users` は廃止済み（`app/(authenticated)/admin/users/page.tsx`）で、役職の定義は DB を直接操作する必要があります。**要確認**: 本番にどの役職行（とくにグループ所属ロール）が存在するか。
 - 会計グループの種別 `accounting_groups.type` も閲覧範囲に影響します。`general` または未設定のグループは全員に公開され、`club` は部全体会計、それ以外（本番の `team` など）は所属者と全グループ閲覧権限のある役職だけが見られます（`lib/roles/permissions.ts:69-89`、`supabase/migrations/20261024100000_guard_transaction_approval_and_filing.sql:8-10`）。
 
@@ -73,7 +73,7 @@
 - ※3 公開グループ（`type` が `general` か未設定）と所属グループを閲覧できる。自分の受付中の取引だけは編集できる。
 - ※4 公開グループのみ閲覧できる。自分の受付中の取引だけは編集できる。
 - ※5 現年度は操作でき、過年度は閲覧のみ（`lib/roles/permissions.ts:210-217`、`app/(authenticated)/subsidies/manage/page.tsx:50-57`）。
-- ※6 部員の追加・情報編集はできる。役職の付け替えは「権限に影響しない役職」（仮部員・OB・OG など）だけで、パスワードリセットは管理者専用（`lib/roles/assignment.ts:28-33`、`app/(authenticated)/members/manage/actions.ts:486-487`）。
+- ※6 部員の追加・情報編集はできる。役職の付け替えは「権限に影響しない役職」（仮部員・OB・OG など）だけで、パスワードリセットは管理者専用（`lib/roles/assignment.ts:28-33`、`app/(authenticated)/members/manage/actions.ts:502-503`）。
 
 このほか、画面ではない URL として領収書閲覧用の `/api/receipts?path=...` があります。ログイン済みなら誰でも短時間有効な署名付き URL にリダイレクトされます（`app/api/receipts/route.ts:1-12`）。
 

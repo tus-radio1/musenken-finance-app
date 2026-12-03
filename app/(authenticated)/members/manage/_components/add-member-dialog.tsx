@@ -24,10 +24,15 @@ import { toast } from "sonner";
 import { Loader2, UserPlus } from "lucide-react";
 import { addMember } from "../actions";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
+import {
+  PasswordRevealDialog,
+  type RevealedPassword,
+} from "./password-reveal-dialog";
 
 export function AddMemberDialog() {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [revealed, setRevealed] = useState<RevealedPassword | null>(null);
   const [form, setForm] = useState({
     name: "",
     student_number: "",
@@ -41,11 +46,13 @@ export function AddMemberDialog() {
       const res = await addMember(form);
       if ("error" in res && res.error) {
         toast.error(res.error);
-      } else if ("initialPassword" in res) {
-        toast.success(
-          `部員を追加しました。初期パスワード: ${res.initialPassword}`,
-          { duration: 15000 },
-        );
+      } else if (res.success) {
+        setRevealed({
+          title: "部員を追加しました",
+          description: `${form.name} さん（${form.student_number}）の初期パスワードです。`,
+          password: res.initialPassword,
+          expiresAt: res.passwordExpiresAt,
+        });
         setForm({ name: "", student_number: "", grade: 1 });
         setOpen(false);
       }
@@ -58,6 +65,7 @@ export function AddMemberDialog() {
   };
 
   return (
+    <>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button className="gap-2">
@@ -135,5 +143,10 @@ export function AddMemberDialog() {
         </form>
       </DialogContent>
     </Dialog>
+    <PasswordRevealDialog
+      revealed={revealed}
+      onClose={() => setRevealed(null)}
+    />
+    </>
   );
 }

@@ -1,7 +1,9 @@
 "use client";
 
 import { useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
+import { TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { formatTempPasswordExpiry } from "@/lib/password-policy";
 import { updateUserPassword } from "./actions";
 
 // Hydration-safe "mounted" detection without set-state-in-effect (E-3)
@@ -32,9 +35,20 @@ const getFalse = () => false;
 const PASSWORD_MIN_LENGTH = 8;
 const PASSWORD_PATTERN = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/;
 
-export function SettingsClient({ fullName }: { fullName: string }) {
+type SettingsClientProps = {
+  fullName: string;
+  passwordChangeRequired?: boolean;
+  temporaryPasswordExpiresAt?: string | null;
+};
+
+export function SettingsClient({
+  fullName,
+  passwordChangeRequired = false,
+  temporaryPasswordExpiresAt = null,
+}: SettingsClientProps) {
   const mounted = useSyncExternalStore(noop, getTrue, getFalse);
   const { theme, setTheme } = useTheme();
+  const router = useRouter();
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -71,6 +85,11 @@ export function SettingsClient({ fullName }: { fullName: string }) {
       toast.success("パスワードを更新しました");
       setPassword("");
       setConfirmPassword("");
+      // 変更強制が解除されたので、他の画面へ移動できるようにする
+      if (passwordChangeRequired) {
+        router.push("/");
+        router.refresh();
+      }
     } else {
       toast.error(`パスワードの更新に失敗しました: ${result.error}`);
     }
@@ -78,6 +97,29 @@ export function SettingsClient({ fullName }: { fullName: string }) {
 
   return (
     <div className="space-y-6">
+      {passwordChangeRequired && (
+        <div
+          role="alert"
+          className="flex gap-3 rounded-lg border border-destructive/50 bg-destructive/10 p-4 text-sm"
+        >
+          <TriangleAlert
+            className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
+            aria-hidden="true"
+          />
+          <div className="space-y-1">
+            <p className="font-medium text-destructive">
+              パスワードの変更が必要です
+            </p>
+            <p className="text-muted-foreground">
+              初期パスワード（または再発行されたパスワード）のままです。下の「パスワードの変更」から新しいパスワードを設定するまで、他の画面は利用できません。
+              {temporaryPasswordExpiresAt
+                ? `現在のパスワードの有効期限は ${formatTempPasswordExpiry(temporaryPasswordExpiresAt)} までです。`
+                : ""}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* アカウント情報 */}
       {fullName && (
         <Card>
