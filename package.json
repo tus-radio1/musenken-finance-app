@@ -51,11 +51,11 @@
     "sonner": "^2.0.7",
     "swr": "^2.4.1",
     "tailwind-merge": "^3.4.0",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@playwright/test": "1.64.0",
-    "@supabase/mcp-server-supabase": "^0.5.10",
+    "@supabase/mcp-server-supabase": "^0.21.0",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
