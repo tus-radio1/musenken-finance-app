@@ -36,7 +36,7 @@ sequenceDiagram
 > **気づき（自動調査）:**
 > - 初期パスワードは画面上で 15 秒しか見えず、権限者が本人へ伝える手段はシステムの外にあります（`add-member-dialog.tsx:45-48`）。
 > - 初期パスワードは学籍番号から計算でき、初回ログイン時の変更も強制されません（`lib/account.ts:31-34`）。
-> - 「仮部員」の役職行が DB にないと、付与は黙って省かれます（`actions.ts:177-186`）。**要確認**。
+> - 「仮部員」の役職行が DB にないと、付与は黙って省かれます（`actions.ts:177-186`）。本番 DB には「仮部員」「OB・OG」の行があることを確認済みです（2026-12-03）。migration と `supabase/seed.sql` にはないため、ローカル環境では省かれます。
 
 > **UI/UX メモ:** （未記入）
 
@@ -124,6 +124,8 @@ stateDiagram-v2
 
 ## 3. 支援金の申請 → 審査 → 領収書提出 → 受領
 
+支援金のステータスの意味と順序は、2026-12-03 にユーザーが確認した仕様です（[支援金のステータス遷移](#支援金のステータス遷移)）。下の図は仕様どおりの流れを示します。現在のコードとの違いは [現状との差異](#現状との差異) にまとめています。
+
 ```mermaid
 sequenceDiagram
     actor P as 申請者（全員）
@@ -131,85 +133,121 @@ sequenceDiagram
     participant DB as subsidy_items
     actor K as 会計・管理者
     participant SM as 支援金管理 /subsidies/manage
-    participant LG as 出納帳 /ledger
+    actor U as 支援課（大学）
 
     P->>SP: 「＋ 支援金申請」種別・期・経費種別・金額・申請理由・根拠書類（必須）
-    SP->>DB: INSERT status = pending、年度 = 現在の年度
+    SP->>DB: INSERT status = pending（受付中）、年度 = 現在の年度
     opt 受付中のあいだ
         P->>SP: 全項目の編集・削除（本人のみ）
     end
-    K->>SM: 状況で絞り込み
-    K->>SM: 状況プルダウンを変更（即保存、例: 受付済 → 申請中）
-    K->>SM: 「編集」で算定額・実経費額を入力
-    K->>SM: 状況を「審査通過」に
-    SM->>DB: status = approved
-    DB-->>LG: 仮想行「[支援金収入]」「[支援金支出]」として表示
-    P->>SP: 一覧の「編集」から領収書をアップロード
-    Note over P,DB: 状態は approved のまま（自動では変わらない）
-    K->>SM: 書類を確認し、状況を「領収書提出済」に
-    K->>SM: 入金を確認し、状況を「受領済」に
-    SM->>DB: status = paid
-    DB-->>LG: 支援金収入の行が「処理済(確定)」表示に
+    K->>SM: 申請を受理し、状況を「受付済」に（以後、申請者は編集できない）
+    alt 支援課へ出せないと判断
+        K->>SM: 状況を「却下」に（終了）
+    else 支援課へ申請する
+        K->>U: 支援課へ申請
+        K->>SM: 状況を「申請中」に
+        alt 支援課が拒否
+            U-->>K: 拒否
+            K->>SM: 状況を「申請拒否」に（終了）
+        else 支援課が承認
+            U-->>K: 審査通過と算定額の通知
+            K->>SM: 算定額を入力し、状況を「審査通過」に
+            P->>SP: 領収書のアップロードと備考の編集（この状態のときだけ）
+            K->>SM: 領収書を確認し、状況を「領収書受領済」に
+            K->>U: 領収書を提出し、算定額の支払いを請求
+            K->>SM: 状況を「領収書提出済」に
+            U-->>K: 算定額の支払い
+            K->>SM: 状況を「受領済」に（正常終了）
+        end
+    end
+    Note over K,SM: 審査通過・領収書受領済・領収書提出済のあいだに<br>領収書が間に合わない・足りない場合は「未執行」（終了）。<br>購入は元の会計グループの出納帳に残す（部費で賄うことがある）
 ```
 
-根拠: 申請 `app/(authenticated)/subsidies/actions.ts:46-112`、申請者の編集 `:156-270`、状況変更 `app/(authenticated)/subsidies/manage/actions.ts:42-139`、出納帳への反映 `lib/ledger-data.ts:56-62`、`lib/ledger.ts:115-163`。
+現在のコードの根拠: 申請 `app/(authenticated)/subsidies/actions.ts:46-112`、申請者の編集 `:156-270`、状況変更 `app/(authenticated)/subsidies/manage/actions.ts:42-139`、出納帳への反映 `lib/ledger-data.ts:56-62`、`lib/ledger.ts:115-163`。
 
-- 出納帳の仮想行: 実経費額（`actual_amount`）があれば支出行、算定額（`approved_amount`）があれば収入行を作ります。収入行の日付は受領日（`receipt_date`）、なければ申請日時です（`lib/ledger.ts:129-163`）。
-- 「未執行」にすると、出納帳で紐づいている取引（`transactions.subsidy_item_id`）を物理削除します。関連取引がある場合は管理者だけが実行できます（`subsidies/manage/actions.ts:61-133`）。
+- 出納帳の仮想行（現状）: 状況が `approved`・`receipt_submitted`・`paid` のとき、実経費額（`actual_amount`）があれば支出行、算定額（`approved_amount`）があれば収入行を作ります。収入行の日付は受領日（`receipt_date`）、なければ申請日時です（`lib/ledger.ts:129-163`）。
+- 「未執行」にすると、出納帳で紐づいている取引（`transactions.subsidy_item_id`）を物理削除します（現状）。関連取引がある場合は管理者だけが実行できます（`subsidies/manage/actions.ts:61-133`）。仕様とは異なります（[現状との差異](#現状との差異)）。
 
 > **気づき（自動調査）:**
-> - 審査の各段階（受付済・申請中・審査通過）の意味と順序はコードで決まっておらず、どの状態からどの状態へも変更できます（`lib/validations.ts:109-122`）。**要確認**: 想定している運用の順序。下の状態遷移図の「推定の流れ」は表示名と説明文から推定したものです。
 > - 申請者は「審査通過」になったことを通知で知る手段がなく、一覧の状態を見に行く必要があります。
-> - 領収書提出後の状態変更が会計の手作業に依存しています。
-> - 「審査通過」の表示名（「審査通過」か「承認済」か）は未決です（[`../project-status/roadmap.md`](../project-status/roadmap.md) の「決めてもらう必要があること」4）。
+> - 申請者が領収書をアップロードしても状態は変わらず、会計への通知もありません。会計は一覧で書類の有無を見て「領収書受領済」にする必要があります。
+> - 「審査通過」の表示名は、確認済みの仕様でも「審査通過」です。[`../project-status/roadmap.md`](../project-status/roadmap.md) の「決めてもらう必要があること」4 はこれで解決したと考えられますが、ロードマップ側はまだ更新していません。
 
 > **UI/UX メモ:** （未記入）
 
 ### 支援金のステータス遷移
 
-`subsidy_items.status`（DB の ENUM `subsidy_status`）。表示名と説明は `lib/status-display.ts:49-100`。
+`subsidy_items.status`（DB の ENUM `subsidy_status`）。表示名と説明文は `lib/status-display.ts:49-100`、ENUM の定義は `lib/database.types.ts:393`。仕様（2026-12-03 確認）の 10 状態と ENUM の 10 値は 1 対 1 で対応しており、過不足はありません。
 
-コードが強制しているのは次の点だけです。
-
-- 作成時は必ず `pending`（`subsidies/actions.ts:102`）。
-- 申請者本人は `pending` のとき全項目の編集と削除ができ、`approved` のときは領収書の差し替えだけができる（`subsidies/actions.ts:205-226`、`:303-326`）。
-- 会計・管理者は支援金管理で、`receipt_received` を除く 9 状態のどれにでも変更できる（`lib/validations.ts:109-122`）。
+| 順 | 表示名 | ENUM 値 | 意味（仕様） | 変更する人 | 申請者の編集（仕様） |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 受付中 | `pending` | 申請を受け付けている | 申請者（登録時に自動） | 全項目を自由に編集できる |
+| 2 | 受付済 | `accounting_received` | 会計が申請を受理した | 会計 | 不可 |
+| 3 | 却下 | `rejected` | 会計が支援課へ出せないと判断した。**終了** | 会計 | 不可 |
+| 4 | 申請中 | `application_in_progress` | 支援課へ申請している | 会計 | 不可 |
+| 5 | 申請拒否 | `application_rejected` | 支援課が拒否した。**終了** | 会計 | 不可 |
+| 6 | 審査通過 | `approved` | 支援課が承認し、算定額が通知された | 会計（算定額も入力） | 領収書のアップロードと備考の編集だけ |
+| 7 | 領収書受領済 | `receipt_received` | 申請者が上げた領収書を会計が確認した | 会計 | 不可 |
+| 8 | 領収書提出済 | `receipt_submitted` | 算定額の支払いを求めて支援課へ領収書を提出した | 会計 | 不可 |
+| 9 | 未執行 | `unexecuted` | 領収書がない・足りず、算定額を受け取れない。支援金の枠組みから外れるだけで、購入は元の会計グループの出納帳に記録する（部費で賄うことがある）。**終了** | 会計 | 不可 |
+| 10 | 受領済 | `paid` | 支援課から支援金を受け取った。**正常終了** | 会計 | 不可 |
 
 ```mermaid
 stateDiagram-v2
     state "受付中 (pending)" as pending
     state "受付済 (accounting_received)" as accounting_received
-    state "申請中 (application_in_progress)" as application_in_progress
-    state "審査通過 (approved)" as approved
     state "却下 (rejected)" as rejected
+    state "申請中 (application_in_progress)" as application_in_progress
     state "申請拒否 (application_rejected)" as application_rejected
-    state "領収書提出済 (receipt_submitted)" as receipt_submitted
-    state "受領済 (paid)" as paid
-    state "未執行 (unexecuted)" as unexecuted
+    state "審査通過 (approved)" as approved
     state "領収書受領済 (receipt_received)" as receipt_received
+    state "領収書提出済 (receipt_submitted)" as receipt_submitted
+    state "未執行 (unexecuted)" as unexecuted
+    state "受領済 (paid)" as paid
 
     [*] --> pending : 申請者が登録（根拠書類必須）
-    pending --> [*] : 申請者本人が削除
-    pending --> accounting_received : 推定の流れ
-    accounting_received --> application_in_progress : 推定の流れ
-    application_in_progress --> approved : 推定の流れ
-    application_in_progress --> application_rejected : 推定の流れ
-    pending --> rejected : 推定の流れ
-    approved --> approved : 申請者が領収書をアップロード（状態は不変）
-    approved --> receipt_submitted : 推定の流れ
-    receipt_submitted --> paid : 推定の流れ
-    approved --> unexecuted : 推定の流れ（関連取引を削除）
-    note right of receipt_received
-        DB の ENUM にはあるが、支援金管理からは保存できない。
-        ホームの集計では「完了」に数えられる。
-    end note
+    pending --> accounting_received : 会計が受理
+    accounting_received --> rejected : 会計が支援課へ出せないと判断
+    accounting_received --> application_in_progress : 会計が支援課へ申請
+    application_in_progress --> application_rejected : 支援課が拒否
+    application_in_progress --> approved : 支援課が承認・算定額を通知
+    approved --> receipt_received : 会計が領収書を確認
+    receipt_received --> receipt_submitted : 会計が支援課へ領収書を提出
+    receipt_submitted --> paid : 支援課から受領
+    approved --> unexecuted : 領収書なし・不足
+    receipt_received --> unexecuted : 領収書なし・不足
+    receipt_submitted --> unexecuted : 領収書なし・不足
+    rejected --> [*]
+    application_rejected --> [*]
+    unexecuted --> [*]
+    paid --> [*]
 ```
 
-出納帳に仮想行として現れるのは `approved`・`receipt_submitted`・`paid` の 3 状態です（`lib/ledger-data.ts:61`）。
+仕様で決まっていない点（要確認）:
 
-> **気づき（自動調査）:**
-> - 「却下」と「申請拒否」の使い分けがコードからは分かりません。説明文は「申請が却下されました」と「申請内容の不備等により拒否されました」です（`lib/status-display.ts:65-79`）。**要確認**。
-> - 「申請中」（`application_in_progress`）は大学への申請手続き中を指すと推定しますが、説明文は「申請の準備または確認が進行中です」です（`lib/status-display.ts:70-74`）。**要確認**。
+- 受付中から直接「却下」にできるか（図では受付済を経由する）。
+- 誤操作を戻す手段（1 つ前に戻す、終了状態から戻す）を設けるか。設けるなら誰ができるか。
+- 受付中のあいだ申請者が削除できる現在の動作を残すか。
+- 支援金で買ったものを出納帳に記録するのは誰で、いつか（審査通過の時点か、購入時か）。
+
+### 現状との差異
+
+2026-12-03 時点のコード（`origin/develop` ベース）と上の仕様の違いです。
+
+| # | 差異 | 根拠 | 重要度 |
+| --- | --- | --- | --- |
+| 1 | 「領収書受領済」を保存できない。プルダウンには出るが、サーバーの入力チェックに `receipt_received` がなく「入力データが不正です」になる。仕様では必ず通る状態 | `lib/validations.ts:109-122`、`subsidies/manage/_components/manage-desktop-table.tsx:159-165` | 高 |
+| 2 | 遷移の順序をどこでも強制していない。会計・管理者は 10 状態のどれからどれへでも変更でき、終了状態からも戻せる。プルダウンは常に全状態を出し、確認なしで即保存 | `subsidies/manage/actions.ts:42-98`、RLS `supabase/migrations/20260320100100_add_rls_policies.sql:139-151`、`client-page.tsx:165-180` | 高 |
+| 3 | 「未執行」にすると紐づく取引を物理削除する。仕様では購入は元の会計グループの出納帳に残す | `subsidies/manage/actions.ts:61-82`、`:108-133` | 高 |
+| 4 | 出納帳と予算の集計に出るのは `approved`・`receipt_submitted`・`paid` だけ。「領収書受領済」の間は一時的に消え、「未執行」にすると支出も消える | `lib/ledger-data.ts:61`、`supabase/migrations/20260612120000_add_club_wide_ledger.sql:164`、`:189`、`:201` | 高 |
+| 5 | 支援金と紐づく取引（`transactions.subsidy_item_id`）を作るコードがない。出納帳上の支援金は仮想行だけで、未執行時に元グループの出納帳へ残す実体がない | `lib/ledger.ts:99-170`、`supabase/migrations/20261022120000_guard_protected_write_columns.sql:156` | 中 |
+| 6 | 「審査通過」のとき申請者は領収書しか変更できず、備考を編集できない | `subsidies/actions.ts:212-217`、`components/subsidy/items-edit-dialog.tsx:84-100` | 中 |
+| 7 | RLS が申請者本人に「申請拒否」の申請の更新（申請額・備考・根拠書類など）を許している。アプリの処理は拒否しているが、Data API を直接使うと書き換えられる | `supabase/migrations/20260320100100_add_rls_policies.sql:128-137` | 中 |
+| 8 | ホームの集計で「申請中」に `paid`（受領済）を、「完了」に `receipt_submitted`・`receipt_received` を数えている。受付済・申請中・審査通過はどちらにも入らない | `app/(authenticated)/page.tsx:106-124` | 中 |
+| 9 | 説明文が仕様と合わない（申請中・未執行・領収書提出済・却下・申請拒否）。プルダウンの並びも流れの順ではない | `lib/status-display.ts:49-100`、`:122-128` | 低 |
+| 10 | 支援金申請画面の集計カードとサイドバーが `pending`（受付中）を「申請中」と呼んでいる | `app/(authenticated)/subsidies/page.tsx:91`、`lib/sidebar-data.ts:24-27` | 低 |
+
+一致している点: 申請者が全項目を編集できるのは受付中だけ、領収書をアップロードできるのは審査通過のときだけです（`subsidies/actions.ts:205-227`）。
 
 > **UI/UX メモ:** （未記入）
 
@@ -226,7 +264,7 @@ flowchart TD
     C --> D[日付・移動元・移動先・金額・摘要を入力]
     D --> E[RPC create_transfer が 2 行を承認済みで作成<br>監査ログも記録]
     B -->|通常の収入・支出| F[経費申請画面の「＋ 新規申請」で<br>会計グループに部全体会計を選ぶ]
-    F --> G[財布は選べず金庫に記録される]
+    F --> G[財布は選べず金庫に記録される<br>（現状。仕様では金庫・口座を選ぶ）]
     G --> H[受付中で作成 → 別の会計・管理者が承認]
     I[部長・副部長] -->|閲覧のみ| J[部全体集計・財布別残高を確認]
 ```
@@ -235,7 +273,7 @@ flowchart TD
 
 > **気づき（自動調査）:**
 > - 通常の収入・支出を部全体会計に記録するとき、出納帳から離れて経費申請画面へ移る必要があります。
-> - その際に財布を選べないため、銀行口座での入出金を通常取引として記録できません（`components/transaction-form.tsx:315`）。**要確認**。
+> - その際に財布を選べないため、銀行口座での入出金を通常取引として記録できません（`components/transaction-form.tsx:315`）。**確認済み（2026-12-03）**: 金庫と口座を分けて管理するのが本来の仕様で、財布を選べずすべて金庫に入るのは意図しない動作です。
 > - 会計が 1 人だけの場合、自分で登録した部全体会計の取引を承認できる人は管理者だけになります（自己承認の禁止、`lib/roles/permissions.ts:136`）。
 
 > **UI/UX メモ:** （未記入）

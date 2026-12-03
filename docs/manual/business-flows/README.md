@@ -45,7 +45,7 @@
 補足:
 
 - `会計` という名前のシステム用アカウント（ログイン不可）が seed で作られ、取引の `created_by` / `approved_by` の既定値として使われます（`supabase/seed.sql:41-89`、`lib/system-config.shared.ts:1-2`）。
-- 「仮部員」「OB・OG」の役職行は migration にも `supabase/seed.sql` にもなく、本番 DB にだけある前提でコードが書かれています（名前で検索している。`app/(authenticated)/members/manage/actions.ts:170-174`、`:344-348`）。**要確認**: 本番での有無と `type`（`general` でないと管理者以外が付け外しできない）。
+- 「仮部員」「OB・OG」の役職行は migration にも `supabase/seed.sql` にもなく、本番 DB にだけある前提でコードが書かれています（名前で検索している。`app/(authenticated)/members/manage/actions.ts:170-174`、`:344-348`）。本番 DB に 2 行があることは確認済みです（2026-12-03）。ローカル環境には行がありません。**要確認**: 本番での `type`（`general` でないと管理者以外が付け外しできない）。
 - 役職の行（`roles`）を追加・編集する画面はありません。旧管理画面 `/admin/users` は廃止済み（`app/(authenticated)/admin/users/page.tsx`）で、役職の定義は DB を直接操作する必要があります。**要確認**: 本番にどの役職行（とくにグループ所属ロール）が存在するか。
 - 会計グループの種別 `accounting_groups.type` も閲覧範囲に影響します。`general` または未設定のグループは全員に公開され、`club` は部全体会計、それ以外（本番の `team` など）は所属者と全グループ閲覧権限のある役職だけが見られます（`lib/roles/permissions.ts:69-89`、`supabase/migrations/20261024100000_guard_transaction_approval_and_filing.sql:8-10`）。
 
