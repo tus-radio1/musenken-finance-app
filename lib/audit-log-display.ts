@@ -19,7 +19,7 @@ export const AUDIT_ACTION_LABELS = {
   INSERT: "登録", UPDATE: "更新", DELETE: "削除", SOFT_DELETE: "論理削除",
 } as const;
 
-const optionalParam = <T extends z.ZodTypeAny>(schema: T) =>
+const optionalParam = <T extends z.ZodType>(schema: T) =>
   z.preprocess((value) => value === "" ? undefined : value, schema.optional());
 
 export const auditLogParamsSchema = z.object({

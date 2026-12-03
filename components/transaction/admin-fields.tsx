@@ -28,10 +28,11 @@ import { ROLE_TYPES } from "@/lib/roles/constants";
 import type { formSchema } from "@/lib/schema";
 import { getStatusDisplay } from "@/lib/status-display";
 
-type FormValues = z.infer<typeof formSchema>;
+type FormInputValues = z.input<typeof formSchema>;
+type FormOutputValues = z.output<typeof formSchema>;
 
 type Props = {
-  form: UseFormReturn<FormValues>;
+  form: UseFormReturn<FormInputValues, unknown, FormOutputValues>;
   userRole?: "admin" | "accounting" | "general" | null;
   users?: { id: string; name: string }[];
   accountingUserId: string;

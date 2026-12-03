@@ -81,7 +81,11 @@ export function SubsidyForm({ categories, triggerButton }: Props) {
   const [open, setOpen] = useState(false);
   const { file, setFile, upload, withSubmission, isUploading, error: uploadError } = useReceiptUpload();
 
-  const form = useForm<z.infer<typeof subsidyFormSchema>>({
+  const form = useForm<
+    z.input<typeof subsidyFormSchema>,
+    unknown,
+    z.output<typeof subsidyFormSchema>
+  >({
     resolver: zodResolver(subsidyFormSchema),
     defaultValues: {
       category: "activity",
@@ -105,7 +109,7 @@ export function SubsidyForm({ categories, triggerButton }: Props) {
   useEffect(() => {
     const validTerms = CATEGORY_TERMS[selectedCategory] || [1];
     const currentTerm = form.getValues("term");
-    if (!validTerms.includes(currentTerm)) {
+    if (typeof currentTerm !== "number" || !validTerms.includes(currentTerm)) {
       form.setValue("term", validTerms[0]);
     }
 
@@ -149,7 +153,7 @@ export function SubsidyForm({ categories, triggerButton }: Props) {
   );
 
   // --- 送信処理 ---
-  async function onSubmit(values: z.infer<typeof subsidyFormSchema>) {
+  async function onSubmit(values: z.output<typeof subsidyFormSchema>) {
     await withSubmission(async () => {
       try {
         if (!file) {
@@ -308,7 +312,7 @@ export function SubsidyForm({ categories, triggerButton }: Props) {
                             selected={field.value}
                             onSelect={field.onChange}
                             locale={ja}
-                            initialFocus
+                            autoFocus
                           />
                         </PopoverContent>
                       </Popover>
@@ -430,7 +434,17 @@ export function SubsidyForm({ categories, triggerButton }: Props) {
                   <FormItem>
                     <FormLabel>申請金額 (円)</FormLabel>
                     <FormControl>
-                      <Input type="number" placeholder="10000" {...field} />
+                      <Input
+                        type="number"
+                        placeholder="10000"
+                        {...field}
+                        value={
+                          typeof field.value === "number" ||
+                          typeof field.value === "string"
+                            ? field.value
+                            : ""
+                        }
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>

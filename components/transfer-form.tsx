@@ -64,7 +64,8 @@ type Props = {
   triggerButton?: React.ReactNode;
 };
 
-type TransferFormValues = z.infer<typeof transferFormSchema>;
+type TransferFormInputValues = z.input<typeof transferFormSchema>;
+type TransferFormOutputValues = z.output<typeof transferFormSchema>;
 
 function TransferFormInner({
   financialAccounts,
@@ -75,7 +76,7 @@ function TransferFormInner({
 }) {
   const router = useRouter();
 
-  const form = useForm<TransferFormValues>({
+  const form = useForm<TransferFormInputValues, unknown, TransferFormOutputValues>({
     resolver: zodResolver(transferFormSchema),
     defaultValues: {
       date: new Date(),
@@ -87,7 +88,7 @@ function TransferFormInner({
     },
   });
 
-  async function onSubmit(values: TransferFormValues) {
+  async function onSubmit(values: TransferFormOutputValues) {
     try {
       const result = await createTransfer({
         date: formatDateForDatabase(values.date),
@@ -157,7 +158,7 @@ function TransferFormInner({
                         date > new Date() || date < new Date("1900-01-01")
                       }
                       locale={ja}
-                      initialFocus
+                      autoFocus
                     />
                   </PopoverContent>
                 </Popover>
@@ -234,7 +235,17 @@ function TransferFormInner({
             <FormItem>
               <FormLabel>金額 (円)</FormLabel>
               <FormControl>
-                <Input type="number" placeholder="10000" {...field} />
+                <Input
+                  type="number"
+                  placeholder="10000"
+                  {...field}
+                  value={
+                    typeof field.value === "number" ||
+                    typeof field.value === "string"
+                      ? field.value
+                      : ""
+                  }
+                />
               </FormControl>
               <FormMessage />
             </FormItem>
