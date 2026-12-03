@@ -53,6 +53,21 @@ Vercel では次を設定します。
 
 staging Supabase の Auth 設定で Vercel preview 用の Site URL と Redirect URLs を登録します。チーム名に合わせて `https://*-<team>.vercel.app/**` のようなワイルドカードを使用します。
 
+### 公開サインアップの無効化（production・staging とも必須）
+
+部員アカウントは service role の `auth.admin.createUser` だけで作成するため、公開サインアップは使いません。有効のままだと、公開されている anon key で誰でもアカウントを作り、`authenticated` ロールで RLS を通過できてしまいます。
+
+- Dashboard の Authentication → Sign In / Providers で「Allow new users to sign up」をオフにします。
+- Email プロバイダ自体は有効のままにします。オフにするとメールとパスワードでログインできなくなります。
+- 確認は公開設定エンドポイントで行えます。`disable_signup` が `true` なら無効です。
+
+  ```bash
+  curl -s "$NEXT_PUBLIC_SUPABASE_URL/auth/v1/settings" \
+    -H "apikey: $NEXT_PUBLIC_SUPABASE_ANON_KEY" | jq .disable_signup
+  ```
+
+- `supabase/config.toml` の `[auth] enable_signup = false` はローカル環境用の設定です。デプロイワークフローは `config push` をしないため、リモートの設定は Dashboard で管理します。`[auth.email] enable_signup` は Email プロバイダの有効・無効を表すので `true` のままにします。
+
 ## 年度更新 cron の Vault secrets
 
 staging の SQL Editor で（production は既に登録済みのはずなので存在を確認するだけにします）、年度更新 Edge Function 用の Vault secrets を登録します。名前はマイグレーションの `project_url` と `service_role_key` に一致させます。
