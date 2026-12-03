@@ -38,7 +38,12 @@ const SUBSIDY_STALE_ERROR =
 
 const createSubsidyItemServerSchema = subsidyFormSchema.extend({
   evidence_url: z
-    .string({ required_error: "根拠書類をアップロードしてください" })
+    .string({
+      error: (issue) =>
+        issue.input === undefined
+          ? "根拠書類をアップロードしてください"
+          : undefined,
+    })
     .trim()
     .min(1, "根拠書類をアップロードしてください"),
 });

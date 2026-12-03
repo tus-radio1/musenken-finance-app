@@ -114,7 +114,8 @@ type Props = {
 // フォーム内部コンポーネント — key でリマウントして exhaustive-deps を回避 (B-4)
 // ---------------------------------------------------------------------------
 
-type FormValues = z.infer<typeof formSchema>;
+type FormValues = z.input<typeof formSchema>;
+type FormOutputValues = z.output<typeof formSchema>;
 
 function TransactionFormInner({
   categories,
@@ -176,12 +177,12 @@ function TransactionFormInner({
     [initialData, financialAccounts, defaultFinancialAccountId],
   );
 
-  const form = useForm<FormValues>({
+  const form = useForm<FormValues, unknown, FormOutputValues>({
     resolver: zodResolver(formSchema),
     defaultValues,
   });
 
-  async function onSubmit(values: z.input<typeof formSchema>) {
+  async function onSubmit(values: FormOutputValues) {
     await withSubmission(async () => {
       try {
         let receiptPath: string | null | undefined = undefined;
@@ -208,7 +209,7 @@ function TransactionFormInner({
           });
         } else {
           result = await createTransaction(
-            values as z.infer<typeof formSchema>,
+            values,
             receiptPath,
             transactionId,
           );
@@ -405,7 +406,17 @@ function TransactionFormInner({
                 <FormItem>
                   <FormLabel>金額 (円)</FormLabel>
                   <FormControl>
-                    <Input type="number" placeholder="1000" {...field} />
+                    <Input
+                      type="number"
+                      placeholder="1000"
+                      {...field}
+                      value={
+                        typeof field.value === "number" ||
+                        typeof field.value === "string"
+                          ? field.value
+                          : ""
+                      }
+                    />
                   </FormControl>
                   <FormMessage />
                 </FormItem>
