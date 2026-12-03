@@ -104,7 +104,7 @@ describe("transferFormSchema", () => {
     });
     expect(result.success).toBe(false);
     if (!result.success) {
-      const toAccountError = result.error.errors.find(
+      const toAccountError = result.error.issues.find(
         (e) => e.path.includes("to_account_id"),
       );
       expect(toAccountError).toBeDefined();

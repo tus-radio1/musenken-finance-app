@@ -144,3 +144,13 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 - Prod ref `csphhemmhzayyhlasirc`, staging ref `gygyuqivcvwgvyuekqvy`; prod DB deploys (main) need approval by Yuulis.
 - Roadmap (Japanese): `docs/manual/project-status/roadmap.md`.
 
+
+## Current Work: Issue #61 dependency security + package updates (Codex handoff)
+
+<!-- Maintained by the Claude main agent. Last updated: 2026-12-03. -->
+
+**Status (2026-12-04):** Steps A+B DONE + verified (lint, typecheck, 701 unit tests, build, npm audit 0 incl. dev, E2E 70/70). PR to develop opened. Kept: ESLint 9 (Next plugins peer ranges), TypeScript 5 (typescript-eslint lacks TS7), Supabase CLI 2.120.0 (v3 needs --remote on db push, rejects [inbucket]) — follow-up candidates.
+**User decisions (2026-12-03):** migrate zod to v4 in THIS PR (with @hookform/resolvers); include MAJOR upgrades too (lucide-react 1, react-day-picker 10, TypeScript 7, ESLint 10, vitest 5, @supabase/ssr 0.12, etc.); add `.github/dependabot.yml` (weekly npm + github-actions).
+**Next:** after merge, release to main with user approval; Issue #61 closes on main merge. Follow-up: Supabase CLI v3 migration ([inbucket]→[local_smtp], --remote, --yes).
+**Acceptance:** `npm run lint && npm run typecheck && npm run test && npm run build`; `npm audit --omit=dev` has no critical/high; E2E (`E2E_PORT=3100 npm run e2e`) once at the end.
+**Closes:** #61 (put `Closes #61` in a commit message).

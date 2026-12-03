@@ -241,12 +241,12 @@ export type ValidationResult<T> =
   | { success: false; error: string };
 
 export function validateInput<T>(
-  schema: z.ZodSchema<T>,
+  schema: z.ZodType<T>,
   input: unknown,
 ): ValidationResult<T> {
   const result = schema.safeParse(input);
   if (!result.success) {
-    const firstError = result.error.errors[0];
+    const firstError = result.error.issues[0];
     return {
       success: false,
       error: firstError?.message || "Invalid input",

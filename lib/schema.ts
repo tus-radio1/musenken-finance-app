@@ -9,17 +9,21 @@ import { z } from "zod";
 
 export const formSchema = z.object({
   date: z.date({
-    required_error: "日付を選択してください",
+    error: (issue) =>
+      issue.input === undefined ? "日付を選択してください" : undefined,
   }),
   amount: z.coerce.number().min(1, "金額は1円以上で入力してください"),
   type: z.enum(["expense", "income"], {
-    required_error: "収支の種類を選択してください",
+    error: (issue) =>
+      issue.input === undefined ? "収支の種類を選択してください" : undefined,
   }),
   accounting_group_id: z.string({
-    required_error: "会計グループを選択してください",
+    error: (issue) =>
+      issue.input === undefined ? "会計グループを選択してください" : undefined,
   }),
   financial_account_id: z.string({
-    required_error: "財布を選択してください",
+    error: (issue) =>
+      issue.input === undefined ? "財布を選択してください" : undefined,
   }),
   description: z.string().min(1, "摘要を入力してください"),
   // 領収書URL（任意）
@@ -47,14 +51,17 @@ export const formSchema = z.object({
 export const transferFormSchema = z
   .object({
     date: z.date({
-      required_error: "日付を選択してください",
+      error: (issue) =>
+        issue.input === undefined ? "日付を選択してください" : undefined,
     }),
     amount: z.coerce.number().min(1, "金額は1円以上で入力してください"),
     from_account_id: z.string({
-      required_error: "移動元財布を選択してください",
+      error: (issue) =>
+        issue.input === undefined ? "移動元財布を選択してください" : undefined,
     }),
     to_account_id: z.string({
-      required_error: "移動先財布を選択してください",
+      error: (issue) =>
+        issue.input === undefined ? "移動先財布を選択してください" : undefined,
     }),
     description: z.string().min(1, "摘要を入力してください"),
     receipt_url: z.string().nullable().optional(),
@@ -67,7 +74,8 @@ export const transferFormSchema = z
 
 export const subsidyFormSchema = z.object({
   category: z.enum(["activity", "league", "special"], {
-    required_error: "支援金種別を選択してください",
+    error: (issue) =>
+      issue.input === undefined ? "支援金種別を選択してください" : undefined,
   }),
   term: z.coerce.number().min(1).max(3),
   expense_type: z.enum(
@@ -82,21 +90,28 @@ export const subsidyFormSchema = z.object({
       "tournament",
       "expensive_goods",
     ],
-    { required_error: "経費種別を選択してください" },
+    {
+      error: (issue) =>
+        issue.input === undefined ? "経費種別を選択してください" : undefined,
+    },
   ),
   income_type: z.enum(["expense", "income"], {
-    required_error: "収支区分を選択してください",
+    error: (issue) =>
+      issue.input === undefined ? "収支区分を選択してください" : undefined,
   }),
   date: z.date({
-    required_error: "日付を選択してください",
+    error: (issue) =>
+      issue.input === undefined ? "日付を選択してください" : undefined,
   }),
   accounting_group_id: z.string({
-    required_error: "会計グループを選択してください",
+    error: (issue) =>
+      issue.input === undefined ? "会計グループを選択してください" : undefined,
   }),
   name: z.string().min(1, "項目名を入力してください"),
   requested_amount: z.coerce.number().min(1, "金額は1円以上で入力してください"),
   justification: z.string({
-    required_error: "申請理由を入力してください",
+    error: (issue) =>
+      issue.input === undefined ? "申請理由を入力してください" : undefined,
   }).min(1, "申請理由を入力してください"),
   usage_period: z.string().optional(),
   remarks: z.string().nullable().optional(),

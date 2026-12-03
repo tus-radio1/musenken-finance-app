@@ -12,7 +12,7 @@ export const createUserSchema = z.object({
   name: z.string().min(1, "氏名は必須です"),
   student_number: z.string().regex(/^\d{7}$/, "学籍番号は7桁の数字です"),
   grade: z
-    .number({ invalid_type_error: "学年は数値で入力してください" })
+    .number({ error: "学年は数値で入力してください" })
     .int()
     .min(1)
     .max(4),

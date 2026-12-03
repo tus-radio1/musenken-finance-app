@@ -6,7 +6,7 @@
  * 公開エクスポートパスは従来どおり @/components/subsidy-items-table を維持する。
  */
 
-import { useState, useMemo, useEffect, useCallback } from "react";
+import { useState, useMemo } from "react";
 import { toast } from "sonner";
 import { updateMySubsidyItem, deleteMySubsidyItem } from "@/app/(authenticated)/subsidies/actions";
 import { useReceiptUpload } from "@/components/receipt/use-receipt-upload";
@@ -45,10 +45,11 @@ export function SubsidyItemsTable({
   isGlobalAdmin?: boolean;
 }) {
   const [items, setItems] = useState<SubsidyItem[]>(initialItems);
-
-  useEffect(() => {
+  const [previousInitialItems, setPreviousInitialItems] = useState(initialItems);
+  if (initialItems !== previousInitialItems) {
+    setPreviousInitialItems(initialItems);
     setItems(initialItems);
-  }, [initialItems]);
+  }
 
   // --- フィルタ・ソート状態 ---
   const [searchQuery, setSearchQuery] = useState("");
@@ -148,11 +149,18 @@ export function SubsidyItemsTable({
 
   // --- 編集操作ハンドラ ---
   const handleEditClick = (item: SubsidyItem) => {
+    const validTerms = CATEGORY_TERMS[item.category] || [1];
+    const validExpenseTypes = CATEGORY_EXPENSE_TYPES[item.category] || [];
     setEditForm({
       category: item.category,
-      term: item.term.toString(),
+      term: validTerms.includes(item.term)
+        ? item.term.toString()
+        : validTerms[0].toString(),
       accounting_group_id: item.accounting_group_id || "",
-      expense_type: item.expense_type,
+      expense_type:
+        item.expense_type && !validExpenseTypes.includes(item.expense_type)
+          ? validExpenseTypes[0]
+          : item.expense_type,
       name: item.name,
       requested_amount: item.requested_amount,
       usage_period: item.usage_period || "",
@@ -163,6 +171,23 @@ export function SubsidyItemsTable({
     });
     setFile(null);
     setEditingItem(item);
+  };
+
+  const handleEditCategoryChange = (category: string) => {
+    const validTerms = CATEGORY_TERMS[category] || [1];
+    const validExpenseTypes = CATEGORY_EXPENSE_TYPES[category] || [];
+
+    setEditForm((prev) => ({
+      ...prev,
+      category,
+      term: validTerms.includes(parseInt(prev.term, 10))
+        ? prev.term
+        : validTerms[0].toString(),
+      expense_type:
+        prev.expense_type && !validExpenseTypes.includes(prev.expense_type)
+          ? validExpenseTypes[0]
+          : prev.expense_type,
+    }));
   };
 
   const handleDeleteClick = (item: SubsidyItem) => {
@@ -274,38 +299,6 @@ export function SubsidyItemsTable({
     [editForm.category],
   );
 
-  /**
-   * カテゴリ変更時に期と経費種別を自動リセットする。
-   * B-4修正: editingItemが存在するときだけ実行し、
-   * setEditFormの関数型更新で依存配列から editForm.term, editForm.expense_type を除外して
-   * 無限ループを防ぐ。editingItem は安定参照（nullか同一オブジェクト）。
-   */
-  const resetDependentFields = useCallback(
-    (category: string) => {
-      if (!editingItem) return;
-
-      const validTerms = CATEGORY_TERMS[category] || [1];
-      const validExpenseTypes = CATEGORY_EXPENSE_TYPES[category] || [];
-
-      setEditForm((prev) => {
-        let updated = prev;
-        if (!validTerms.includes(parseInt(prev.term, 10))) {
-          updated = { ...updated, term: validTerms[0].toString() };
-        }
-        if (prev.expense_type && !validExpenseTypes.includes(prev.expense_type)) {
-          updated = { ...updated, expense_type: validExpenseTypes[0] };
-        }
-        return updated;
-      });
-    },
-    [editingItem],
-  );
-
-  // カテゴリ変更を検知して依存フィールドをリセット
-  useEffect(() => {
-    resetDependentFields(editForm.category);
-  }, [editForm.category, resetDependentFields]);
-
   return (
     <div className="space-y-4">
       {/* フィルタ・検索バー */}
@@ -387,6 +380,7 @@ export function SubsidyItemsTable({
         onClose={() => { setEditingItem(null); setFile(null); }}
         editForm={editForm}
         onEditFormChange={setEditForm}
+        onCategoryChange={handleEditCategoryChange}
         onSubmit={handleEditSubmit}
         isSubmitting={isSubmitting}
         uploadError={uploadError}
