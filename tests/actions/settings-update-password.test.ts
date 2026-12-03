@@ -1,0 +1,163 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSupabaseMock } from "../helpers/supabase-mock";
+
+const USER_ID = "11111111-1111-4111-8111-111111111111";
+const NOW = new Date("2026-12-03T03:00:00.000Z");
+const EXPIRES_AT = "2026-12-17T03:00:00.000Z";
+const STRONG_PASSWORD = "NewPassw0rd";
+
+const { getUser, updateUser, refreshSession, createClient } = vi.hoisted(() => ({
+  getUser: vi.fn(),
+  updateUser: vi.fn(),
+  refreshSession: vi.fn(),
+  createClient: vi.fn(),
+}));
+
+let adminDb: ReturnType<typeof createSupabaseMock>;
+
+vi.mock("server-only", () => ({}));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/utils/supabase/server", () => ({
+  createClient,
+  createAdminClient: vi.fn(() => adminDb.client),
+}));
+
+const { updateUserPassword } = await import("@/app/(authenticated)/settings/actions");
+
+function userWith(appMetadata: Record<string, unknown>) {
+  return {
+    id: USER_ID,
+    email: "4625001@ed.tus.ac.jp",
+    user_metadata: { student_number: "4625001" },
+    app_metadata: { provider: "email", ...appMetadata },
+  };
+}
+
+const FLAGGED = { must_change_password: true, temp_password_expires_at: EXPIRES_AT };
+
+let getUserById: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  adminDb = createSupabaseMock(() => ({}));
+  getUserById = vi.fn(async () => ({ data: { user: userWith(FLAGGED) }, error: null }));
+  Object.assign(adminDb.authAdmin, { getUserById });
+  createClient.mockResolvedValue({ auth: { getUser, updateUser, refreshSession } });
+  getUser.mockResolvedValue({ data: { user: userWith(FLAGGED) }, error: null });
+  updateUser.mockResolvedValue({ data: {}, error: null });
+  refreshSession.mockResolvedValue({ data: {}, error: null });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.resetAllMocks();
+});
+
+describe("updateUserPassword", () => {
+  it("changes the password, clears the forced-change flags and refreshes the session", async () => {
+    const result = await updateUserPassword(STRONG_PASSWORD);
+
+    expect(result).toEqual({ success: true });
+    expect(updateUser).toHaveBeenCalledWith({ password: STRONG_PASSWORD });
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenCalledWith(USER_ID, {
+      app_metadata: { must_change_password: null, temp_password_expires_at: null },
+    });
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not touch app_metadata for a user without the flags", async () => {
+    getUser.mockResolvedValue({ data: { user: userWith({}) }, error: null });
+
+    const result = await updateUserPassword(STRONG_PASSWORD);
+
+    expect(result).toEqual({ success: true });
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+    expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it("rejects the derived initial password before calling Auth", async () => {
+    const result = await updateUserPassword("25rc4625001");
+
+    expect(result).toEqual({
+      success: false,
+      error: "初期パスワードと同じパスワードは使用できません",
+    });
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+
+  it("maps Auth's same_password rejection to a specific message", async () => {
+    updateUser.mockResolvedValue({
+      data: {},
+      error: { code: "same_password", message: "New password should be different" },
+    });
+
+    const result = await updateUserPassword(STRONG_PASSWORD);
+
+    expect(result).toEqual({
+      success: false,
+      error: "現在のパスワードと同じパスワードは使用できません",
+    });
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("rejects a weak password without calling Auth", async () => {
+    const result = await updateUserPassword("weakpass");
+
+    expect(result.success).toBe(false);
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+
+  it("refuses a session whose temporary password has expired (exact boundary)", async () => {
+    vi.setSystemTime(new Date(EXPIRES_AT));
+
+    const result = await updateUserPassword(STRONG_PASSWORD);
+
+    expect(result).toEqual({
+      success: false,
+      error:
+        "初期パスワードの有効期限が切れています。部員管理の権限者にパスワードの再発行を依頼してください。",
+    });
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+
+  it("keeps flags that a concurrent reissue wrote after the change started", async () => {
+    getUserById.mockResolvedValue({
+      data: {
+        user: userWith({
+          must_change_password: true,
+          temp_password_expires_at: "2026-12-10T03:00:00.000Z",
+        }),
+      },
+      error: null,
+    });
+
+    const result = await updateUserPassword(STRONG_PASSWORD);
+
+    expect(result).toEqual({ success: true });
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("reports a failure when the flags cannot be cleared", async () => {
+    adminDb.authAdmin.updateUserById.mockResolvedValue({
+      data: {},
+      error: { message: "boom" },
+    } as never);
+
+    const result = await updateUserPassword(STRONG_PASSWORD);
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("パスワードは変更されましたが");
+    expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it("requires a signed-in user", async () => {
+    getUser.mockResolvedValue({ data: { user: null }, error: null });
+
+    const result = await updateUserPassword(STRONG_PASSWORD);
+
+    expect(result).toEqual({ success: false, error: "認証が必要です" });
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+});

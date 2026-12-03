@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/feedback/empty-state";
 import {
   Popover,
@@ -39,6 +40,11 @@ import { toast } from "sonner";
 import { Loader2, LogOut, Trash2, KeyRound } from "lucide-react";
 import { AddMemberDialog } from "./add-member-dialog";
 import { EditMemberDialog, type RoleOption } from "./edit-member-dialog";
+import {
+  PasswordRevealDialog,
+  type RevealedPassword,
+} from "./password-reveal-dialog";
+import { formatTempPasswordExpiry } from "@/lib/password-policy";
 import { retireMember, deleteMember, resetPasswordMember } from "../actions";
 
 export type MemberManageRow = {
@@ -48,12 +54,21 @@ export type MemberManageRow = {
   grade: number;
   role_names: string[];
   role_ids: string[];
+  /** パスワード未変更（初期・再発行のまま）のときだけ設定される */
+  pending_password_change?: {
+    expiresAt: string | null;
+    expired: boolean;
+  } | null;
 };
 
 type ManageMembersClientProps = {
   members: MemberManageRow[];
   allRoles: RoleOption[];
   isAdmin?: boolean;
+  /** ログイン中のユーザー（自分自身の PWリセットは出さない） */
+  currentUserId?: string;
+  /** パスワード未変更の状態を取得できなかったとき true（バッジが出ない理由を示す） */
+  passwordStatusUnavailable?: boolean;
 };
 
 type SortKey = "name" | "student_number" | "grade";
@@ -100,10 +115,37 @@ function SortableHeader({
   );
 }
 
+function PendingPasswordBadge({
+  pending,
+}: {
+  pending: NonNullable<MemberManageRow["pending_password_change"]>;
+}) {
+  const expiry = formatTempPasswordExpiry(pending.expiresAt);
+  const detail = pending.expired
+    ? "期限切れ"
+    : expiry
+      ? `期限 ${expiry}`
+      : "";
+  return (
+    <Badge
+      variant={pending.expired ? "danger" : "warning"}
+      title={
+        pending.expired
+          ? "一時パスワードの有効期限が切れています。ログインするにはパスワードの再発行が必要です"
+          : "初期パスワード（または再発行されたパスワード）から変更されていません"
+      }
+    >
+      パスワード未変更{detail ? `（${detail}）` : ""}
+    </Badge>
+  );
+}
+
 export function ManageMembersClient({
   members,
   allRoles,
   isAdmin = false,
+  currentUserId,
+  passwordStatusUnavailable = false,
 }: ManageMembersClientProps) {
   const [retireTarget, setRetireTarget] = useState<MemberManageRow | null>(
     null,
@@ -115,6 +157,8 @@ export function ManageMembersClient({
   const [retireLoading, setRetireLoading] = useState(false);
   const [deleteLoading, setDeleteLoading] = useState(false);
   const [resetLoading, setResetLoading] = useState(false);
+  const [revealedPassword, setRevealedPassword] =
+    useState<RevealedPassword | null>(null);
 
   // Filtering & Sorting State
   const [sort, setSort] = useState<SortState>(null);
@@ -169,11 +213,13 @@ export function ManageMembersClient({
       const res = await resetPasswordMember(resetTarget.id);
       if ("error" in res && res.error) {
         toast.error(res.error);
-      } else if ("newPassword" in res) {
-        toast.success(
-          `${resetTarget.name} さんのパスワードをリセットしました。新しいパスワード: ${res.newPassword}`,
-          { duration: 15000 },
-        );
+      } else if (res.success) {
+        setRevealedPassword({
+          title: "パスワードをリセットしました",
+          description: `${resetTarget.name} さん（${resetTarget.student_number ?? ""}）の新しいパスワードです。これまでのログイン状態は無効になりました。`,
+          password: res.newPassword,
+          expiresAt: res.passwordExpiresAt,
+        });
         setResetTarget(null);
       }
     } catch {
@@ -416,7 +462,16 @@ export function ManageMembersClient({
                 key={member.id}
                 className={isOBOG(member) ? "opacity-60" : ""}
               >
-                <TableCell className="font-medium">{member.name}</TableCell>
+                <TableCell className="font-medium">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>{member.name}</span>
+                    {member.pending_password_change && (
+                      <PendingPasswordBadge
+                        pending={member.pending_password_change}
+                      />
+                    )}
+                  </div>
+                </TableCell>
                 <TableCell className="tabular-nums">
                   {member.student_number}
                 </TableCell>
@@ -455,7 +510,7 @@ export function ManageMembersClient({
                       }}
                       allRoles={allRoles}
                     />
-                    {isAdmin && (
+                    {isAdmin && member.id !== currentUserId && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -497,6 +552,11 @@ export function ManageMembersClient({
       <div className="text-xs text-muted-foreground">
         {sorted.length} / {members.length} 件表示
       </div>
+      {passwordStatusUnavailable && (
+        <p role="status" className="text-xs text-destructive">
+          パスワードの変更状況を取得できませんでした。「パスワード未変更」の表示は正確ではありません。再読み込みしてください。
+        </p>
+      )}
 
       {/* 退部確認ダイアログ */}
       <Dialog
@@ -568,6 +628,12 @@ export function ManageMembersClient({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* 新しいパスワードの表示（閉じるまで表示し続ける） */}
+      <PasswordRevealDialog
+        revealed={revealedPassword}
+        onClose={() => setRevealedPassword(null)}
+      />
 
       {/* パスワードリセット確認ダイアログ */}
       <Dialog

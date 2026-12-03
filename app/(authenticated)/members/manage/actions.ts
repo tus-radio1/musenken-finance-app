@@ -17,6 +17,11 @@ import { toRoleAssignment } from "@/lib/roles/parse";
 import { isAdmin } from "@/lib/roles/permissions";
 import type { RoleAssignment } from "@/lib/roles/types";
 import { passwordResetRateLimiter } from "@/lib/rate-limit";
+import {
+  INITIAL_PASSWORD_VALID_DAYS,
+  REISSUED_PASSWORD_VALID_DAYS,
+  buildTempPasswordFlags,
+} from "@/lib/password-policy";
 import { getClientIp } from "@/lib/client-ip";
 import {
   addMemberSchema,
@@ -123,6 +128,11 @@ export async function addMember(raw: {
 
   const email = deriveEmail(input.student_number, true);
   const password = deriveInitialPassword(input.student_number);
+  // 初期パスワードは学籍番号から計算できるため、初回ログイン時の変更を強制し期限を設ける
+  const passwordFlags = buildTempPasswordFlags(
+    new Date(),
+    INITIAL_PASSWORD_VALID_DAYS,
+  );
 
   // 1) Auth user creation - requires admin client for auth.admin.*
   const { data: created, error: createErr } = await admin.auth.admin.createUser(
@@ -130,6 +140,7 @@ export async function addMember(raw: {
       email,
       password,
       email_confirm: true,
+      app_metadata: passwordFlags,
       user_metadata: {
         name: sanitizeForGoTrue(input.name),
         student_number: input.student_number,
@@ -186,7 +197,12 @@ export async function addMember(raw: {
 
   revalidatePath("/members/manage");
   revalidatePath("/members");
-  return { success: true, userId, initialPassword: password } as const;
+  return {
+    success: true,
+    userId,
+    initialPassword: password,
+    passwordExpiresAt: passwordFlags.temp_password_expires_at,
+  } as const;
 }
 
 // --- 部員情報更新 ---
@@ -486,11 +502,25 @@ export async function resetPasswordMember(userId: string) {
   const adminCheck = await verifyAdmin(auth);
   if (!adminCheck.ok) return { error: adminCheck.error } as const;
 
-  const newPassword = generateSecurePassword();
+  // 自分をリセットすると自分のセッションも失効し、新しいパスワードを表示する前に
+  // ログアウトされてしまう。自分のパスワードは設定画面から変更する。
+  if (userId === auth.userId) {
+    return { error: "自分のパスワードは設定画面から変更してください" } as const;
+  }
 
+  const newPassword = generateSecurePassword();
+  const passwordFlags = buildTempPasswordFlags(
+    new Date(),
+    REISSUED_PASSWORD_VALID_DAYS,
+  );
+
+  // パスワードと変更強制フラグを 1 回の更新で設定する。管理 API でパスワードを
+  // 変更すると Auth (GoTrue) が対象ユーザーの全セッション・リフレッシュトークンを
+  // 削除するため、既存のログイン状態はここで無効になる。
   const admin = createAdminClient();
   const { error: resetErr } = await admin.auth.admin.updateUserById(userId, {
     password: newPassword,
+    app_metadata: passwordFlags,
   });
 
   if (resetErr) {
@@ -498,5 +528,10 @@ export async function resetPasswordMember(userId: string) {
     return { error: "パスワードリセットに失敗しました" } as const;
   }
 
-  return { success: true, newPassword } as const;
+  revalidatePath("/members/manage");
+  return {
+    success: true,
+    newPassword,
+    passwordExpiresAt: passwordFlags.temp_password_expires_at,
+  } as const;
 }

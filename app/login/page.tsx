@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -15,6 +15,24 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { loginAction } from "./actions";
+import {
+  TEMP_PASSWORD_EXPIRED_ERROR,
+  TEMP_PASSWORD_EXPIRED_REASON,
+} from "@/lib/password-policy";
+
+// 一時パスワードの期限切れで proxy.ts からログアウトされたときの案内
+function LoginReasonNotice() {
+  const searchParams = useSearchParams();
+  if (searchParams.get("reason") !== TEMP_PASSWORD_EXPIRED_REASON) return null;
+  return (
+    <p
+      role="alert"
+      className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
+    >
+      {TEMP_PASSWORD_EXPIRED_ERROR}
+    </p>
+  );
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -61,6 +79,9 @@ export default function LoginPage() {
         </CardHeader>
         <CardContent>
           <form onSubmit={handleAuth} className="space-y-4">
+            <Suspense fallback={null}>
+              <LoginReasonNotice />
+            </Suspense>
             <div className="space-y-2">
               <Label htmlFor="student_number">学籍番号（7桁）</Label>
               <Input
