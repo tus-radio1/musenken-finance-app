@@ -14,6 +14,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import type { TablesUpdate } from "@/lib/database.types";
 import { subsidyFormSchema } from "@/lib/schema";
 import { resolveAuthContext, resolveAuthWithRoles } from "@/lib/auth/context";
 import { isAdmin } from "@/lib/roles/permissions";
@@ -213,7 +214,7 @@ export async function updateMySubsidyItem(
     };
   }
 
-  let updateData: Record<string, unknown>;
+  let updateData: TablesUpdate<"subsidy_items">;
   if (item.status === "approved") {
     // approved: receipt_url only
     updateData = {};
@@ -224,10 +225,10 @@ export async function updateMySubsidyItem(
     // pending: general fields + evidence_url (receipt_url is not allowed)
     // receipt_url は pending 時に更新不可のため分割代入で除外
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { receipt_url: _receipt_url, ...rest } = validatedValues;
+    const { receipt_url: _receipt_url, date, ...rest } = validatedValues;
     updateData = { ...rest };
-    if (validatedValues.date) {
-      updateData.date = formatDateForDatabase(validatedValues.date);
+    if (date) {
+      updateData.date = formatDateForDatabase(date);
     }
   }
 

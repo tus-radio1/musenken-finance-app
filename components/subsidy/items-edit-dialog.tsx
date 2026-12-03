@@ -49,6 +49,7 @@ type ItemsEditDialogProps = {
   onClose: () => void;
   editForm: EditFormState;
   onEditFormChange: (form: EditFormState) => void;
+  onCategoryChange: (category: string) => void;
   onSubmit: () => void;
   isSubmitting: boolean;
   uploadError?: string | null;
@@ -64,6 +65,7 @@ export function ItemsEditDialog({
   onClose,
   editForm,
   onEditFormChange,
+  onCategoryChange,
   onSubmit,
   isSubmitting,
   uploadError,
@@ -109,7 +111,7 @@ export function ItemsEditDialog({
                     <Select
                       value={editForm.category}
                       onValueChange={(val) =>
-                        onEditFormChange({ ...editForm, category: val })
+                        onCategoryChange(val)
                       }
                     >
                       <SelectTrigger id="items-edit-category">
