@@ -1,15 +1,60 @@
 import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
+import {
+  PASSWORD_CHANGE_PATH,
+  TEMP_PASSWORD_EXPIRED_REASON,
+  evaluatePasswordChangeState,
+  isPasswordChangeAllowedPath,
+} from "@/lib/password-policy";
 
 const PUBLIC_PATHS = ["/login", "/api", "/_next", "/favicon.ico"];
 const STATIC_EXTENSIONS =
   /\.(svg|png|jpg|jpeg|gif|webp|ico|css|js|woff|woff2|ttf|eot)$/;
 
+function matchesPath(pathname: string, base: string): boolean {
+  return pathname === base || pathname.startsWith(`${base}/`);
+}
+
 function isPublicPath(pathname: string): boolean {
-  return PUBLIC_PATHS.some(
-    (public_path) =>
-      pathname === public_path || pathname.startsWith(`${public_path}/`),
+  return PUBLIC_PATHS.some((public_path) => matchesPath(pathname, public_path));
+}
+
+// パスワード変更が必要なユーザーでも通すパス（変更画面と Next.js の内部パス）
+function isReachableDuringPasswordChange(pathname: string): boolean {
+  return (
+    isPasswordChangeAllowedPath(pathname) ||
+    matchesPath(pathname, "/_next") ||
+    pathname === "/favicon.ico"
   );
+}
+
+// getUser()/signOut() が更新・削除した認証 Cookie をリダイレクト等の応答にも引き継ぐ
+function withAuthCookies(
+  target: NextResponse,
+  source: NextResponse,
+): NextResponse {
+  source.cookies.getAll().forEach((cookie) => target.cookies.set(cookie));
+  return target;
+}
+
+// Supabase の認証 Cookie（sb-<ref>-auth-token とその分割チャンク）を削除する
+function clearAuthCookies(request: NextRequest, response: NextResponse): void {
+  request.cookies
+    .getAll()
+    .filter(({ name }) => name.startsWith("sb-") && name.includes("-auth-token"))
+    .forEach(({ name }) => response.cookies.delete(name));
+}
+
+function redirectTo(
+  request: NextRequest,
+  pathname: string,
+  source: NextResponse,
+  search = "",
+): NextResponse {
+  const url = request.nextUrl.clone();
+  url.pathname = pathname;
+  url.search = search;
+  return withAuthCookies(NextResponse.redirect(url), source);
 }
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
@@ -48,16 +93,58 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     data: { user },
   } = await supabase.auth.getUser();
 
+  // app_metadata は getUser()（Auth サーバーへの問い合わせ）で取得した最新値を見る。
+  // JWT のクレームは発行時点のままなので判定に使わない。
+  const passwordState = user
+    ? evaluatePasswordChangeState(user.app_metadata, new Date())
+    : null;
+
+  if (passwordState?.status === "expired") {
+    // 期限切れの一時パスワードによるセッションは破棄してログイン画面へ戻す
+    const { error: signOutError } = await supabase.auth.signOut();
+    if (signOutError) {
+      // signOut が失敗すると Cookie が残るため、認証 Cookie を直接削除する
+      console.error("[proxy] signOut for expired password failed:", signOutError);
+      clearAuthCookies(request, response);
+    }
+    if (matchesPath(pathname, "/api")) {
+      return withAuthCookies(
+        NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+        response,
+      );
+    }
+    // signOut に失敗してもリダイレクトが循環しないよう、/login はそのまま表示する
+    if (pathname === "/login") return response;
+    return redirectTo(
+      request,
+      "/login",
+      response,
+      `?reason=${TEMP_PASSWORD_EXPIRED_REASON}`,
+    );
+  }
+
+  const mustChangePassword = passwordState?.status === "must_change";
+
   if (user && pathname === "/login") {
-    const url = request.nextUrl.clone();
-    url.pathname = "/";
-    return NextResponse.redirect(url);
+    return redirectTo(
+      request,
+      mustChangePassword ? PASSWORD_CHANGE_PATH : "/",
+      response,
+    );
+  }
+
+  if (mustChangePassword && !isReachableDuringPasswordChange(pathname)) {
+    if (matchesPath(pathname, "/api")) {
+      return withAuthCookies(
+        NextResponse.json({ error: "Password change required" }, { status: 403 }),
+        response,
+      );
+    }
+    return redirectTo(request, PASSWORD_CHANGE_PATH, response);
   }
 
   if (!user && !isPublicPath(pathname)) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    return NextResponse.redirect(url);
+    return redirectTo(request, "/login", response);
   }
 
   return response;

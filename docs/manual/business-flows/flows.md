@@ -21,22 +21,28 @@ sequenceDiagram
 
     M->>UI: 「部員を追加」名前・学籍番号・学年
     UI->>S: addMember
-    S->>A: ユーザー作成（メール = 学籍番号@ed.tus.ac.jp、初期パスワード = 学籍番号から算出）
+    S->>A: ユーザー作成（メール = 学籍番号@ed.tus.ac.jp、初期パスワード = 学籍番号から算出、変更強制フラグ + 期限 14 日）
     S->>S: profiles を作成、「仮部員」役職を付与
-    S-->>UI: 初期パスワード
-    UI-->>M: トーストに 15 秒表示
+    S-->>UI: 初期パスワード・有効期限
+    UI-->>M: ダイアログに表示（閉じるまで消えない。コピー可）
     M-->>N: 初期パスワードを口頭などで伝える
     N->>L: 学籍番号 + パスワード
-    L-->>N: ホーム / へ
-    N->>N: （任意）設定でパスワード変更
+    alt 有効期限内
+        L-->>N: 設定 /settings へ（変更するまで他の画面は開けない）
+        N->>N: 設定でパスワード変更（必須）
+        N-->>N: フラグが消え、ホーム / へ
+    else 有効期限切れ
+        L-->>N: 「初期パスワードの有効期限が切れています…」（ログインできない）
+        N-->>M: パスワードの再発行を依頼（管理者が PWリセット、期限 7 日）
+    end
 ```
 
-根拠: `app/(authenticated)/members/manage/actions.ts:100-191`、`lib/account.ts:31-43`、`app/login/actions.ts:12-53`。
+根拠: `app/(authenticated)/members/manage/actions.ts` の `addMember`、`lib/account.ts:31-43`、`lib/password-policy.ts`、`app/login/actions.ts`、`proxy.ts`、`app/(authenticated)/settings/actions.ts`。
 
 > **気づき（自動調査）:**
-> - 初期パスワードは画面上で 15 秒しか見えず、権限者が本人へ伝える手段はシステムの外にあります（`add-member-dialog.tsx:45-48`）。
-> - 初期パスワードは学籍番号から計算でき、初回ログイン時の変更も強制されません（`lib/account.ts:31-34`）。
-> - 「仮部員」の役職行が DB にないと、付与は黙って省かれます（`actions.ts:177-186`）。本番 DB には「仮部員」「OB・OG」の行があることを確認済みです（2026-12-03）。migration と `supabase/seed.sql` にはないため、ローカル環境では省かれます。
+> - 権限者が初期パスワードを本人へ伝える手段はシステムの外にあります。ダイアログを閉じると再表示できません（`_components/password-reveal-dialog.tsx`）。
+> - 初期パスワードは学籍番号から計算できます（`lib/account.ts:31-34`）。初回ログイン時の変更強制と有効期限（14 日）で、使える期間を限っています。期限の確認はアプリ側だけで、Supabase Auth の API を直接呼ぶ使い方までは止められません。
+> - 「仮部員」の役職行が DB にないと、付与は黙って省かれます（`actions.ts:188-197`）。本番 DB には「仮部員」「OB・OG」の行があることを確認済みです（2026-12-03）。migration と `supabase/seed.sql` にはないため、ローカル環境では省かれます。
 
 > **UI/UX メモ:** （未記入）
 
@@ -77,7 +83,7 @@ sequenceDiagram
 ルール:
 
 - 承認・却下できるのは管理者と会計だけです。自分の申請は誰も承認できません（管理者を含む）。過年度の取引を承認できるのは管理者だけです（`lib/roles/permissions.ts:127-142`）。
-- 承認は「受付中」の行が他の操作で変わっていないことを条件に書き込みます。同時に操作された場合は「他の操作で内容が変更されたため更新できませんでした」になります（`app/actions.ts:445-468`）。
+- 承認は「受付中」の行が他の操作で変わっていないことを条件に書き込みます。同時に操作された場合は「他の操作で内容が変更されたため更新できませんでした」になります（`app/actions.ts:446-469`）。
 - 出納帳の予算残高と、予算管理の「支出額」「申請中」に反映されます（`app/(authenticated)/budget/page.tsx:229-236`）。
 
 > **気づき（自動調査）:**
@@ -280,7 +286,7 @@ flowchart TD
     I[部長・副部長] -->|閲覧のみ| J[部全体集計・財布別残高を確認]
 ```
 
-根拠: `components/ledger-view.tsx:331-333`、`app/(authenticated)/ledger/actions.ts:65-111`、`app/actions.ts:276-295`、`supabase/migrations/20261025100000_auto_approve_transfers.sql`。
+根拠: `components/ledger-view.tsx:331-333`、`app/(authenticated)/ledger/actions.ts:65-111`、`app/actions.ts:277-296`、`supabase/migrations/20261025100000_auto_approve_transfers.sql`。
 
 > **気づき（自動調査）:**
 > - 通常の収入・支出を部全体会計に記録するとき、出納帳から離れて経費申請画面へ移る必要があります。
@@ -314,7 +320,7 @@ sequenceDiagram
 
 根拠: `app/(authenticated)/budget/actions.ts:131-199`、`supabase/functions/update-fiscal-year/index.ts:46-110`、`supabase/migrations/20260401023041_schedule_update_fiscal_year.sql`。
 
-- 経費は日付から会計年度が決まります。日付に該当する年度の行がないと「会計年度の取得に失敗しました」で登録できません（`app/actions.ts:261-272`）。
+- 経費は日付から会計年度が決まります。日付に該当する年度の行がないと「会計年度の取得に失敗しました」で登録できません（`app/actions.ts:262-273`）。
 - 支援金は日付に関係なく「現在の年度」で登録されます（`app/(authenticated)/subsidies/actions.ts:79-85`）。
 
 > **気づき（自動調査）:**
@@ -346,8 +352,8 @@ stateDiagram-v2
 ```
 
 - 保護された役職: 管理者・会計・部長・副部長・グループ所属ロール、および `type` が `general` でない役職（`lib/roles/assignment.ts:1-33`）。
-- 退部処理は学年を 0 にし、他の役職を外して「OB・OG」を付けます。元に戻す画面はありません（`app/(authenticated)/members/manage/actions.ts:311-412`）。
-- 削除は論理削除で、ログインを停止します。取引・変更履歴と氏名は残ります（`actions.ts:414-461`）。
+- 退部処理は学年を 0 にし、他の役職を外して「OB・OG」を付けます。元に戻す画面はありません（`app/(authenticated)/members/manage/actions.ts:327-428`）。
+- 削除は論理削除で、ログインを停止します。取引・変更履歴と氏名は残ります（`actions.ts:430-477`）。
 - 本人ができる変更はパスワードとテーマだけです（`/settings`）。
 
 > **気づき（自動調査）:**
@@ -363,7 +369,7 @@ stateDiagram-v2
 
 | 操作 | 記録する場所 |
 | --- | --- |
-| 経費の登録・承認・却下・編集 | `app/actions.ts:340`、`:471`、`:708`、`:773` |
+| 経費の登録・承認・却下・編集 | `app/actions.ts:341`、`:472`、`:709`、`:774` |
 | 経費の削除（物理削除） | DB トリガー `audit_deleted_transaction`（`supabase/migrations/20261025121000_preserve_deleted_receipt_evidence.sql:16`） |
 | 資金移動の登録 | RPC `create_transfer`（`supabase/migrations/20261025100000_auto_approve_transfers.sql`） |
 | 支援金の状況変更・編集・削除（支援金管理） | `app/(authenticated)/subsidies/manage/actions.ts:100`、`:229`、`:274` |

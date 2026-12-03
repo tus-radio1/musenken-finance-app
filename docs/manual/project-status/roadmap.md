@@ -23,11 +23,11 @@
 |---|------|------|--------|
 | S1 | 部員管理権限を持つ人が、任意のロール（全体管理者を含む）を付与できる | `app/(authenticated)/members/manage/actions.ts` `updateMember` | S |
 | S2 | 補助金の自分の申請を更新するときに生の `values` を展開しているため、`status`・`approved_amount`・`applicant_id` を書き換えられる | `app/(authenticated)/subsidies/actions.ts:186-187` | S |
-| S3 | ログインしていれば、他人の領収書ファイルを削除・上書きできる（`existingPath` とファイル名をクライアントが指定できる） | `app/actions.ts:131-151` | M |
+| S3 | ログインしていれば、他人の領収書ファイルを削除・上書きできる（`existingPath` とファイル名をクライアントが指定できる） | `app/actions.ts:131-152` | M |
 | S4 | ~~`receipts` バケットが public 設定で、URL を知っていれば誰でも閲覧できる~~ **対応済み**：バケットを private にし、閲覧はログイン確認後に発行する 5 分間の署名付き URL のみにした（`GET /api/receipts`）。デプロイはアプリを先、マイグレーションを後にすること | `supabase/migrations/20261022130000_make_receipts_bucket_private.sql`、`app/api/receipts/route.ts` | M |
 | B1 | Server Actions の受信上限が `"5mb"` なのに、画面とサーバーのチェックは 10MB を約束している | `next.config.ts:8`、`app/actions.ts:118` | S |
 | B2 | Safari・iOS では WebP に変換できず、中身が PNG のファイルを `.webp` として保存している | `lib/image.ts:52-77` | S |
-| B3 | 領収書を差し替えるとき、古いファイルを先に削除しているため、アップロードが失敗すると参照先が消える | `app/actions.ts:129-151` | S |
+| B3 | 領収書を差し替えるとき、古いファイルを先に削除しているため、アップロードが失敗すると参照先が消える | `app/actions.ts:129-152` | S |
 
 S1〜S3 では service-role クライアントを使っているため、RLS で防げません。本番環境に悪用の痕跡がないかの確認もあわせて検討してください。
 

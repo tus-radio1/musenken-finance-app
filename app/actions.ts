@@ -144,7 +144,8 @@ async function checkExistingClubWrite(
 }
 
 export async function signOut() {
-  const authResult = await resolveAuthContext();
+  // パスワード変更が必要なユーザーもログアウトできるようにする
+  const authResult = await resolveAuthContext({ allowPendingPasswordChange: true });
   if (authResult.ok) {
     await authResult.context.supabase.auth.signOut();
   }
