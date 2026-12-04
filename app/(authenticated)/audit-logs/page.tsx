@@ -39,7 +39,10 @@ export default async function AuditLogsPage({ searchParams }: Props) {
   const params = parsed.data;
   const bounds = auditDateBounds(params);
   let query = auth.supabase.from("audit_logs")
-    .select("id, table_name, record_id, action, old_data, new_data, changed_by, changed_at", { count: "exact" });
+    .select(
+      "id, table_name, record_id, action, old_data, new_data, changed_by, changed_at, source, actor_kind",
+      { count: "exact" },
+    );
   if (params.table) query = query.eq("table_name", params.table);
   if (params.action) query = query.eq("action", params.action);
   if (params.actor) query = query.eq("changed_by", params.actor);
@@ -110,9 +113,13 @@ export default async function AuditLogsPage({ searchParams }: Props) {
           return <li key={log.id} className="rounded-lg border bg-card p-4" data-audit-id={log.id}>
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <time dateTime={log.changed_at}>{formatAuditTimestamp(log.changed_at)}</time>
-              <span>{(log.changed_by && actors.get(log.changed_by)) || "不明"}</span>
+              <span>
+                {(log.changed_by && actors.get(log.changed_by)) ||
+                  (log.actor_kind === "service" ? "サービス" : "不明")}
+              </span>
               <Badge variant="secondary">{AUDIT_TABLE_LABELS[log.table_name as keyof typeof AUDIT_TABLE_LABELS] ?? log.table_name}</Badge>
               <Badge variant="outline">{AUDIT_ACTION_LABELS[log.action as keyof typeof AUDIT_ACTION_LABELS] ?? log.action}</Badge>
+              {log.source === "legacy" && <Badge variant="outline" className="text-xs">legacy</Badge>}
             </div>
             <p className="mt-2 break-words text-sm">{auditRecordSummary(log.table_name, log.old_data, log.new_data, log.record_id)}</p>
             <details className="mt-3 text-sm">

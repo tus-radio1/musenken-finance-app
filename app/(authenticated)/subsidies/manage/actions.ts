@@ -1,6 +1,5 @@
 "use server";
 
-import { logAuditEvent } from "@/lib/audit-log";
 import { readAllSubsidies, readProfilesList } from "@/lib/subsidies-data";
 import {
   updateSubsidyStatusSchema,
@@ -93,14 +92,6 @@ export async function updateSubsidyStatus(id: string, status: string) {
   if (!updatedRows || updatedRows.length !== 1) {
     return { error: SUBSIDY_NOT_UPDATED_ERROR };
   }
-
-  await logAuditEvent({
-    tableName: "subsidy_items",
-    recordId: id,
-    action: "UPDATE",
-    newData: { status: validatedStatus },
-    changedBy: auth.profileId,
-  });
 
   revalidatePath("/subsidies");
   revalidatePath("/subsidies/manage");
@@ -196,14 +187,6 @@ export async function updateSubsidyItem(
     });
   }
 
-  await logAuditEvent({
-    tableName: "subsidy_items",
-    recordId: id,
-    action: "UPDATE",
-    newData: updatesToWrite as Record<string, unknown>,
-    changedBy: auth.profileId,
-  });
-
   revalidatePath("/subsidies");
   revalidatePath("/subsidies/manage");
   revalidatePath("/");
@@ -240,14 +223,6 @@ export async function deleteSubsidyItem(id: string) {
   if (deletedId !== id) {
     return { error: SUBSIDY_NOT_UPDATED_ERROR };
   }
-
-  await logAuditEvent({
-    tableName: "subsidy_items",
-    recordId: id,
-    action: "SOFT_DELETE",
-    newData: { deleted_at: new Date().toISOString() },
-    changedBy: auth.profileId,
-  });
 
   revalidatePath("/subsidies");
   revalidatePath("/subsidies/manage");

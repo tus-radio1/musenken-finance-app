@@ -13,8 +13,8 @@
  * 承認フロー (approval_status) の許可遷移:
  *   pending → approved | rejected   (updateTransactionStatus — 管理者・会計)
  *   管理者・会計は updateTransaction で承認ステータスを直接変更できる。
- *   会計は自分の取引と過年度の取引を変更できない。管理者が自分の取引を
- *   変更するのは break-glass の修正で、監査ログを先に記録できた場合のみ行う。
+ *   Accounting cannot edit its own or past-year transactions. An admin's self-row approval
+ *   correction is recorded by the database row trigger in the mutation transaction.
  *   Transfers are approved by create_transfer; individual legs cannot be changed.
  */
 
@@ -24,7 +24,6 @@ import { createAdminClient } from "@/utils/supabase/server";
 import { z } from "zod";
 import { formSchema } from "@/lib/schema";
 import type { TablesInsert, TablesUpdate } from "@/lib/database.types";
-import { logAuditEvent, recordAuditEvent } from "@/lib/audit-log";
 import { uploadRateLimiter } from "@/lib/rate-limit";
 import { formatDateForDatabase } from "@/lib/date";
 import {
@@ -52,7 +51,6 @@ import {
   type ApprovalDenialReason,
 } from "@/lib/roles/permissions";
 import {
-  ADMIN_SELF_ROW_CORRECTION,
   approvalFieldsForDecision,
   approvalFieldsForStatusChange,
   type ApprovalFields,
@@ -338,14 +336,6 @@ async function persistTransaction(
     return { error: "登録に失敗しました" };
   }
 
-  await logAuditEvent({
-    tableName: "transactions",
-    recordId,
-    action: "INSERT",
-    newData: insertData,
-    changedBy: auth.profileId,
-  });
-
   revalidatePath("/ledger");
   revalidatePath("/applications");
   return { success: true };
@@ -468,20 +458,6 @@ export async function updateTransactionStatus(
   if (!updatedRows || updatedRows.length !== 1) {
     return { error: STALE_TRANSACTION_ERROR };
   }
-
-  await logAuditEvent({
-    tableName: "transactions",
-    recordId: transactionId,
-    action: "UPDATE",
-    oldData: {
-      approval_status: transaction.approval_status,
-      approved_by: transaction.approved_by,
-      approved_at: transaction.approved_at,
-      rejected_reason: transaction.rejected_reason,
-    },
-    newData: newStatusData,
-    changedBy: auth.profileId,
-  });
 
   revalidatePath("/ledger");
   return { success: true };
@@ -646,7 +622,6 @@ export async function updateTransaction(
 
   const now = new Date().toISOString();
   let approvalUpdates: ApprovalFields = {};
-  let isAdminSelfRowCorrection = false;
 
   if (isStatusChanged || isApprovedByChanged) {
     const isOwnRow =
@@ -679,7 +654,6 @@ export async function updateTransaction(
         approvalFieldsForStatusChange(requestedStatus, auth.profileId, now)),
       ...(isApprovedByChanged && { approved_by: requestedApprovedBy }),
     };
-    isAdminSelfRowCorrection = isAdmin(access) && isOwnRow;
   }
 
   const updates: TablesUpdate<"transactions"> = {
@@ -689,38 +663,8 @@ export async function updateTransaction(
     ...approvalUpdates,
   };
 
-  const auditOldData = {
-    amount: transaction.amount,
-    created_by: transaction.created_by,
-    approval_status: transaction.approval_status,
-    approved_by: transaction.approved_by,
-    approved_at: transaction.approved_at,
-    rejected_reason: transaction.rejected_reason,
-  };
-  const breakGlassMarker = isAdminSelfRowCorrection
-    ? { break_glass: ADMIN_SELF_ROW_CORRECTION }
-    : {};
-
-  // Break-glass: an admin changing approval fields on their own row is only
-  // allowed with an audit record. The record is written first and the change
-  // is aborted when it cannot be stored (fail closed). If the update then
-  // fails, the record stays as an attempt (phase "intent").
-  if (isAdminSelfRowCorrection) {
-    const audit = await recordAuditEvent({
-      tableName: "transactions",
-      recordId: id,
-      action: "UPDATE",
-      oldData: auditOldData,
-      newData: { ...updates, ...breakGlassMarker, phase: "intent" },
-      changedBy: auth.profileId,
-    });
-    if (!audit.ok) {
-      return { error: "監査ログを記録できなかったため、変更を中止しました" };
-    }
-  }
-
-  // Conditional write: every value read above that the permission checks or
-  // the audit record depend on must be unchanged, so a concurrent decision or
+  // Conditional write: every value read above that the permission checks depend
+  // on must be unchanged, so a concurrent decision or
   // correction is never overwritten. RLS or a concurrent change leaves 0 rows,
   // which is reported as an error.
   let updateQuery = auth.supabase
@@ -770,15 +714,6 @@ export async function updateTransaction(
       actorUserId: auth.userId,
     });
   }
-
-  await logAuditEvent({
-    tableName: "transactions",
-    recordId: id,
-    action: "UPDATE",
-    oldData: auditOldData,
-    newData: { ...updates, ...breakGlassMarker },
-    changedBy: auth.profileId,
-  });
 
   revalidatePath("/ledger");
   revalidatePath("/applications");
