@@ -1,0 +1,27 @@
+name: Dependabot auto-merge
+
+# Enables GitHub auto-merge on Dependabot patch/minor PRs. The merge happens
+# only after every required check in the develop/main ruleset (app, db, e2e)
+# passes. Major updates are left for a manual decision: CI cannot prove them
+# safe (for example, CLI versions are pinned in the workflows).
+
+on: pull_request
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  enable-auto-merge:
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'tus-radio1/musenken-finance-app'
+    steps:
+      - id: metadata
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - if: steps.metadata.outputs.update-type == 'version-update:semver-patch' || steps.metadata.outputs.update-type == 'version-update:semver-minor'
+        run: gh pr merge --auto --merge "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
