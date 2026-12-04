@@ -2,7 +2,7 @@
 
 /**
  * 支援金申請一覧: 編集ダイアログ
- * Approved status allows receipt upload only; other statuses allow full editing.
+ * Approved status allows receipt and remarks editing; pending allows full editing.
  */
 
 import { Loader2, CalendarIcon } from "lucide-react";
@@ -83,23 +83,37 @@ export function ItemsEditDialog({
       <DialogContent className={`${DIALOG_WIDTH_CLASS.form} max-h-[90vh] overflow-y-auto`}>
         <DialogHeader>
           <DialogTitle>
-            {editingItem?.status === "approved" ? "領収書のアップロード" : "申請内容の修正"}
+            {editingItem?.status === "approved" ? "領収書・備考の編集" : "申請内容の修正"}
           </DialogTitle>
         </DialogHeader>
         <div className="grid gap-4 py-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(18rem,1fr)]">
           {editingItem?.status === "approved" ? (
-            /* Approved status: receipt upload only. */
-            <div className="px-1 lg:col-span-2">
+            /* Approved status: receipt and remarks only. */
+            <div className="grid gap-4 px-1 lg:col-span-2 lg:grid-cols-2">
               <FileDropzone
                 label="領収書画像"
                 file={file}
                 onFileChange={onFileChange}
-                existingUrl={editingItem?.receipt_url}
+                existingUrl={editingItem.receipt_url}
                 disabled={isSubmitting}
                 error={uploadError}
                 className="flex flex-col"
                 dropzoneClassName="lg:min-h-56"
               />
+              <div className="space-y-2">
+                <Label htmlFor="items-edit-approved-remarks">備考</Label>
+                <Textarea
+                  id="items-edit-approved-remarks"
+                  value={editForm.remarks}
+                  onChange={(event) =>
+                    onEditFormChange({ ...editForm, remarks: event.target.value })
+                  }
+                  placeholder="補足事項があれば記載してください..."
+                  className="resize-none"
+                  rows={5}
+                  disabled={isSubmitting}
+                />
+              </div>
             </div>
           ) : (
             /* 未承認: 全フィールド編集 */

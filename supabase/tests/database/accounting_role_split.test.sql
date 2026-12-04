@@ -2,7 +2,7 @@
 -- inside this transaction, not a copy of its UPDATE. All fixtures roll back.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(47);
+SELECT plan(48);
 SELECT is((SELECT cardinality(statements) FROM supabase_migrations.schema_migrations
   WHERE version = '20261023110000'), 1, 'actual Migration B is available in local migration history');
 
@@ -194,8 +194,9 @@ UPDATE public.accounting_groups SET is_active = true
 SELECT ok(public.is_restricted_api_writer(), 'member remains subject to protected-column guards');
 SELECT throws_ok($$SELECT public.soft_delete_subsidy_item('a9600000-0000-4000-8000-000000000002')$$,
   '42501', NULL, 'member cannot use soft-delete RPC');
-UPDATE public.subsidy_items SET deleted_at = now()
-  WHERE id = 'a9600000-0000-4000-8000-000000000002';
+SELECT throws_ok($$UPDATE public.subsidy_items SET deleted_at = now()
+  WHERE id = 'a9600000-0000-4000-8000-000000000002'$$,
+  '42501', NULL, 'member cannot soft-delete an approved item through UPDATE');
 RESET ROLE;
 SELECT is((SELECT is_active FROM public.accounting_groups
   WHERE id = 'a9200000-0000-4000-8000-000000000002'), false, 'member cannot update groups');

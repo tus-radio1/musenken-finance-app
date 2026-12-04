@@ -229,7 +229,10 @@ export function SubsidyItemsTable({
 
     let updateValues: Parameters<typeof updateMySubsidyItem>[1];
     if (isApproved) {
-      updateValues = { receipt_url: uploadedFileUrl };
+      updateValues = {
+        receipt_url: uploadedFileUrl,
+        remarks: editForm.remarks || null,
+      };
     } else {
       updateValues = {
         category: editForm.category,

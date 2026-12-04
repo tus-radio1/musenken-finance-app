@@ -216,10 +216,13 @@ export async function updateMySubsidyItem(
 
   let updateData: TablesUpdate<"subsidy_items">;
   if (item.status === "approved") {
-    // approved: receipt_url only
+    // approved: applicants may update only the receipt and remarks.
     updateData = {};
     if (validatedValues.receipt_url !== undefined) {
       updateData.receipt_url = validatedValues.receipt_url;
+    }
+    if (validatedValues.remarks !== undefined) {
+      updateData.remarks = validatedValues.remarks;
     }
   } else {
     // pending: general fields + evidence_url (receipt_url is not allowed)

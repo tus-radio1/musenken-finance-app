@@ -15,6 +15,43 @@ const lookups = {
 };
 
 describe("shared ledger reader", () => {
+  it("loads receipt_received subsidies for the legacy virtual ledger", async () => {
+    const { client, calls } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") {
+        return { data: { id: "group", type: "general" } };
+      }
+      if (call.table === "subsidy_items") {
+        return {
+          data: [{
+            id: "subsidy",
+            name: "Receipt received",
+            requested_amount: 2000,
+            approved_amount: 1500,
+            actual_amount: 1200,
+            created_at: "2026-10-01",
+            applicant_id: "member",
+            receipt_date: null,
+            status: "receipt_received",
+          }],
+        };
+      }
+      return { data: [] };
+    });
+    const auth = { supabase: client } as unknown as AuthContext;
+
+    const result = await readLedgerTransactions(auth, access, params, lookups);
+
+    expect(result.data?.map((row) => row.id).sort()).toEqual([
+      "subsidy-expense-subsidy",
+      "subsidy-income-subsidy",
+    ]);
+    const subsidyQuery = calls.find((call) => call.table === "subsidy_items");
+    expect(subsidyQuery?.filters).toContainEqual({
+      method: "in",
+      args: ["status", ["approved", "receipt_received", "receipt_submitted", "paid"]],
+    });
+  });
+
   it("reuses SSR lookups while still querying the group before protected data", async () => {
     const { client, calls } = createSupabaseMock((call) => {
       if (call.table === "accounting_groups") return { data: { id: "group", type: "general" } };

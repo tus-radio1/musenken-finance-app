@@ -13,7 +13,6 @@ import { resolveAuthContext, resolveAuthWithRoles } from "@/lib/auth/context";
 import {
   canManageSubsidies,
   canSoftDeleteSubsidyItems,
-  isAdmin,
 } from "@/lib/roles/permissions";
 import {
   RECEIPT_PATH_ERROR_MESSAGE,
@@ -58,36 +57,34 @@ export async function updateSubsidyStatus(id: string, status: string) {
     return { error: "権限がありません" };
   }
 
-  // "unexecuted" also deletes the linked transactions. Count them first: only
-  // admins (and owners of pending rows) may delete transactions under RLS, so
-  // a non-admin with linked rows is stopped before anything is written.
-  // Making the two writes atomic is R6.
-  const isUnexecuted = validatedStatus === "unexecuted";
-  let linkedCount = 0;
-  if (isUnexecuted) {
-    const { count, error: countError } = await auth.supabase
-      .from("transactions")
-      .select("id", { count: "exact", head: true })
-      .eq("subsidy_item_id", id);
-    if (countError || count === null) {
-      console.error("updateSubsidyStatus linked count error:", countError);
-      return { error: "関連する出納帳データの確認に失敗しました" };
+  let currentStatus: string | null = null;
+  if (validatedStatus === "rejected") {
+    const { data: currentItem, error: currentStatusError } = await auth.supabase
+      .from("subsidy_items")
+      .select("status")
+      .eq("id", id)
+      .is("deleted_at", null)
+      .single();
+    if (currentStatusError || !currentItem) {
+      console.error("updateSubsidyStatus current status error:", currentStatusError);
+      return { error: SUBSIDY_NOT_UPDATED_ERROR };
     }
-    linkedCount = count;
-    if (linkedCount > 0 && !isAdmin(access)) {
-      return {
-        error: "出納帳に関連データがあるため、管理者に操作を依頼してください",
-      };
+    currentStatus = currentItem.status;
+    if (currentStatus !== "accounting_received") {
+      return { error: "却下にできるのは受付済の申請のみです" };
     }
   }
 
   // Uses createClient() with RLS - authorization is enforced by RLS policies
-  const { data: updatedRows, error } = await auth.supabase
+  let updateQuery = auth.supabase
     .from("subsidy_items")
     .update({ status: validatedStatus })
     .eq("id", id)
-    .is("deleted_at", null)
-    .select("id");
+    .is("deleted_at", null);
+  if (currentStatus !== null) {
+    updateQuery = updateQuery.eq("status", currentStatus);
+  }
+  const { data: updatedRows, error } = await updateQuery.select("id");
 
   if (error) {
     console.error("updateSubsidyStatus error:", JSON.stringify(error, null, 2));
@@ -104,33 +101,6 @@ export async function updateSubsidyStatus(id: string, status: string) {
     newData: { status: validatedStatus },
     changedBy: auth.profileId,
   });
-
-  if (isUnexecuted && linkedCount > 0) {
-    // Physical delete related transactions
-    const { data: relatedTx, error: txError } = await auth.supabase
-      .from("transactions")
-      .delete()
-      .eq("subsidy_item_id", id)
-      .select("id");
-
-    if (txError) {
-      console.error("Failed to delete related transactions:", txError);
-      return { error: "関連する出納帳データの削除に失敗しました" };
-    }
-
-    // The audit_deleted_transaction trigger records each deleted row.
-
-    if ((relatedTx?.length ?? 0) < linkedCount) {
-      console.error(
-        "updateSubsidyStatus: linked transactions only partly deleted",
-        { expected: linkedCount, deleted: relatedTx?.length ?? 0 },
-      );
-      return {
-        error:
-          "ステータスは更新しましたが、関連する出納帳データの一部を削除できませんでした",
-      };
-    }
-  }
 
   revalidatePath("/subsidies");
   revalidatePath("/subsidies/manage");
