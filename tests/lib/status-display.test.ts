@@ -6,6 +6,8 @@ import {
   TRANSACTION_STATUS_DISPLAY,
   getStatusDisplay,
 } from "@/lib/status-display";
+import { Constants } from "@/lib/database.types";
+import { updateSubsidyStatusSchema } from "@/lib/validations";
 
 const EXPECTED_TRANSACTION_STATUSES = [
   "pending",
@@ -51,6 +53,17 @@ function countSourceMatches(directory: string, phrase: string): number {
 }
 
 describe("status display registry", () => {
+  it("keeps subsidy display, validation, and generated database enums in sync", () => {
+    const databaseStatuses = [...Constants.public.Enums.subsidy_status].sort();
+    const displayStatuses = Object.keys(SUBSIDY_STATUS_DISPLAY).sort();
+    const validationStatuses = [
+      ...updateSubsidyStatusSchema.shape.status.options,
+    ].sort();
+
+    expect(displayStatuses).toEqual(databaseStatuses);
+    expect(validationStatuses).toEqual(databaseStatuses);
+  });
+
   it("maps every transaction and subsidy status to a label and semantic variant", () => {
     expect(Object.keys(TRANSACTION_STATUS_DISPLAY).sort()).toEqual(
       EXPECTED_TRANSACTION_STATUSES.sort(),

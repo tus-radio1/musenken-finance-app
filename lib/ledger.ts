@@ -91,6 +91,13 @@ export type SubsidyItemData = {
   accounting_group_id?: string | null;
 };
 
+const LEGACY_LEDGER_SUBSIDY_STATUSES = [
+  "approved",
+  "receipt_received",
+  "receipt_submitted",
+  "paid",
+] as const;
+
 /**
  * transaction と subsidy_item を受け取り、
  * 支援金充当分を除外した通常の取引と、支援金の実質負担額・受領額を結合・計算した
@@ -101,7 +108,12 @@ export function synthesizeLedgerRows(
   subsidyData: SubsidyItemData[],
   requestedGroupId?: string | null,
 ): TransactionRow[] {
-  const processedSubsidyIds = new Set(subsidyData?.map((s) => s.id) || []);
+  const ledgerSubsidies = subsidyData.filter((item) =>
+    LEGACY_LEDGER_SUBSIDY_STATUSES.includes(
+      item.status as (typeof LEGACY_LEDGER_SUBSIDY_STATUSES)[number],
+    ),
+  );
+  const processedSubsidyIds = new Set(ledgerSubsidies.map((item) => item.id));
 
   // 支援金(処理済)に紐づく生のtransactionsを除外（支援金の仮想行を優先表示するため）
   const filteredTxRows = txRows.filter(
@@ -110,8 +122,8 @@ export function synthesizeLedgerRows(
 
   // 支援金データを仮想の TransactionRow に変換
   const subsidyRows: TransactionRow[] = [];
-  if (subsidyData && subsidyData.length > 0) {
-    subsidyData.forEach((item) => {
+  if (ledgerSubsidies.length > 0) {
+    ledgerSubsidies.forEach((item) => {
       const actualExpense = item.actual_amount || 0;
       const approvedAmount = item.approved_amount || 0;
 

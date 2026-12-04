@@ -158,11 +158,17 @@ export function ManageDesktopTable({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {getStatusOptions("subsidy").map(({ value, label }) => (
+                      {getStatusOptions("subsidy")
+                        .filter(({ value }) =>
+                          value !== "rejected" ||
+                          item.status === "accounting_received" ||
+                          item.status === "rejected",
+                        )
+                        .map(({ value, label }) => (
                         <SelectItem key={value} value={value}>
                           {label}
                         </SelectItem>
-                      ))}
+                        ))}
                     </SelectContent>
                   </Select>
                 </td>

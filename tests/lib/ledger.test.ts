@@ -187,6 +187,32 @@ describe("synthesizeLedgerRows", () => {
     expect(result.some((r) => r.id.startsWith("subsidy-"))).toBe(true);
   });
 
+  it("synthesizes receipt_received items and hides their linked raw transaction", () => {
+    const linkedTx: TransactionRow = {
+      ...baseTx,
+      id: "tx-receipt-received",
+      subsidy_item_id: "sub-receipt-received",
+    };
+    const subsidy: SubsidyItemData = {
+      id: "sub-receipt-received",
+      name: "Receipt received subsidy",
+      requested_amount: 2000,
+      approved_amount: 1500,
+      actual_amount: 1200,
+      created_at: "2025-04-05",
+      applicant_id: "user-2",
+      receipt_date: "2025-04-10",
+      status: "receipt_received",
+    };
+
+    const result = synthesizeLedgerRows([linkedTx], [subsidy], "grp-1");
+
+    expect(result.map((row) => row.id).sort()).toEqual([
+      "subsidy-expense-sub-receipt-received",
+      "subsidy-income-sub-receipt-received",
+    ]);
+  });
+
   it("sorts rows by date descending", () => {
     const tx1: TransactionRow = { ...baseTx, id: "old", date: "2025-01-01" };
     const tx2: TransactionRow = { ...baseTx, id: "new", date: "2025-06-01" };

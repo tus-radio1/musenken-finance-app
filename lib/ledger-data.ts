@@ -58,7 +58,7 @@ export async function readLedgerTransactions(
       "id, name, requested_amount, approved_amount, actual_amount, created_at, applicant_id, receipt_date, status",
     )
     .eq("accounting_group_id", requestedGroupId)
-    .in("status", ["approved", "receipt_submitted", "paid"])
+    .in("status", ["approved", "receipt_received", "receipt_submitted", "paid"])
     .is("deleted_at", null);
 
   if (typeof params.fyYear !== "undefined") {

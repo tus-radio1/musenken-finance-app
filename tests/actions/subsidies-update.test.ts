@@ -94,6 +94,9 @@ const { updateMySubsidyItem } = await import(
 const { updateSubsidyItem } = await import(
   "@/app/(authenticated)/subsidies/manage/actions"
 );
+const { updateSubsidyStatus } = await import(
+  "@/app/(authenticated)/subsidies/manage/actions"
+);
 const { logAuditEvent } = await import("@/lib/audit-log");
 
 // ---------------------------------------------------------------------------
@@ -143,10 +146,11 @@ describe("updateMySubsidyItem", () => {
     expectNoPrivilegedKeys(payload);
   });
 
-  it("only writes receipt_url for an approved item", async () => {
+  it("writes receipt_url and remarks only for an approved item", async () => {
     itemStatus = "approved";
     const values = {
       receipt_url: `${APPLICANT_ID}/a.png`,
+      remarks: "Receipt uploaded",
       name: "ignored",
       ...PRIVILEGED_KEYS,
     } as MyUpdateValues;
@@ -154,7 +158,32 @@ describe("updateMySubsidyItem", () => {
     const result = await updateMySubsidyItem(ITEM_ID, values);
 
     expect(result).toEqual({ success: true });
-    expect(updatePayloads(adminDb)).toEqual([{ receipt_url: `${APPLICANT_ID}/a.png` }]);
+    expect(updatePayloads(adminDb)).toEqual([
+      { receipt_url: `${APPLICANT_ID}/a.png`, remarks: "Receipt uploaded" },
+    ]);
+  });
+
+  it.each([
+    "receipt_received",
+    "receipt_submitted",
+    "paid",
+    "unexecuted",
+    "application_rejected",
+    "rejected",
+    "accounting_received",
+    "application_in_progress",
+  ])("refuses applicant edits in %s", async (status) => {
+    itemStatus = status;
+
+    const result = await updateMySubsidyItem(ITEM_ID, {
+      remarks: "should not be written",
+      receipt_url: `${APPLICANT_ID}/a.png`,
+    });
+
+    expect(result).toEqual({
+      error: "受付中または審査通過の申請のみ編集できます",
+    });
+    expect(updatePayloads(adminDb)).toHaveLength(0);
   });
 
   it("excludes receipt_url and formats date for a pending item", async () => {
@@ -232,5 +261,38 @@ describe("updateSubsidyItem (manage)", () => {
 
     expect(result).toEqual({ error: "権限がありません" });
     expect(updatePayloads(userDb)).toHaveLength(0);
+  });
+});
+
+describe("updateSubsidyStatus (manage)", () => {
+  it("changes unexecuted status without deleting linked transactions", async () => {
+    const result = await updateSubsidyStatus(ITEM_ID, "unexecuted");
+
+    expect(result).toEqual({ success: true });
+    expect(updatePayloads(userDb)).toEqual([{ status: "unexecuted" }]);
+    expect(writesTo(userDb.calls, "transactions")).toHaveLength(0);
+  });
+
+  it("rejects a move to rejected from any status other than accounting_received", async () => {
+    itemStatus = "pending";
+
+    const result = await updateSubsidyStatus(ITEM_ID, "rejected");
+
+    expect(result).toEqual({
+      error: "却下にできるのは受付済の申請のみです",
+    });
+    expect(updatePayloads(userDb)).toHaveLength(0);
+  });
+
+  it("allows rejected from accounting_received and guards the write by current status", async () => {
+    itemStatus = "accounting_received";
+
+    const result = await updateSubsidyStatus(ITEM_ID, "rejected");
+
+    expect(result).toEqual({ success: true });
+    const [update] = writesTo(userDb.calls, "subsidy_items").filter(
+      (call) => call.op === "update",
+    );
+    expect(eqValue(update, "status")).toBe("accounting_received");
   });
 });
