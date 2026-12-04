@@ -93,6 +93,15 @@ export function auditValueText(value: Json | undefined): string {
 }
 
 export function auditRecordSummary(table: string, oldData: Json, newData: Json, recordId: string): string {
+  const after = asRecord(newData);
+  if (
+    table === "profiles"
+    && after.event === "password_reset_requested"
+    && after.target_user_id === recordId
+  ) {
+    return `パスワードリセット要求 / ${recordId}`;
+  }
+
   const data = { ...asRecord(oldData), ...asRecord(newData) };
   if (table === "transactions") {
     return [data.date, data.description, typeof data.amount === "number" ? formatCurrency(data.amount) : undefined]

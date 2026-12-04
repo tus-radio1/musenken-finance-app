@@ -439,6 +439,17 @@ describe("member writes by a non-admin manager", () => {
     expect(userDb.client.rpc).toHaveBeenCalledWith("update_member", expect.any(Object));
     expect(writesTo(adminDb.calls, "profiles")).toHaveLength(0);
     expect(writesTo(adminDb.calls, "user_roles")).toHaveLength(0);
+
+    const retry = await updateMember(TARGET_ID, {
+      ...BASE_DATA,
+      role_ids: [PROVISIONAL_ROLE_ID],
+    });
+
+    expect(retry).toEqual({ success: true });
+    expect(userDb.client.rpc.mock.calls.filter(([name]) => name === "update_member")).toHaveLength(2);
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenCalledTimes(2);
+    expect(writesTo(adminDb.calls, "profiles")).toHaveLength(0);
+    expect(writesTo(adminDb.calls, "user_roles")).toHaveLength(0);
   });
 
   it("updateMember stops before Auth when the RPC finds no live profile", async () => {
@@ -461,6 +472,23 @@ describe("member writes by a non-admin manager", () => {
     expect(userDb.client.rpc).toHaveBeenCalledWith("retire_member", { p_user_id: TARGET_ID });
     expect(writesTo(adminDb.calls, "user_roles")).toHaveLength(0);
     expect(writesTo(adminDb.calls, "profiles")).toHaveLength(0);
+  });
+
+  it("retries committed retirement by calling the RPC and Auth sync again", async () => {
+    adminDb.authAdmin.updateUserById.mockResolvedValueOnce({
+      data: {},
+      error: { message: "Auth unavailable" },
+    } as never);
+
+    const first = await retireMember(TARGET_ID);
+    expect(first).toEqual({ error: "ユーザー情報の更新に失敗しました" });
+
+    const retry = await retireMember(TARGET_ID);
+    expect(retry).toEqual({ success: true });
+    expect(userDb.client.rpc.mock.calls.filter(([name]) => name === "retire_member")).toHaveLength(2);
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenCalledTimes(2);
+    expect(writesTo(adminDb.calls, "profiles")).toHaveLength(0);
+    expect(writesTo(adminDb.calls, "user_roles")).toHaveLength(0);
   });
 
   it("retireMember does not re-grant OB・OG and removes only the other roles", async () => {

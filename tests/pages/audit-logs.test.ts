@@ -11,6 +11,10 @@ let actorKind = "user";
 let actorLabel: string | null = null;
 let changedBy: string | null = ACTOR;
 let recordId = "record-1";
+let tableName = "transactions";
+let action = "UPDATE";
+let oldData: Record<string, unknown> | null = { description: "before", amount: 100, unchanged: "same" };
+let newData: Record<string, unknown> | null = { description: "<script>alert(1)</script>", amount: 200, unchanged: "same" };
 let db: ReturnType<typeof createSupabaseMock>;
 vi.mock("@/lib/auth/context", () => ({
   getCurrentUser: async () => ({ supabase: db.client }),
@@ -27,15 +31,19 @@ beforeEach(() => {
   actorLabel = null;
   changedBy = ACTOR;
   recordId = "record-1";
+  tableName = "transactions";
+  action = "UPDATE";
+  oldData = { description: "before", amount: 100, unchanged: "same" };
+  newData = { description: "<script>alert(1)</script>", amount: 200, unchanged: "same" };
   db = createSupabaseMock((call) => {
     if (failRead) return { error: { message: "unavailable" } };
     if (call.table === "profiles") return { data: [{ id: ACTOR, name: "Deleted actor", deleted_at: "2026-10-24" }] };
     return { data: [{
-      id: "log-1", table_name: "transactions", record_id: recordId, action: "UPDATE",
+      id: "log-1", table_name: tableName, record_id: recordId, action,
       changed_by: changedBy, changed_at: "2026-10-24T15:00:00Z", source, actor_kind: actorKind,
       actor_label: actorLabel,
-      old_data: { description: "before", amount: 100, unchanged: "same" },
-      new_data: { description: "<script>alert(1)</script>", amount: 200, unchanged: "same" },
+      old_data: oldData,
+      new_data: newData,
     }], count: 101 };
   });
 });
@@ -104,6 +112,28 @@ describe("audit logs server page", () => {
     expect(html).toContain("システム (update-fiscal-year)");
     expect(html).toContain("FY 2027 / &lt;config-key&gt;");
     expect(html).not.toContain("FY 2027 / <config-key>");
+  });
+  it("renders password reset requests as profile updates with their operator and target", async () => {
+    const targetId = "22222222-2222-4222-8222-222222222222";
+    tableName = "profiles";
+    action = "UPDATE";
+    source = "db_rpc";
+    changedBy = ACTOR;
+    recordId = targetId;
+    oldData = null;
+    newData = { event: "password_reset_requested", target_user_id: targetId };
+
+    const html = await render({ table: "profiles", action: "UPDATE", actor: ACTOR });
+
+    expect(html).toContain("Deleted actor");
+    expect(html).toContain("部員");
+    expect(html).toContain("更新");
+    expect(html).toContain(`パスワードリセット要求 / ${targetId}`);
+    expect(html).toContain("パスワードリセット要求は実行前に記録され、成功を保証するものではありません。");
+    const filters = db.calls.find((call) => call.table === "audit_logs")?.filters;
+    expect(filters).toContainEqual({ method: "eq", args: ["table_name", "profiles"] });
+    expect(filters).toContainEqual({ method: "eq", args: ["action", "UPDATE"] });
+    expect(filters).toContainEqual({ method: "eq", args: ["changed_by", ACTOR] });
   });
   it("offers filters for all ten audited tables", async () => {
     const html = await render();

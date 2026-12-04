@@ -142,7 +142,7 @@ INSERT INTO public.transactions (
    'b6120000-0000-4000-8000-000000000004', 2026, 'b6100000-0000-4000-8000-000000000006',
    'pending', (SELECT id FROM public.financial_accounts WHERE name = '金庫' LIMIT 1), 'expense');
 
-SELECT plan(174);
+SELECT plan(210);
 
 SELECT ok(
   has_function_privilege('authenticated', 'public.initialize_member(uuid,text,text,integer)', 'EXECUTE')
@@ -780,6 +780,360 @@ $body$;
 SET LOCAL search_path = "$user", public, extensions;
 RESET ROLE;
 SELECT is(current_setting('test.rpc_pg_catalog_path'), 'passed', 'each mutation RPC executes with caller search_path pg_catalog');
+
+
+
+-- Idempotency and caller retry guarantees from #65.
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT is(public.update_member(
+  'b6100000-0000-4000-8000-000000000005', 'Updated target', '9960005', 3,
+  ARRAY['b6110000-0000-4000-8000-000000000002','b6110000-0000-4000-8000-000000000004']::uuid[]
+), 'b6100000-0000-4000-8000-000000000005'::uuid,
+  'update_member_repeat_has_no_audit_delta: first identical profile and role call succeeds');
+RESET ROLE;
+CREATE TEMP TABLE update_member_repeat_snapshot AS
+SELECT pg_catalog.count(*) AS audit_count FROM public.audit_logs
+WHERE (table_name = 'profiles' AND record_id = 'b6100000-0000-4000-8000-000000000005')
+   OR (table_name = 'user_roles' AND COALESCE(new_data ->> 'user_id', old_data ->> 'user_id') = 'b6100000-0000-4000-8000-000000000005');
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT is(public.update_member(
+  'b6100000-0000-4000-8000-000000000005', 'Updated target', '9960005', 3,
+  ARRAY['b6110000-0000-4000-8000-000000000002','b6110000-0000-4000-8000-000000000004']::uuid[]
+), 'b6100000-0000-4000-8000-000000000005'::uuid,
+  'update_member_repeat_has_no_audit_delta: repeated call succeeds');
+RESET ROLE;
+SELECT ok(
+  (SELECT pg_catalog.count(*) FROM public.audit_logs
+   WHERE (table_name = 'profiles' AND record_id = 'b6100000-0000-4000-8000-000000000005')
+      OR (table_name = 'user_roles' AND COALESCE(new_data ->> 'user_id', old_data ->> 'user_id') = 'b6100000-0000-4000-8000-000000000005'))
+      = (SELECT audit_count FROM update_member_repeat_snapshot)
+  AND (SELECT count(*) FROM public.user_roles WHERE user_id = 'b6100000-0000-4000-8000-000000000005') = 2
+  AND (SELECT name = 'Updated target' AND student_number = '9960005' AND grade = 3
+       FROM public.profiles WHERE id = 'b6100000-0000-4000-8000-000000000005'),
+  'update_member_repeat_has_no_audit_delta: profile, roles, and audit rows are unchanged'
+);
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT lives_ok($$SELECT public.retire_member('b6100000-0000-4000-8000-000000000010')$$,
+  'retire_member_repeat_has_no_audit_delta: first repeat retirement succeeds');
+RESET ROLE;
+CREATE TEMP TABLE retire_member_repeat_snapshot AS
+SELECT pg_catalog.count(*) AS audit_count FROM public.audit_logs
+WHERE (table_name = 'profiles' AND record_id = 'b6100000-0000-4000-8000-000000000010')
+   OR (table_name = 'user_roles' AND COALESCE(new_data ->> 'user_id', old_data ->> 'user_id') = 'b6100000-0000-4000-8000-000000000010');
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT lives_ok($$SELECT public.retire_member('b6100000-0000-4000-8000-000000000010')$$,
+  'retire_member_repeat_has_no_audit_delta: second repeat retirement succeeds');
+RESET ROLE;
+SELECT ok(
+  (SELECT grade = 0 FROM public.profiles WHERE id = 'b6100000-0000-4000-8000-000000000010')
+  AND (SELECT count(*) = 1 FROM public.user_roles
+       WHERE user_id = 'b6100000-0000-4000-8000-000000000010'
+         AND role_id = 'b6110000-0000-4000-8000-000000000006')
+  AND (SELECT pg_catalog.count(*) FROM public.audit_logs
+       WHERE (table_name = 'profiles' AND record_id = 'b6100000-0000-4000-8000-000000000010')
+          OR (table_name = 'user_roles' AND COALESCE(new_data ->> 'user_id', old_data ->> 'user_id') = 'b6100000-0000-4000-8000-000000000010'))
+      = (SELECT audit_count FROM retire_member_repeat_snapshot),
+  'retire_member_repeat_has_no_audit_delta: grade, one alumni assignment, and audits are unchanged'
+);
+
+RESET ROLE;
+CREATE TEMP TABLE initialize_member_replay_snapshot AS
+SELECT p.id, p.name, p.student_number, p.grade,
+       (SELECT pg_catalog.count(*) FROM public.user_roles AS ur WHERE ur.user_id = p.id) AS role_count,
+       (SELECT pg_catalog.count(*) FROM private.member_initializations AS mi WHERE mi.user_id = p.id) AS marker_count,
+       (SELECT pg_catalog.count(*) FROM public.audit_logs AS al
+        WHERE (al.table_name = 'profiles' AND al.record_id = p.id::text)
+           OR (al.table_name = 'user_roles'
+               AND COALESCE(al.new_data ->> 'user_id', al.old_data ->> 'user_id') = p.id::text)) AS audit_count
+FROM public.profiles AS p WHERE p.id = 'b6100000-0000-4000-8000-000000000008';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT throws_ok($$SELECT public.initialize_member('b6100000-0000-4000-8000-000000000008','Provisioned','9960008',1)$$,
+  '42501', 'Member initialization is not available',
+  'initialize_member_replay_is_rejected_without_writes: initialized Auth identity cannot replay');
+RESET ROLE;
+SELECT ok(
+  (SELECT p.name = before.name AND p.student_number = before.student_number AND p.grade = before.grade
+          AND (SELECT pg_catalog.count(*) FROM public.user_roles AS ur WHERE ur.user_id = p.id) = before.role_count
+          AND (SELECT pg_catalog.count(*) FROM private.member_initializations AS mi WHERE mi.user_id = p.id) = before.marker_count
+          AND (SELECT pg_catalog.count(*) FROM public.audit_logs AS al
+               WHERE (al.table_name = 'profiles' AND al.record_id = p.id::text)
+                  OR (al.table_name = 'user_roles'
+                      AND COALESCE(al.new_data ->> 'user_id', al.old_data ->> 'user_id') = p.id::text)) = before.audit_count
+   FROM public.profiles AS p CROSS JOIN initialize_member_replay_snapshot AS before
+   WHERE p.id = before.id),
+  'initialize_member_replay_is_rejected_without_writes: profile, roles, marker, and audits remain unchanged'
+);
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT is(public.upsert_budget('b6120000-0000-4000-8000-000000000001', 1234, 2026, 0) IS NOT NULL,
+  true, 'budget_upsert_repeat_has_no_audit_delta: first identical budget call succeeds');
+RESET ROLE;
+CREATE TEMP TABLE budget_upsert_repeat_snapshot AS
+SELECT b.id, b.amount, b.carryover_amount,
+       (SELECT pg_catalog.count(*) FROM public.audit_logs AS al
+        WHERE al.table_name = 'budgets' AND al.record_id = b.id::text) AS audit_count
+FROM public.budgets AS b
+WHERE b.accounting_group_id = 'b6120000-0000-4000-8000-000000000001' AND b.fiscal_year_id = 2026;
+GRANT SELECT ON budget_upsert_repeat_snapshot TO authenticated;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT is(public.upsert_budget('b6120000-0000-4000-8000-000000000001', 1234, 2026, 0),
+  (SELECT id FROM budget_upsert_repeat_snapshot),
+  'budget_upsert_repeat_has_no_audit_delta: repeat returns the same budget ID');
+RESET ROLE;
+SELECT ok(
+  (SELECT pg_catalog.count(*) FROM public.budgets
+   WHERE accounting_group_id = 'b6120000-0000-4000-8000-000000000001' AND fiscal_year_id = 2026) = 1
+  AND (SELECT b.amount = before.amount AND b.carryover_amount = before.carryover_amount
+          AND (SELECT pg_catalog.count(*) FROM public.audit_logs AS al
+               WHERE al.table_name = 'budgets' AND al.record_id = b.id::text) = before.audit_count
+       FROM public.budgets AS b CROSS JOIN budget_upsert_repeat_snapshot AS before WHERE b.id = before.id),
+  'budget_upsert_repeat_has_no_audit_delta: one unchanged budget row has no audit delta'
+);
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT is(public.toggle_accounting_group_active('b6120000-0000-4000-8000-000000000001', true),
+  'b6120000-0000-4000-8000-000000000001'::uuid,
+  'group_toggle_repeat_has_no_audit_delta: first same-state toggle succeeds');
+RESET ROLE;
+CREATE TEMP TABLE group_toggle_repeat_snapshot AS
+SELECT pg_catalog.count(*) AS audit_count FROM public.audit_logs
+WHERE table_name = 'accounting_groups' AND record_id = 'b6120000-0000-4000-8000-000000000001';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT is(public.toggle_accounting_group_active('b6120000-0000-4000-8000-000000000001', true),
+  'b6120000-0000-4000-8000-000000000001'::uuid,
+  'group_toggle_repeat_has_no_audit_delta: repeated same-state toggle succeeds');
+RESET ROLE;
+SELECT ok(
+  (SELECT is_active FROM public.accounting_groups WHERE id = 'b6120000-0000-4000-8000-000000000001')
+  AND (SELECT pg_catalog.count(*) FROM public.audit_logs
+       WHERE table_name = 'accounting_groups' AND record_id = 'b6120000-0000-4000-8000-000000000001')
+      = (SELECT audit_count FROM group_toggle_repeat_snapshot),
+  'group_toggle_repeat_has_no_audit_delta: state and audit count are unchanged'
+);
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT lives_ok($$SELECT public.delete_group_year_data('b6120000-0000-4000-8000-000000000004',2026)$$,
+  'group_year_delete_repeat_has_no_audit_delta: first group-year delete succeeds');
+RESET ROLE;
+CREATE TEMP TABLE group_year_delete_repeat_snapshot AS
+SELECT pg_catalog.count(*) AS audit_count FROM public.audit_logs
+WHERE (table_name = 'transactions' AND record_id = 'b6150000-0000-4000-8000-000000000004')
+   OR (table_name = 'budgets' AND record_id = 'b6140000-0000-4000-8000-000000000004');
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT lives_ok($$SELECT public.delete_group_year_data('b6120000-0000-4000-8000-000000000004',2026)$$,
+  'group_year_delete_repeat_has_no_audit_delta: second group-year delete succeeds');
+RESET ROLE;
+SELECT ok(
+  (SELECT count(*) FROM public.transactions WHERE id = 'b6150000-0000-4000-8000-000000000004') = 0
+  AND (SELECT count(*) FROM public.budgets WHERE id = 'b6140000-0000-4000-8000-000000000004') = 0
+  AND (SELECT pg_catalog.count(*) FROM public.audit_logs
+       WHERE (table_name = 'transactions' AND record_id = 'b6150000-0000-4000-8000-000000000004')
+          OR (table_name = 'budgets' AND record_id = 'b6140000-0000-4000-8000-000000000004'))
+      = (SELECT audit_count FROM group_year_delete_repeat_snapshot),
+  'group_year_delete_repeat_has_no_audit_delta: rows stay deleted with no audit delta'
+);
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT is(public.create_accounting_group('Independent group calls', 'general') IS NOT NULL,
+  true, 'group_creation_is_not_an_idempotent_upsert: first independent creation succeeds');
+RESET ROLE;
+CREATE TEMP TABLE group_creation_first_snapshot AS
+SELECT pg_catalog.count(*) AS audit_count
+FROM public.audit_logs
+WHERE table_name = 'accounting_groups' AND action = 'INSERT'
+  AND new_data ->> 'name' = 'Independent group calls';
+UPDATE public.accounting_groups
+SET name = 'Independent group calls archived'
+WHERE name = 'Independent group calls';
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT is(public.create_accounting_group('Independent group calls', 'general') IS NOT NULL,
+  true, 'group_creation_is_not_an_idempotent_upsert: the same independent call creates another row after the unique name is released');
+RESET ROLE;
+SELECT ok(
+  (SELECT pg_catalog.count(*) = (SELECT audit_count + 1 FROM group_creation_first_snapshot)
+          AND pg_catalog.count(DISTINCT record_id) = 2
+          AND pg_catalog.bool_and(changed_by = 'b6100000-0000-4000-8000-000000000001'
+            AND actor_kind = 'user' AND source = 'db_trigger' AND actor_label IS NULL)
+   FROM public.audit_logs
+   WHERE table_name = 'accounting_groups' AND action = 'INSERT'
+     AND new_data ->> 'name' = 'Independent group calls'),
+  'group_creation_is_not_an_idempotent_upsert: identical calls create distinct IDs with operator audit'
+);
+
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT throws_ok($$SELECT public.create_fiscal_year_budgets(2090,'[]'::jsonb)$$,
+  '23505', 'Fiscal year already exists', 'fiscal_year_creation_replay_is_rejected_without_writes: existing year replay is rejected');
+RESET ROLE;
+SELECT is((SELECT count(*) FROM public.fiscal_years WHERE year = 2090), 1::bigint,
+  'fiscal_year_creation_replay_is_rejected_without_writes: exactly one fiscal-year row remains');
+SELECT is((SELECT count(*) FROM public.budgets WHERE fiscal_year_id = 2090), 2::bigint,
+  'fiscal_year_creation_replay_is_rejected_without_writes: original budget rows remain');
+SELECT is((SELECT count(*) FROM public.audit_logs WHERE table_name = 'fiscal_years' AND record_id = '2090' AND action = 'INSERT'),
+  1::bigint, 'fiscal_year_creation_replay_is_rejected_without_writes: no extra year audit is added');
+
+-- The seeded current-year row is replaced only after all earlier 2026 fixtures have been exercised.
+CREATE TEMP TABLE late_year_test_clock AS
+SELECT (pg_catalog.statement_timestamp() AT TIME ZONE 'Asia/Tokyo')::date AS today,
+       CASE WHEN pg_catalog.date_part('month', pg_catalog.statement_timestamp() AT TIME ZONE 'Asia/Tokyo') < 4
+            THEN pg_catalog.date_part('year', pg_catalog.statement_timestamp() AT TIME ZONE 'Asia/Tokyo')::integer - 1
+            ELSE pg_catalog.date_part('year', pg_catalog.statement_timestamp() AT TIME ZONE 'Asia/Tokyo')::integer
+       END AS fiscal_year;
+GRANT SELECT ON late_year_test_clock TO authenticated;
+DELETE FROM public.transactions WHERE fiscal_year_id = (SELECT fiscal_year FROM late_year_test_clock)
+  OR subsidy_item_id IN (SELECT id FROM public.subsidy_items WHERE fiscal_year_id = (SELECT fiscal_year FROM late_year_test_clock));
+DELETE FROM public.subsidy_items WHERE fiscal_year_id = (SELECT fiscal_year FROM late_year_test_clock);
+DELETE FROM public.budgets WHERE fiscal_year_id = (SELECT fiscal_year FROM late_year_test_clock);
+DELETE FROM public.fiscal_years WHERE year = (SELECT fiscal_year FROM late_year_test_clock);
+INSERT INTO public.fiscal_years (year, start_date, end_date, is_current)
+SELECT 2098, today - 30, today - 1, true FROM late_year_test_clock;
+INSERT INTO public.fiscal_years (year, start_date, end_date, is_current)
+SELECT 2087, today, today, false FROM late_year_test_clock;
+CREATE TEMP TABLE late_year_overlap_audit_snapshot AS
+SELECT id, table_name, record_id, action, old_data, new_data, changed_by, changed_at,
+       source, actor_kind, actor_label, operation_id FROM public.audit_logs;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT throws_ok(
+  $$SELECT public.create_fiscal_year_budgets(
+    (SELECT fiscal_year FROM late_year_test_clock),
+    '[{"groupId":"b6120000-0000-4000-8000-000000000001","amount":500}]'::jsonb
+  )$$,
+  '22023', NULL, 'late_creation_rejects_overlap: applicable period overlap is rejected');
+RESET ROLE;
+SELECT ok(
+  NOT EXISTS (SELECT 1 FROM public.fiscal_years WHERE year = (SELECT fiscal_year FROM late_year_test_clock))
+  AND NOT EXISTS (SELECT 1 FROM public.budgets WHERE fiscal_year_id = (SELECT fiscal_year FROM late_year_test_clock))
+  AND (SELECT is_current FROM public.fiscal_years WHERE year = 2098)
+  AND NOT EXISTS (
+    (SELECT id, table_name, record_id, action, old_data, new_data, changed_by, changed_at,
+            source, actor_kind, actor_label, operation_id FROM public.audit_logs
+     EXCEPT SELECT id, table_name, record_id, action, old_data, new_data, changed_by, changed_at,
+            source, actor_kind, actor_label, operation_id FROM late_year_overlap_audit_snapshot)
+    UNION ALL
+    (SELECT id, table_name, record_id, action, old_data, new_data, changed_by, changed_at,
+            source, actor_kind, actor_label, operation_id FROM late_year_overlap_audit_snapshot
+     EXCEPT SELECT id, table_name, record_id, action, old_data, new_data, changed_by, changed_at,
+            source, actor_kind, actor_label, operation_id FROM public.audit_logs)
+  ),
+  'late_creation_rejects_overlap: year, budget, flags, and audit rows roll back'
+);
+DELETE FROM public.fiscal_years WHERE year = 2087;
+CREATE FUNCTION pg_temp.reject_late_year_budget() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.amount = 7780 THEN RAISE EXCEPTION 'forced late fiscal budget failure'; END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER reject_late_year_budget BEFORE INSERT ON public.budgets
+FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_late_year_budget();
+CREATE TEMP TABLE late_year_budget_audit_snapshot AS
+SELECT id, table_name, record_id, action, old_data, new_data, changed_by, changed_at,
+       source, actor_kind, actor_label, operation_id FROM public.audit_logs;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT throws_ok(
+  $$SELECT public.create_fiscal_year_budgets(
+    (SELECT fiscal_year FROM late_year_test_clock),
+    '[{"groupId":"b6120000-0000-4000-8000-000000000001","amount":7780}]'::jsonb
+  )$$,
+  'P0001', 'forced late fiscal budget failure',
+  'late_creation_budget_failure_rolls_back_switch: later budget failure propagates');
+RESET ROLE;
+SELECT ok(
+  NOT EXISTS (SELECT 1 FROM public.fiscal_years WHERE year = (SELECT fiscal_year FROM late_year_test_clock))
+  AND NOT EXISTS (SELECT 1 FROM public.budgets WHERE fiscal_year_id = (SELECT fiscal_year FROM late_year_test_clock))
+  AND (SELECT is_current FROM public.fiscal_years WHERE year = 2098)
+  AND NOT EXISTS (
+    (SELECT id, table_name, record_id, action, old_data, new_data, changed_by, changed_at,
+            source, actor_kind, actor_label, operation_id FROM public.audit_logs
+     EXCEPT SELECT id, table_name, record_id, action, old_data, new_data, changed_by, changed_at,
+            source, actor_kind, actor_label, operation_id FROM late_year_budget_audit_snapshot)
+    UNION ALL
+    (SELECT id, table_name, record_id, action, old_data, new_data, changed_by, changed_at,
+            source, actor_kind, actor_label, operation_id FROM late_year_budget_audit_snapshot
+     EXCEPT SELECT id, table_name, record_id, action, old_data, new_data, changed_by, changed_at,
+            source, actor_kind, actor_label, operation_id FROM public.audit_logs)
+  ),
+  'late_creation_budget_failure_rolls_back_switch: no year, budget, flag, or audit change remains'
+);
+DROP TRIGGER reject_late_year_budget ON public.budgets;
+CREATE TEMP TABLE late_year_switch_audit_snapshot AS
+SELECT id FROM public.audit_logs;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT is(public.create_fiscal_year_budgets(
+  (SELECT fiscal_year FROM late_year_test_clock),
+  '[{"groupId":"b6120000-0000-4000-8000-000000000001","amount":7781}]'::jsonb
+), (SELECT fiscal_year FROM late_year_test_clock),
+  'late_year_creation_switches_with_operator: applicable year creation succeeds');
+RESET ROLE;
+SELECT ok(
+  NOT (SELECT is_current FROM public.fiscal_years WHERE year = 2098)
+  AND (SELECT is_current FROM public.fiscal_years WHERE year = (SELECT fiscal_year FROM late_year_test_clock)),
+  'late_year_creation_switches_with_operator: old current is demoted and created year is promoted'
+);
+SELECT ok(
+  (SELECT pg_catalog.count(*) = 4 AND pg_catalog.bool_and(
+    changed_by = 'b6100000-0000-4000-8000-000000000001'::uuid
+    AND actor_kind = 'user' AND source = 'db_trigger' AND actor_label IS NULL
+  ) FROM public.audit_logs
+   WHERE id NOT IN (SELECT id FROM late_year_switch_audit_snapshot)
+     AND table_name IN ('fiscal_years', 'budgets')),
+  'late_year_creation_switches_with_operator: all four resulting audit rows use the operator'
+);
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT is(public.create_fiscal_year_budgets(2025, '[]'::jsonb), 2025,
+  'non_applicable_year_creation_does_not_switch: historical year creation succeeds');
+SELECT is(public.create_fiscal_year_budgets(2100, '[]'::jsonb), 2100,
+  'non_applicable_year_creation_does_not_switch: future year creation succeeds');
+RESET ROLE;
+SELECT ok(
+  (SELECT is_current FROM public.fiscal_years WHERE year = (SELECT fiscal_year FROM late_year_test_clock))
+  AND NOT (SELECT is_current FROM public.fiscal_years WHERE year = 2098)
+  AND NOT (SELECT is_current FROM public.fiscal_years WHERE year = 2025)
+  AND NOT (SELECT is_current FROM public.fiscal_years WHERE year = 2100),
+  'non_applicable_year_creation_does_not_switch: historical and future creation leave flags unchanged'
+);
+CREATE TEMP TABLE late_year_replay_audit_snapshot AS
+SELECT id FROM public.audit_logs
+WHERE table_name IN ('fiscal_years', 'budgets')
+  AND (record_id = (SELECT fiscal_year::text FROM late_year_test_clock)
+       OR record_id IN (SELECT id::text FROM public.budgets WHERE fiscal_year_id = (SELECT fiscal_year FROM late_year_test_clock)));
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000001"}', true);
+SELECT throws_ok(
+  $$SELECT public.create_fiscal_year_budgets(
+    (SELECT fiscal_year FROM late_year_test_clock), '[]'::jsonb
+  )$$,
+  '23505', 'Fiscal year already exists',
+  'fiscal_year_creation_replay_is_rejected_without_writes: duplicate applicable year is rejected');
+RESET ROLE;
+SELECT ok(
+  (SELECT count(*) FROM public.fiscal_years WHERE year = (SELECT fiscal_year FROM late_year_test_clock)) = 1
+  AND (SELECT count(*) FROM public.budgets WHERE fiscal_year_id = (SELECT fiscal_year FROM late_year_test_clock)) = 1
+  AND (SELECT pg_catalog.count(*) FROM public.audit_logs
+       WHERE table_name IN ('fiscal_years', 'budgets')
+         AND (record_id = (SELECT fiscal_year::text FROM late_year_test_clock)
+              OR record_id IN (SELECT id::text FROM public.budgets WHERE fiscal_year_id = (SELECT fiscal_year FROM late_year_test_clock))))
+      = (SELECT pg_catalog.count(*) FROM late_year_replay_audit_snapshot),
+  'fiscal_year_creation_replay_is_rejected_without_writes: year, budget, and audit counts are unchanged'
+);
 
 SELECT * FROM finish();
 ROLLBACK;

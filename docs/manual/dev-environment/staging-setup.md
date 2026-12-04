@@ -75,12 +75,35 @@ staging Supabase の Auth 設定で Vercel preview 用の Site URL と Redirect 
 ```sql
 SHOW cron.timezone;
 
-SELECT jobname, schedule, command, username, active
+SELECT jobid, jobname, schedule, command, username, active
 FROM cron.job
 WHERE jobname = 'update-fiscal-year';
+
+SELECT year, start_date, end_date, is_current
+FROM public.fiscal_years
+ORDER BY year;
+
+SELECT count(*) AS current_count
+FROM public.fiscal_years
+WHERE is_current IS TRUE;
+
+SELECT year, start_date, end_date, is_current
+FROM public.fiscal_years
+WHERE start_date <= (statement_timestamp() AT TIME ZONE 'Asia/Tokyo')::date
+  AND end_date >= (statement_timestamp() AT TIME ZONE 'Asia/Tokyo')::date;
+
+SELECT *
+FROM cron.job_run_details
+WHERE jobid IN (
+  SELECT jobid FROM cron.job WHERE jobname = 'update-fiscal-year'
+)
+ORDER BY start_time DESC
+LIMIT 20;
 ```
 
-タイムゾーンは `GMT` または `UTC`、ジョブは `0 15 31 3 *`、コマンドは `SELECT private.rollover_fiscal_year();`、所有者は `postgres` である必要があります。DB マイグレーションが成功した後、Dashboard から旧 `update-fiscal-year` Edge Function を削除します。Vault の `project_url` と `service_role_key` は他の利用者がないことを確認してから削除できます。
+タイムゾーンは `GMT` または `UTC`、有効なジョブは1件だけで、スケジュールは `0 15 * * *`（毎日 00:00 JST）、コマンドは `SELECT private.rollover_fiscal_year();`、所有者は `postgres` である必要があります。現年度は最大1件です。マイグレーション前には `is_current IS TRUE` の重複がないことを確認し、重複があればフラグを明示的に調整してから適用します。期間の重複も上の期間照会で確認してください。
+
+該当する期間がない場合、cron は正常終了する通知付きの no-op です。年度が未作成なら予算画面から作成すると、その場で現年度へ切り替わります。年度が存在するのに現年度が古い場合は、期間の重複や cron 履歴のエラーを調査して原因を解消後、postgres の管理セッション（JWT claim なし）で `SELECT private.rollover_fiscal_year();` を実行するか、次回の定時実行を待ちます。旧 `update-fiscal-year` Edge Function が削除済みで、ジョブが Vault や HTTP に依存せず SQL を直接呼び出すことも確認します。Vault の `project_url` と `service_role_key` は他の利用者がないことを確認してから削除できます。
 
 ## Free plan の注意
 
