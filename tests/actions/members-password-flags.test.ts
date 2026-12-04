@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSupabaseMock, type QueryResult } from "../helpers/supabase-mock";
+import {
+  createSupabaseMock,
+  type QueryCall,
+  type QueryResult,
+} from "../helpers/supabase-mock";
 
 const ACTOR_ID = "11111111-1111-4111-8111-111111111111";
 const TARGET_ID = "22222222-2222-4222-8222-222222222222";
@@ -42,7 +46,10 @@ const { addMember, resetPasswordMember } = await import(
   "@/app/(authenticated)/members/manage/actions"
 );
 
-function resolveQuery(): QueryResult {
+function resolveQuery(call: QueryCall): QueryResult {
+  if (call.table === "roles" && call.op === "select") {
+    return { data: { id: "44444444-4444-4444-8444-444444444444" }, error: null };
+  }
   return { data: null, error: null };
 }
 

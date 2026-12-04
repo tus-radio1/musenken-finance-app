@@ -47,6 +47,19 @@ const PROTECTED_ROLE_ERROR = "このロールの変更には管理者権限が�
 const PROTECTED_TARGET_ERROR = "この部員の操作には管理者権限が必要です";
 const ROLE_LOOKUP_ERROR = "操作に失敗しました。しばらくしてから再試行してください。";
 const MEMBER_NOT_FOUND_ERROR = "対象の部員が見つからないか、更新できませんでした";
+const PROFILE_CREATE_ERROR = "プロフィール作成に失敗しました";
+const ROLE_ASSIGNMENT_ERROR = "ロールの付与に失敗しました";
+
+async function rollbackCreatedUser(admin: AdminClient, userId: string): Promise<void> {
+  try {
+    const { error } = await admin.auth.admin.deleteUser(userId);
+    if (error) {
+      console.error("[addMember] rollback failed", { userId, error });
+    }
+  } catch (error: unknown) {
+    console.error("[addMember] rollback failed", { userId, error });
+  }
+}
 
 // Role ids currently assigned to the user, read with the service-role client so
 // the result does not depend on the caller's RLS visibility.
@@ -161,8 +174,8 @@ export async function addMember(raw: {
 
   const userId = created.user.id;
 
-  // 2) profiles に同期 - uses RLS-respecting client
-  const { error: profileErr } = await auth.supabase.from("profiles").upsert(
+  // 2) profiles に同期 - permission was checked above; use the service-role client.
+  const { error: profileErr } = await admin.from("profiles").upsert(
     {
       id: userId,
       name: input.name,
@@ -173,26 +186,35 @@ export async function addMember(raw: {
     { onConflict: "id" },
   );
   if (profileErr) {
-    console.error(profileErr);
-    return { error: "プロフィール作成に失敗しました" } as const;
+    console.error("[addMember] Profile upsert error:", profileErr);
+    await rollbackCreatedUser(admin, userId);
+    return { error: PROFILE_CREATE_ERROR } as const;
   }
 
-  // 3) 「仮部員」ロールを自動付与 - uses RLS-respecting client
-  const { data: kariRole } = await auth.supabase
+  // 3) 「仮部員」ロールを自動付与 - use the service-role client.
+  const { data: kariRole, error: kariRoleError } = await admin
     .from("roles")
     .select("id")
     .eq("name", ROLE_NAMES_JA.PROVISIONAL_MEMBER)
     .is("accounting_group_id", null)
     .single();
 
-  if (kariRole) {
-    const { error: roleAssignErr } = await auth.supabase
-      .from("user_roles")
-      .insert({ user_id: userId, role_id: kariRole.id });
-    if (roleAssignErr) {
-      console.error("[addMember] Role assignment error:", roleAssignErr);
-      // User was created but role assignment failed - log but don't block
-    }
+  if (!kariRole || kariRoleError) {
+    console.error(
+      "[addMember] Provisional role lookup error:",
+      kariRoleError ?? "No matching role",
+    );
+    await rollbackCreatedUser(admin, userId);
+    return { error: ROLE_ASSIGNMENT_ERROR } as const;
+  }
+
+  const { error: roleAssignErr } = await admin
+    .from("user_roles")
+    .insert({ user_id: userId, role_id: kariRole.id });
+  if (roleAssignErr) {
+    console.error("[addMember] Role assignment error:", roleAssignErr);
+    await rollbackCreatedUser(admin, userId);
+    return { error: ROLE_ASSIGNMENT_ERROR } as const;
   }
 
   revalidatePath("/members/manage");
