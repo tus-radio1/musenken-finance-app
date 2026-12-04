@@ -166,3 +166,11 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 **User decisions (2026-12-04):** legacy 未執行 virtual-expense rule is NOT in PR1 (PR4; #90 stays open). Prod read-only count of `receipt_received` per FY: Claude runs it — Supabase MCP returned Unauthorized, still pending before release.
 **Closes:** #83, #91, #92. Refs #84, #90.
 **Acceptance:** `npm run lint && npm run typecheck && npm run test && npm run build`; `npx supabase db reset` then `npx supabase test db`; E2E once at the end (`E2E_PORT=3100 npm run e2e`).
+
+## Current Work: Issue #62 + GHSA-3q6h-chcv-26c9 profile writes (Codex handoff)
+
+- Status: implementing (Codex Luna xhigh, prompt in session scratchpad `luna-impl.md`).
+- Branch: `fix/issue-62-ghsa-3q6h-profile-writes` (from develop 98a440f).
+- Decisions: (A) drop `profiles_update_own` via new migration `20261204110000_drop_profiles_update_own.sql` + pgTAP `profiles_self_update.test.sql`; code-compatible, ships with code in one release. (B) `addMember` writes `profiles` / `user_roles` with service role after permission check; on profile/role failure delete the created Auth user (compensating rollback). New test `tests/actions/members-add-member.test.ts`.
+- Acceptance: `npm run lint && npm run typecheck && npx vitest run && supabase db reset --local && supabase test db --local && supabase db lint --local`.
+- Remaining after merge: read-only check for orphan Auth users without profiles (issue #62 item 3); close GHSA after prod release.
