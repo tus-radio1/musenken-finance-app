@@ -161,6 +161,7 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 <!-- Maintained by the Claude main agent. Last updated: 2026-12-04. -->
 
 **Branch:** `fix/subsidy-pr1-status` (from develop 10812e2). Design: `.claude/docs/plans/subsidy-ledger-design.md` §12 item 1; gaps G1/G3/G4/G6/G7 in `.claude/docs/research/subsidy-status-gap-2026-12.md`.
+**Status (2026-12-04):** implemented (Codex Luna) + verified by main: pgTAP 434, unit 713, lint/typecheck/build, E2E 70/70 (build must be run with local Supabase env exported). Commit d9a6cb0; PR to develop opened. Remaining before release: prod read-only count of `receipt_received` per FY.
 **Scope:** (1) #83 validation enum from DB enum + consistency test; (2) add `receipt_received` to legacy ledger/budget filters; (3) stop deleting transactions on 未執行 (part of #90); (4) #91 備考 editable in 審査通過 (server, UI, DB guard); (5) #92 RLS: applicant may update only `pending` (all applicant columns) and `approved` (receipt_url + remarks); (6) 却下 only from 受付済 (UI + server); (7) confirmation dialog before status change.
 **User decisions (2026-12-04):** legacy 未執行 virtual-expense rule is NOT in PR1 (PR4; #90 stays open). Prod read-only count of `receipt_received` per FY: Claude runs it — Supabase MCP returned Unauthorized, still pending before release.
 **Closes:** #83, #91, #92. Refs #84, #90.
