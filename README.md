@@ -35,14 +35,13 @@ for the full setup, including the first administrator.
 | `npm run db:reset` | Reapply migrations and dummy seed data locally. |
 | `npm run db:status` | Show local Supabase endpoints and keys. |
 | `npm run db:types` | Generate database types from local Supabase. |
-| `npm run functions:serve` | Serve Supabase Edge Functions locally. |
 
 ## CI/CD
 
 GitHub Actions validates the application and a fresh local Supabase database for
-pull requests and pushes to `develop` and `main`. Database migrations and the
-`update-fiscal-year` Edge Function deploy automatically from `develop` to
-staging and from `main` to production through protected GitHub Environments.
+pull requests and pushes to `develop` and `main`. Database migrations, including
+the pg_cron fiscal-year rollover, deploy automatically from `develop` to staging
+and from `main` to production through protected GitHub Environments.
 Vercel continues to deploy the frontend through its Git integration.
 
 See the [development environment manual](docs/manual/dev-environment/) for CI/CD

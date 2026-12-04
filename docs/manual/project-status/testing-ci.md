@@ -19,8 +19,8 @@
 | フォーマッタ | 無し（Prettier などの設定も、CI でのフォーマット検査も無い） | ルートに設定ファイルが無い |
 | E2E | 無し（Playwright・Cypress とも未導入） | `package.json` |
 | コンポーネントテスト | 無し（`@testing-library/*` も jsdom も未導入） | `package.json` |
-| DB テスト | 無し（`supabase/tests/` が無く、pgTAP も未使用） | `ls supabase` → `config.toml functions migrations seed.sql` |
-| Edge Function のテスト | 無し（`supabase/functions/update-fiscal-year/index.ts` だけ） | `ls supabase/functions/update-fiscal-year` |
+| DB テスト | pgTAP で監査ログ、権限、年度切替などを検証 | `supabase/tests/database/`、`npx supabase test db --local` |
+| 年度切替 cron のテスト | pgTAP で DB 関数とジョブ定義を検証 | `supabase/tests/database/audit_log_expansion.test.sql` |
 | E2E 用セレクタ | `data-testid` は 0 件 | `grep -rn "data-testid" app components \| wc -l` → `0` |
 
 ### テストファイルの対象（すべて `tests/lib/` 配下の純粋関数）
@@ -83,8 +83,8 @@ GitHub Actions の直近の実行は `gh run list --limit 12` と `gh run view 3
 
 ### `.github/workflows/deploy-db.yml`
 
-- 実行契機: `develop` / `main` への push のうち `supabase/migrations/**`、`supabase/functions/**`、`supabase/config.toml` が変わったとき、または `workflow_dispatch`。
-- `develop` は `staging`、`main` は `production` の Environment に対応します。`supabase link` → `db push --dry-run` → `db push --yes` → `functions deploy update-fiscal-year` の順に実行します。
+- 実行契機: `develop` / `main` への push のうち `supabase/migrations/**` または `supabase/config.toml` が変わったとき、または `workflow_dispatch`。
+- `develop` は `staging`、`main` は `production` の Environment に対応します。`supabase link` → `db push --dry-run` → `db push --yes` の順に実行します。
 - デプロイ後のスモークテスト（staging に対する疎通確認など）はありません。
 - **`ci.yml` の成功を待たずに起動します**（`workflow_run` や `needs` が無い）。マイグレーションを含むコミットを push すると、CI の結果に関係なく staging へ適用されます。PR 段階では `db` が必須チェックなので、直接 push しない限りは実害がありません。
 
@@ -127,7 +127,7 @@ Environment にブランチ制限が無いため、`workflow_dispatch` を任意
 6. **カバレッジを CI で計測していない。** 閾値も無いので、テストが減っても検知できません。
 7. **型ドリフト検査が `continue-on-error`。** `lib/database.types.ts` がマイグレーションとずれていても CI は通ります。
 8. **ガバナンスの穴。** PR レビュー必須になっていない（`main` も同様）、Environment のブランチ制限が未設定、`deploy-db.yml` が CI 成功を待たない。
-9. **Edge Function（`update-fiscal-year`）の型検査とテストが無い。** `tsconfig.json` の対象外で、`deno check` も実行していません。
+9. **年度切替の境界式は DB の pgTAP で確認する。** 型検査対象の Edge Function はありません。
 10. **補助的な不足。** フォーマッタの検査が無い。Node バージョンを固定していない（`.nvmrc` も `engines` も無く、ローカル v24 と CI v22 が食い違う）。`dependabot.yml` や `npm audit` が無い。`data-testid` が無い。
 
 ---
@@ -183,7 +183,7 @@ Environment にブランチ制限が無いため、`workflow_dispatch` を任意
 
 - `deploy-db.yml` の staging デプロイ後に、読み取りだけのスモークテスト（staging の Vercel Preview に対して `/login` が表示されるか）を追加します。production には書き込みを伴う E2E を流しません。
 - `deploy-db.yml` を `workflow_run`（CI が成功したとき）で起動するようにするか、`ci.yml` の中で `needs: [app, db]` を付けたデプロイジョブにまとめます。
-- Edge Function: `deno check supabase/functions/update-fiscal-year/index.ts` を CI に追加し、必要なら `deno test` も追加します。
+- 年度切替 cron: pgTAP で境界条件、権限、ジョブ定義を検証します。
 - `.github/dependabot.yml`（npm と GitHub Actions）を追加し、カバレッジの閾値を少しずつ引き上げます。
 
 ### ゲーティングのルール（目標）

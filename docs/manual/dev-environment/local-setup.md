@@ -73,9 +73,6 @@ npm run db:reset
 # ローカルスキーマから型を生成する
 npm run db:types
 
-# Edge Function をローカルで実行する
-npm run functions:serve
-
 # 新しいマイグレーションを作成する
 npx supabase migration new <name>
 

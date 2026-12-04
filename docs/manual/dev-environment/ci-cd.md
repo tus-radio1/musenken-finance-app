@@ -5,7 +5,7 @@
 | ファイル | 実行契機 | 内容 |
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | `develop` / `main` 向け PR と push | `app` ジョブで lint、型検査、テスト、ビルドを実行し、`db` ジョブでローカル Supabase の reset、seed、lint を検証します。 |
-| `.github/workflows/deploy-db.yml` | 対象ブランチへの push で Supabase 関連ファイルが変化した場合、または手動実行 | マイグレーションと `update-fiscal-year` Edge Function をデプロイします。 |
+| `.github/workflows/deploy-db.yml` | 対象ブランチへの push で Supabase 関連ファイルが変化した場合、または手動実行 | マイグレーションを適用します。年度切替 cron も SQL マイグレーションで更新されます。 |
 
 | ブランチ | Supabase 環境 |
 | --- | --- |

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  auditChangedFields, auditDateBounds, auditLogParamsSchema, auditPageHref,
+  auditActorDisplay, auditChangedFields, auditDateBounds, auditLogParamsSchema, auditPageHref,
   auditRecordSummary, auditValueText, formatAuditTimestamp,
 } from "@/lib/audit-log-display";
 
@@ -55,6 +55,13 @@ describe("audit diffs", () => {
 });
 
 describe("audit summaries", () => {
+  it("labels system actors and preserves service, user and legacy fallbacks", () => {
+    expect(auditActorDisplay("system", "update-fiscal-year")).toBe("システム (update-fiscal-year)");
+    expect(auditActorDisplay("system", null)).toBe("システム (不明)");
+    expect(auditActorDisplay("service", null)).toBe("サービス");
+    expect(auditActorDisplay("user", null, "Deleted actor")).toBe("Deleted actor");
+    expect(auditActorDisplay("unknown", null)).toBe("不明");
+  });
   it("uses the new transaction values and falls back to old values on delete", () => {
     const old = { date: "2026-10-25", description: "移動", amount: -500 };
     expect(auditRecordSummary("transactions", old, { amount: 700 }, "id")).toBe("2026-10-25 / 移動 / ￥700");
