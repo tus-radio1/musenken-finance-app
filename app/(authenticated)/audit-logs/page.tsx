@@ -66,7 +66,7 @@ export default async function AuditLogsPage({ searchParams }: Props) {
   const totalPages = Math.max(1, Math.ceil(total / AUDIT_PAGE_SIZE));
 
   return <PageShell>
-    <PageHeader title="変更履歴" description="登録・更新・削除の履歴を確認できます。日時は日本時間（JST）です。" />
+    <PageHeader title="変更履歴" description="登録・更新・削除の履歴を確認できます。日時は日本時間（JST）です。パスワードリセット要求は実行前に記録され、成功を保証するものではありません。" />
     <form action="/audit-logs" method="get" className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3">
       <div className="space-y-2">
         <Label htmlFor="audit-table">対象</Label>

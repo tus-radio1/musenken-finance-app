@@ -452,6 +452,16 @@ export async function resetPasswordMember(userId: string) {
     return { error: "自分のパスワードは設定画面から変更してください" } as const;
   }
 
+  const { error: auditError } = await auth.supabase.rpc(
+    "audit_member_password_reset_request",
+    { p_user_id: userId },
+  );
+  if (auditError) {
+    return {
+      error: "パスワードリセットの監査記録に失敗しました。時間をおいて再試行してください",
+    } as const;
+  }
+
   const newPassword = generateSecurePassword();
   const passwordFlags = buildTempPasswordFlags(
     new Date(),
