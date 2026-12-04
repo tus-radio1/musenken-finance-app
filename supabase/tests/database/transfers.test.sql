@@ -28,7 +28,7 @@ INSERT INTO public.user_roles (user_id, role_id) VALUES
 ('a2510000-0000-4000-8000-000000000004', 'a2520000-0000-4000-8000-000000000004'),
 ('a2510000-0000-4000-8000-000000000005', 'a2520000-0000-4000-8000-000000000005'),
 ('a2510000-0000-4000-8000-000000000006', 'a2520000-0000-4000-8000-000000000006');
-SELECT plan(17);
+SELECT plan(20);
 INSERT INTO public.fiscal_years (year, start_date, end_date) VALUES (2097, '2097-04-01', '2098-03-31') ON CONFLICT (year) DO NOTHING;
 INSERT INTO public.financial_accounts (id, name, type) VALUES ('a2530000-0000-4000-8000-000000000001','P2 cash','cash'), ('a2530000-0000-4000-8000-000000000002','P2 bank','bank');
 INSERT INTO public.transactions (id, date, amount, description, accounting_group_id, fiscal_year_id, created_by, approval_status, financial_account_id, transaction_kind)
@@ -47,7 +47,42 @@ SELECT ok((SELECT count(DISTINCT transfer_id) = 1 AND count(transfer_id) = 2 AND
     AND ((amount < 0 AND financial_account_id = 'a2530000-0000-4000-8000-000000000001') OR (amount > 0 AND financial_account_id = 'a2530000-0000-4000-8000-000000000002')))
   FROM public.transactions WHERE description = 'P2 transfer 2'), 'approved opposite club legs with authoritative actor and wallets');
 SELECT is((SELECT count(*) FROM public.audit_logs WHERE action = 'INSERT' AND table_name = 'transactions'
-  AND new_data->>'description' = 'P2 transfer 2' AND changed_by = 'a2510000-0000-4000-8000-000000000003'), 2::bigint, 'both legs audited');
+  AND new_data->>'description' = 'P2 transfer 2' AND changed_by = 'a2510000-0000-4000-8000-000000000003'
+  AND source = 'db_trigger' AND actor_kind = 'user'), 2::bigint, 'both legs audited by the JWT actor');
+RESET ROLE;
+CREATE FUNCTION pg_temp.reject_second_transfer_leg_audit() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  IF NEW.table_name = 'transactions'
+     AND NEW.action = 'INSERT'
+     AND NEW.new_data ->> 'transaction_kind' = 'transfer'
+     AND EXISTS (
+       SELECT 1 FROM public.audit_logs AS prior
+       WHERE prior.table_name = 'transactions'
+         AND prior.action = 'INSERT'
+         AND prior.new_data ->> 'transfer_id' = NEW.new_data ->> 'transfer_id'
+     ) THEN
+    RAISE EXCEPTION 'test second transfer leg audit rejection';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER reject_second_transfer_leg_audit BEFORE INSERT ON public.audit_logs
+FOR EACH ROW EXECUTE FUNCTION pg_temp.reject_second_transfer_leg_audit();
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claims', '{"sub":"a2510000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+SELECT throws_ok($$SELECT public.create_transfer('2097-05-01', 700, 'a2530000-0000-4000-8000-000000000001', 'a2530000-0000-4000-8000-000000000002', 'P2 audit failure transfer', NULL, NULL, 'a2510000-0000-4000-8000-000000000001')$$,
+  'P0001', 'test second transfer leg audit rejection', 'second transfer-leg audit failure aborts creation');
+RESET ROLE;
+SELECT is((SELECT count(*) FROM public.transactions
+  WHERE description = 'P2 audit failure transfer' AND transaction_kind = 'transfer'), 0::bigint,
+  'failed transfer audit leaves no transaction legs');
+SELECT is((SELECT count(*) FROM public.audit_logs
+  WHERE table_name = 'transactions' AND action = 'INSERT'
+    AND new_data ->> 'description' = 'P2 audit failure transfer'), 0::bigint,
+  'failed transfer audit leaves no audit events');
+DROP TRIGGER reject_second_transfer_leg_audit ON public.audit_logs;
+SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"a2510000-0000-4000-8000-000000000004","role":"authenticated"}', true);
 SELECT lives_ok($$SELECT public.create_transfer('2097-05-01', 700, 'a2530000-0000-4000-8000-000000000001', 'a2530000-0000-4000-8000-000000000002', 'P2 transfer 3', NULL, NULL, 'a2510000-0000-4000-8000-000000000001')$$, 'P2 admin creates a transfer');
 SELECT is((SELECT count(*) FROM public.transactions WHERE description = 'P2 transfer 3'), 2::bigint, 'exactly two legs');
@@ -60,7 +95,8 @@ SELECT ok((SELECT count(DISTINCT transfer_id) = 1 AND count(transfer_id) = 2 AND
     AND ((amount < 0 AND financial_account_id = 'a2530000-0000-4000-8000-000000000001') OR (amount > 0 AND financial_account_id = 'a2530000-0000-4000-8000-000000000002')))
   FROM public.transactions WHERE description = 'P2 transfer 3'), 'approved opposite club legs with authoritative actor and wallets');
 SELECT is((SELECT count(*) FROM public.audit_logs WHERE action = 'INSERT' AND table_name = 'transactions'
-  AND new_data->>'description' = 'P2 transfer 3' AND changed_by = 'a2510000-0000-4000-8000-000000000004'), 2::bigint, 'both legs audited');
+  AND new_data->>'description' = 'P2 transfer 3' AND changed_by = 'a2510000-0000-4000-8000-000000000004'
+  AND source = 'db_trigger' AND actor_kind = 'user'), 2::bigint, 'both legs audited by the JWT actor');
 SELECT set_config('request.jwt.claims', '{"sub":"a2510000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 SELECT throws_ok($$SELECT public.create_transfer('2097-05-01', 700, 'a2530000-0000-4000-8000-000000000001', 'a2530000-0000-4000-8000-000000000002', 'P2 invalid', NULL, NULL, 'a2510000-0000-4000-8000-000000000001')$$, 'P0001', 'Insufficient privileges to create a transfer', 'P2 member rejected');
 SELECT set_config('request.jwt.claims', '{"sub":"a2510000-0000-4000-8000-000000000002","role":"authenticated"}', true);

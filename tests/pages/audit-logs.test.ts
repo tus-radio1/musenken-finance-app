@@ -6,6 +6,9 @@ import { createSupabaseMock } from "../helpers/supabase-mock";
 const ACTOR = "11111111-1111-4111-8111-111111111111";
 let role = "会計";
 let failRead = false;
+let source = "legacy";
+let actorKind = "user";
+let changedBy: string | null = ACTOR;
 let db: ReturnType<typeof createSupabaseMock>;
 vi.mock("@/lib/auth/context", () => ({
   getCurrentUser: async () => ({ supabase: db.client }),
@@ -17,12 +20,15 @@ const { default: AuditLogsPage } = await import("@/app/(authenticated)/audit-log
 beforeEach(() => {
   role = "会計";
   failRead = false;
+  source = "legacy";
+  actorKind = "user";
+  changedBy = ACTOR;
   db = createSupabaseMock((call) => {
     if (failRead) return { error: { message: "unavailable" } };
     if (call.table === "profiles") return { data: [{ id: ACTOR, name: "Deleted actor", deleted_at: "2026-10-24" }] };
     return { data: [{
       id: "log-1", table_name: "transactions", record_id: "record-1", action: "UPDATE",
-      changed_by: ACTOR, changed_at: "2026-10-24T15:00:00Z",
+      changed_by: changedBy, changed_at: "2026-10-24T15:00:00Z", source, actor_kind: actorKind,
       old_data: { description: "before", amount: 100, unchanged: "same" },
       new_data: { description: "<script>alert(1)</script>", amount: 200, unchanged: "same" },
     }], count: 101 };
@@ -69,6 +75,17 @@ describe("audit logs server page", () => {
     expect(html).toContain("変更内容（2 項目）");
     expect(html).not.toContain("unchanged");
     expect(html).toContain("2026/10/25 00:00:00");
+    expect(html).toContain(">legacy</span>");
+  });
+  it("labels service actors with no user ID", async () => {
+    changedBy = null;
+    actorKind = "service";
+    source = "db_trigger";
+
+    const html = await render();
+
+    expect(html).toContain("サービス");
+    expect(html).not.toContain(">legacy</span>");
   });
   it("shows a recoverable error when reads fail", async () => {
     failRead = true;

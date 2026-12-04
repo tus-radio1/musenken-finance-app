@@ -124,7 +124,6 @@ let adminDb: ReturnType<typeof createSupabaseMock>;
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }));
-vi.mock("@/lib/audit-log", () => ({ logAuditEvent: vi.fn() }));
 vi.mock("@/utils/supabase/server", () => ({
   createClient: vi.fn(async () => userDb.client),
   createAdminClient: vi.fn(() => adminDb.client),

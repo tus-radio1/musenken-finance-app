@@ -205,7 +205,10 @@ WITH changed AS (UPDATE public.user_roles SET created_at = now() WHERE id = 'f98
 WITH changed AS (UPDATE public.subsidy_items SET remarks = 'Changed' WHERE id = 'f9850000-0000-4000-8000-000000000001' RETURNING 1) SELECT is((SELECT count(*) FROM changed), 0::bigint, 'flagged user cannot update subsidy items');
 WITH changed AS (UPDATE public.transactions SET remarks = 'Changed' WHERE id = 'f9870000-0000-4000-8000-000000000001' RETURNING 1) SELECT is((SELECT count(*) FROM changed), 0::bigint, 'flagged user cannot update transactions');
 WITH changed AS (UPDATE public.financial_accounts SET display_order = 2 WHERE id = 'f9860000-0000-4000-8000-000000000001' RETURNING 1) SELECT is((SELECT count(*) FROM changed), 0::bigint, 'flagged user cannot update financial accounts');
-WITH changed AS (UPDATE public.audit_logs SET new_data = '{}'::jsonb WHERE id = 'f9880000-0000-4000-8000-000000000001' RETURNING 1) SELECT is((SELECT count(*) FROM changed), 0::bigint, 'flagged user cannot update audit logs');
+SELECT throws_ok(
+  $$UPDATE public.audit_logs SET new_data = '{}'::jsonb WHERE id = 'f9880000-0000-4000-8000-000000000001'$$,
+  '42501', NULL, 'flagged user cannot update audit logs'
+);
 WITH changed AS (UPDATE public.system_config SET value = 'Changed' WHERE key = 'issue98_gate_test' RETURNING 1) SELECT is((SELECT count(*) FROM changed), 0::bigint, 'flagged user cannot update system config');
 
 WITH removed AS (DELETE FROM public.profiles WHERE id = 'f9800000-0000-4000-8000-000000000001' RETURNING 1) SELECT is((SELECT count(*) FROM removed), 0::bigint, 'flagged user cannot delete profiles');
@@ -217,7 +220,10 @@ WITH removed AS (DELETE FROM public.user_roles WHERE id = 'f9840000-0000-4000-80
 WITH removed AS (DELETE FROM public.subsidy_items WHERE id = 'f9850000-0000-4000-8000-000000000001' RETURNING 1) SELECT is((SELECT count(*) FROM removed), 0::bigint, 'flagged user cannot delete subsidy items');
 WITH removed AS (DELETE FROM public.transactions WHERE id = 'f9870000-0000-4000-8000-000000000001' RETURNING 1) SELECT is((SELECT count(*) FROM removed), 0::bigint, 'flagged user cannot delete transactions');
 WITH removed AS (DELETE FROM public.financial_accounts WHERE id = 'f9860000-0000-4000-8000-000000000001' RETURNING 1) SELECT is((SELECT count(*) FROM removed), 0::bigint, 'flagged user cannot delete financial accounts');
-WITH removed AS (DELETE FROM public.audit_logs WHERE id = 'f9880000-0000-4000-8000-000000000001' RETURNING 1) SELECT is((SELECT count(*) FROM removed), 0::bigint, 'flagged user cannot delete audit logs');
+SELECT throws_ok(
+  $$DELETE FROM public.audit_logs WHERE id = 'f9880000-0000-4000-8000-000000000001'$$,
+  '42501', NULL, 'flagged user cannot delete audit logs'
+);
 WITH removed AS (DELETE FROM public.system_config WHERE key = 'issue98_gate_test' RETURNING 1) SELECT is((SELECT count(*) FROM removed), 0::bigint, 'flagged user cannot delete system config');
 
 SELECT throws_ok(

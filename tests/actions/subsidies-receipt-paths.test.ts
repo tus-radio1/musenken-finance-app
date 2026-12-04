@@ -61,7 +61,6 @@ vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
   unstable_cache: (fn: unknown) => fn,
 }));
-vi.mock("@/lib/audit-log", () => ({ logAuditEvent: vi.fn() }));
 vi.mock("@/lib/system-config", () => ({
   getAccountingUserIdSync: vi.fn(() => null),
 }));

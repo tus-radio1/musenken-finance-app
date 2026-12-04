@@ -12,9 +12,6 @@ export type ApprovalFields = Pick<
   "approval_status" | "approved_by" | "approved_at" | "rejected_reason"
 >;
 
-/** Marker stored in audit rows for an admin's correction of their own row. */
-export const ADMIN_SELF_ROW_CORRECTION = "admin_self_row_correction";
-
 /**
  * Fields written when an admin / 会計 changes the status directly in the edit
  * form. Only a real status change is passed in.

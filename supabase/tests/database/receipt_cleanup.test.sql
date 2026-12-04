@@ -30,11 +30,11 @@ WHERE id = 'd2640000-0000-4000-8000-000000000001'$$, '23514',
 'Receipt upload has been discarded; upload it again', 'encoded URL cannot bypass claim guard');
 DELETE FROM public.transactions WHERE id = 'd2630000-0000-4000-8000-000000000001';
 SELECT is((SELECT count(*) FROM public.audit_logs WHERE record_id = 'd2630000-0000-4000-8000-000000000001'
-AND action = 'DELETE' AND old_data ->> 'receipt_url' LIKE '%/receipt.pdf'), 1::bigint, 'physical transaction delete records evidence once');
+AND action = 'DELETE' AND source = 'db_trigger' AND old_data ->> 'receipt_url' LIKE '%/receipt.pdf'), 1::bigint, 'physical transaction delete records trusted evidence once');
 SELECT ok(NOT public.claim_receipt_cleanup('d2610000-0000-4000-8000-000000000001/receipt.pdf', 'd2610000-0000-4000-8000-000000000001'), 'deleted transaction evidence cannot be removed');
 DELETE FROM public.subsidy_items WHERE id = 'd2640000-0000-4000-8000-000000000001';
 SELECT is((SELECT count(*) FROM public.audit_logs WHERE record_id = 'd2640000-0000-4000-8000-000000000001'
-AND action = 'DELETE' AND old_data ->> 'evidence_url' LIKE '%/evidence.pdf'), 1::bigint, 'physical subsidy delete records evidence');
+AND action = 'DELETE' AND source = 'db_trigger' AND old_data ->> 'evidence_url' LIKE '%/evidence.pdf'), 1::bigint, 'physical subsidy delete records trusted evidence');
 SELECT ok(NOT public.claim_receipt_cleanup('d2610000-0000-4000-8000-000000000001/evidence.pdf', 'd2610000-0000-4000-8000-000000000001'), 'deleted subsidy evidence cannot be removed');
 SELECT ok(public.claim_receipt_cleanup('d2610000-0000-4000-8000-000000000001/abandoned.pdf', 'd2610000-0000-4000-8000-000000000001'), 'cleanup claim can be retried after storage failure');
 SELECT is(public.receipt_reference_name('https://host/storage/v1/object/public/receipts/user%2Ffile.pdf?x=y'), 'user/file.pdf', 'SQL URL normalization matches the report');

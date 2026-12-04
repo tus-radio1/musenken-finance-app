@@ -88,7 +88,7 @@ export function auditRecordSummary(table: string, oldData: Json, newData: Json, 
     return [data.date, data.description, typeof data.amount === "number" ? formatCurrency(data.amount) : undefined]
       .filter((value) => value !== undefined && value !== null && value !== "").join(" / ") || recordId;
   }
-  return [data.name, data.student_number].filter((value) => typeof value === "string" && value).join(" / ") || recordId;
+  return [data.name].filter((value) => typeof value === "string" && value).join(" / ") || recordId;
 }
 
 export function formatAuditTimestamp(timestamp: string): string {
