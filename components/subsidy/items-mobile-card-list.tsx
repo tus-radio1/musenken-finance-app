@@ -42,6 +42,7 @@ type ItemsMobileCardListProps = {
   onEditClick: (item: SubsidyItem) => void;
   onDeleteClick: (item: SubsidyItem) => void;
   isGlobalAdmin: boolean;
+  isReadOnly?: boolean;
 };
 
 export function ItemsMobileCardList({
@@ -51,14 +52,14 @@ export function ItemsMobileCardList({
   onEditClick,
   onDeleteClick,
   isGlobalAdmin,
+  isReadOnly = false,
 }: ItemsMobileCardListProps) {
   return (
     <div className="xl:hidden space-y-3">
       {items.map((item) => {
-        const canEdit =
-          isGlobalAdmin || item.status === "pending" || item.status === "approved";
-        const canDelete =
-          isGlobalAdmin || item.status === "pending";
+        const canEdit = !isReadOnly && (
+          isGlobalAdmin || item.status === "pending" || item.status === "approved");
+        const canDelete = !isReadOnly && (isGlobalAdmin || item.status === "pending");
         return (
           <Collapsible
             key={item.id}

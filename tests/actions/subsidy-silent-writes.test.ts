@@ -16,20 +16,24 @@ import {
 const ACTOR_ID = "11111111-1111-4111-8111-111111111111";
 const ITEM_ID = "33333333-3333-4333-8333-333333333333";
 
-type Actor = "member" | "accounting" | "admin";
+type Actor = "member" | "accounting" | "admin" | "tier7";
 
 function accessFor(actor: Actor) {
   const roles =
-    actor === "admin"
+    actor === "tier7"
+      ? [{ name: "仮部員", type: "general", accountingGroupId: null }]
+      : actor === "admin"
       ? [{ name: "Local Admin", type: "admin", accountingGroupId: null }]
       : actor === "accounting"
         ? [{ name: "会計", type: "accounting", accountingGroupId: null }]
         : [];
+  const isTier7 = actor === "tier7";
   return {
     roles,
-    isAdmin: actor === "admin",
-    hasAccountingRole: actor === "accounting",
-    canManageMembers: actor !== "member",
+    isTier7,
+    isAdmin: actor === "admin" && !isTier7,
+    hasAccountingRole: actor === "accounting" && !isTier7,
+    canManageMembers: actor !== "member" && !isTier7,
     groupRoleTypes: {},
   };
 }
@@ -93,7 +97,7 @@ vi.mock("@/lib/auth/context", () => {
   };
 });
 
-const { deleteMySubsidyItem } = await import(
+const { deleteMySubsidyItem, updateMySubsidyItem } = await import(
   "@/app/(authenticated)/subsidies/actions"
 );
 const { updateSubsidyStatus, updateSubsidyItem, deleteSubsidyItem } =
@@ -108,6 +112,18 @@ beforeEach(() => {
 });
 
 describe("0-row subsidy writes", () => {
+  it("rejects Tier 7 subsidy edits and deletes before querying or writing rows", async () => {
+    actor = "tier7";
+
+    const edit = await updateMySubsidyItem(ITEM_ID, { remarks: "forbidden" });
+    const remove = await deleteMySubsidyItem(ITEM_ID);
+
+    expect(edit).toHaveProperty("error");
+    expect(remove).toHaveProperty("error");
+    expect(writesTo(userDb.calls, "subsidy_items")).toHaveLength(0);
+    expect(userDb.calls.filter((call) => call.table === "subsidy_items")).toHaveLength(0);
+  });
+
   // Bug (item 6): no owner DELETE policy, so the hard delete removed nothing.
   it("deleteMySubsidyItem reports an error when nothing was deleted", async () => {
     actor = "member";

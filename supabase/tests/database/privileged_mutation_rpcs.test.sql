@@ -66,6 +66,9 @@ INSERT INTO public.accounting_groups (id, name, type, is_active) VALUES
   ('b6120000-0000-4000-8000-000000000002', 'RPC unrelated group', 'general', true),
   ('b6120000-0000-4000-8000-000000000003', 'RPC delete group', 'general', true),
   ('b6120000-0000-4000-8000-000000000004', 'RPC rollback delete group', 'general', true);
+-- seed.sql now provides the required Tier 7 role definitions. Replace these
+-- two global definitions with this test's stable IDs to keep RPC assertions deterministic.
+DELETE FROM public.roles WHERE name IN ('仮部員', 'OB・OG') AND accounting_group_id IS NULL;
 INSERT INTO public.roles (id, name, type, accounting_group_id) VALUES
   ('b6110000-0000-4000-8000-000000000001', '会計', 'accounting', NULL),
   ('b6110000-0000-4000-8000-000000000002', 'RPC Admin', 'admin', NULL),

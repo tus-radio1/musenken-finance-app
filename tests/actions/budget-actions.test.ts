@@ -40,6 +40,7 @@ function accessFor(actor: Actor) {
   const hasAccountingRole = roles.some((r) => r.name === "会計");
   return {
     roles,
+    isTier7: false,
     isAdmin,
     hasAccountingRole,
     canManageMembers: isAdmin || hasAccountingRole,

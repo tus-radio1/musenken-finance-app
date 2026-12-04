@@ -146,6 +146,7 @@ describe("aggregate helpers with transfers", () => {
 describe("club ledger permissions", () => {
   const adminAccess: RoleAccessContext = {
     roles: [{ name: "admin", type: "admin", accountingGroupId: null }],
+    isTier7: false,
     isAdmin: true,
     hasAccountingRole: false,
     canManageMembers: true,
@@ -154,6 +155,7 @@ describe("club ledger permissions", () => {
 
   const accountingAccess: RoleAccessContext = {
     roles: [{ name: "会計", type: "accounting", accountingGroupId: null }],
+    isTier7: false,
     isAdmin: false,
     hasAccountingRole: true,
     canManageMembers: true,
@@ -162,6 +164,7 @@ describe("club ledger permissions", () => {
 
   const generalAccess: RoleAccessContext = {
     roles: [{ name: "一般", type: "general", accountingGroupId: "grp-1" }],
+    isTier7: false,
     isAdmin: false,
     hasAccountingRole: false,
     canManageMembers: false,

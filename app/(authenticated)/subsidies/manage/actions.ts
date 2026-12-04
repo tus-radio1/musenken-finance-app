@@ -8,10 +8,11 @@ import {
   validateInput,
 } from "@/lib/validations";
 import { revalidatePath } from "next/cache";
-import { resolveAuthContext, resolveAuthWithRoles } from "@/lib/auth/context";
+import { resolveAuthWithRoles } from "@/lib/auth/context";
 import {
   canManageSubsidies,
   canSoftDeleteSubsidyItems,
+  isTier7,
 } from "@/lib/roles/permissions";
 import {
   RECEIPT_PATH_ERROR_MESSAGE,
@@ -29,8 +30,11 @@ export async function fetchAllSubsidies(year?: number) {
 }
 
 export async function fetchProfilesList() {
-  const authResult = await resolveAuthContext();
+  const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error, data: [] };
+  if (isTier7(authResult.access) || !canManageSubsidies(authResult.access)) {
+    return { error: "権限がありません", data: [] };
+  }
   return readProfilesList(authResult.context);
 }
 

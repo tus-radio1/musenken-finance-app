@@ -117,6 +117,45 @@ describe("canViewGroup / canFileTransactionInGroup", () => {
     }
     expect(hasAllNonClubGroupAccess(access(ROLES.leaderG1))).toBe(false);
   });
+
+  it("Tier 7 overrides admin, accounting, and linked-group roles in any order", () => {
+    const combinations = [
+      [ROLES.provisional, ROLES.admin, ROLES.accounting, ROLES.memberG1],
+      [ROLES.admin, ROLES.memberG1, ROLES.provisional, ROLES.accounting],
+    ];
+    for (const roles of combinations) {
+      const result = access(...roles);
+      expect(result.isTier7).toBe(true);
+      expect(result.isAdmin).toBe(false);
+      expect(result.hasAccountingRole).toBe(false);
+      expect(result.canManageMembers).toBe(false);
+      expect(permissions.isTier7(result)).toBe(true);
+      expect(permissions.isAdmin(result)).toBe(false);
+      expect(permissions.isAccounting(result)).toBe(false);
+      expect(permissions.canViewLedger(result)).toBe(false);
+      expect(permissions.canViewMembers(result)).toBe(false);
+      expect(permissions.canCreateApplications(result)).toBe(false);
+      expect(canViewGroup(result, GENERAL)).toBe(false);
+      expect(canViewGroup(result, RESTRICTED)).toBe(false);
+      expect(canViewGroup(result, CLUB)).toBe(false);
+      expect(canFileTransactionInGroup(result, GENERAL)).toBe(false);
+      expect(canApproveTransaction(result, pendingOf(OTHER_ID), ACTOR_ID, true)).toBe(false);
+      expect(canEditTransaction(result, pendingOf(ACTOR_ID), ACTOR_ID)).toBe(false);
+      expect(canDeleteTransaction(result, pendingOf(ACTOR_ID), ACTOR_ID)).toBe(false);
+      expect(canSetApprovalFieldsDirectly(result, { isOwnRow: false, isCurrentFiscalYear: true })).toBe(false);
+      expect(permissions.canReassignTransactionPeople(result)).toBe(false);
+      expect(permissions.canViewBudgetPage(result)).toBe(false);
+      expect(canEditBudget(result, { isCurrent: true })).toBe(false);
+      expect(canCreateFiscalYear(result)).toBe(false);
+      expect(canManageGroups(result)).toBe(false);
+      expect(canManageSubsidies(result)).toBe(false);
+      expect(permissions.canSoftDeleteSubsidyItems(result)).toBe(false);
+      expect(permissions.canManageMembers(result)).toBe(false);
+      expect(permissions.canViewAuditLogs(result)).toBe(false);
+      expect(permissions.canCreateClubTransaction(result)).toBe(false);
+      expect(permissions.canManageFinancialAccounts(result)).toBe(false);
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -266,8 +305,6 @@ describe("subsidy and club ledger permissions", () => {
 
 describe("delegable roles (S1) add no capability", () => {
   const DELEGABLE = [
-    role("仮部員", "general"),
-    role("OB・OG", "general"),
     role("広報", "general"),
   ];
   const BASES: RoleAssignment[][] = [
@@ -309,6 +346,16 @@ describe("delegable roles (S1) add no capability", () => {
 
   it("uses roles that S1 really treats as delegable", () => {
     for (const r of DELEGABLE) expect(isDelegableRole(r)).toBe(true);
+  });
+
+  it("keeps the four Tier 7 role names assignable while their access overrides other roles", () => {
+    for (const [index, name] of ["仮部員", "OB", "OG", "OB・OG"].entries()) {
+      const tier7Role = role(name, index === 1 ? "admin" : index === 2 ? "accounting" : "general");
+      const combined = access(ROLES.admin, ROLES.memberG1, tier7Role);
+      expect(combined.isTier7).toBe(true);
+      expect(canViewGroup(combined, GENERAL)).toBe(false);
+      expect(permissions.canManageMembers(combined)).toBe(false);
+    }
   });
 
   it.each(BASES.map((b) => [b.map((r) => r.name).join("+") || "(none)", b] as const))(

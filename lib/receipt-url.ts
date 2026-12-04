@@ -16,8 +16,11 @@ export const RECEIPT_VIEW_ROUTE = "/api/receipts";
 /** Query parameter carrying the object path. */
 export const RECEIPT_VIEW_PATH_PARAM = "path";
 
-/** Legacy public-URL prefix that older rows or code may still contain. */
-const LEGACY_PUBLIC_PREFIX = "/storage/v1/object/public/receipts/";
+const STORAGE_PREFIXES = [
+  "/storage/v1/object/public/receipts/",
+  "/storage/v1/object/sign/receipts/",
+  "/storage/v1/object/authenticated/receipts/",
+] as const;
 
 const SAFE_PATH_CHARS = /^[a-zA-Z0-9\-._/]+$/;
 
@@ -43,9 +46,9 @@ function getSupabaseOrigin(supabaseUrl: string | undefined): string | null {
 }
 
 /**
- * Extract the object path from a legacy public URL of THIS project's receipts
- * bucket. Any other absolute URL (other origin, other bucket, credentials,
- * query or fragment) is rejected.
+ * Extract the object path from a supported Storage URL of THIS project.
+ * Query tokens do not identify objects; credentials, other origins/buckets,
+ * malformed encoding, and fragments are rejected.
  */
 function pathFromLegacyPublicUrl(
   value: string,
@@ -60,12 +63,15 @@ function pathFromLegacyPublicUrl(
   } catch {
     return null;
   }
-  if (url.origin !== origin || url.username || url.password) return null;
-  if (url.search || url.hash) return null;
-  if (!url.pathname.startsWith(LEGACY_PUBLIC_PREFIX)) return null;
+  if (url.origin !== origin || url.username || url.password || url.hash) return null;
+  if (!value.startsWith(origin)) return null;
+  const rawPath = value.slice(origin.length).split("?", 1)[0];
+  const prefix = STORAGE_PREFIXES.find((candidate) => rawPath.startsWith(candidate));
+  if (!prefix) return null;
 
   try {
-    return decodeURIComponent(url.pathname.slice(LEGACY_PUBLIC_PREFIX.length));
+    // Use the raw path because URL.pathname may normalize encoded traversal.
+    return decodeURIComponent(rawPath.slice(prefix.length));
   } catch {
     return null;
   }
@@ -74,7 +80,7 @@ function pathFromLegacyPublicUrl(
 /**
  * Normalise a stored `receipt_url` / `evidence_url` value to an object path in
  * the receipts bucket, or null when it is empty or not a receipts object.
- * Relative paths are returned as-is; legacy public URLs of this project are
+ * Relative paths are returned as-is; supported same-project Storage URLs are
  * reduced to their path.
  */
 export function toReceiptObjectPath(

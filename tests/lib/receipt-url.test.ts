@@ -50,21 +50,27 @@ describe("toReceiptObjectPath", () => {
     expect(toReceiptObjectPath("", SUPABASE_URL)).toBeNull();
   });
 
-  it("reduces a legacy public URL of this project to its path", () => {
+  it("reduces supported Storage URLs of this project to their path", () => {
     const legacy = `${SUPABASE_URL}/storage/v1/object/public/receipts/${USER_PATH}`;
     expect(toReceiptObjectPath(legacy, SUPABASE_URL)).toBe(USER_PATH);
+    for (const prefix of ["sign", "authenticated"]) {
+      expect(toReceiptObjectPath(
+        `${SUPABASE_URL}/storage/v1/object/${prefix}/receipts/${USER_PATH}?token=secret`,
+        SUPABASE_URL,
+      )).toBe(USER_PATH);
+    }
   });
 
-  it("decodes percent-encoded legacy paths once", () => {
-    const legacy = `${SUPABASE_URL}/storage/v1/object/public/receipts/dir%2Ffile.png`;
+  it("decodes percent-encoded absolute paths once", () => {
+    const legacy = `${SUPABASE_URL}/storage/v1/object/public/receipts/dir%2Ffile.png?token=x`;
     expect(toReceiptObjectPath(legacy, SUPABASE_URL)).toBe("dir/file.png");
   });
 
   it.each([
     ["other origin", "https://other.supabase.co/storage/v1/object/public/receipts/a.png"],
     ["other bucket", `${SUPABASE_URL}/storage/v1/object/public/avatars/a.png`],
-    ["signed URL", `${SUPABASE_URL}/storage/v1/object/sign/receipts/a.png?token=x`],
-    ["query string", `${SUPABASE_URL}/storage/v1/object/public/receipts/a.png?x=1`],
+    ["unsupported URL path", `${SUPABASE_URL}/storage/v1/object/sign/avatars/a.png?token=x`],
+    ["fragment", `${SUPABASE_URL}/storage/v1/object/public/receipts/a.png#fragment`],
     ["credentials", "https://u:p@project.supabase.co/storage/v1/object/public/receipts/a.png"],
     ["encoded traversal", `${SUPABASE_URL}/storage/v1/object/public/receipts/%2E%2E%2Fsecret.png`],
     ["malformed encoding", `${SUPABASE_URL}/storage/v1/object/public/receipts/%E0%A4%A.png`],

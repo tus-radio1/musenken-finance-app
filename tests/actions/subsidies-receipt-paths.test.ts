@@ -105,6 +105,7 @@ vi.mock("@/lib/auth/context", () => {
       context: context(),
       access: {
         roles: [],
+        isTier7: false,
         isAdmin: false,
         hasAccountingRole: true,
         canManageMembers: true,

@@ -13,8 +13,18 @@ export const ROLE_NAMES_JA = {
   CHAIR: "部長",
   VICE_CHAIR: "副部長",
   PROVISIONAL_MEMBER: "仮部員",
+  OB: "OB",
+  OG: "OG",
   ALUMNI: "OB・OG",
 } as const;
+
+/** Tier 7 names override all other assigned roles, regardless of role type. */
+export const TIER7_ROLE_NAMES = [
+  ROLE_NAMES_JA.PROVISIONAL_MEMBER,
+  ROLE_NAMES_JA.OB,
+  ROLE_NAMES_JA.OG,
+  ROLE_NAMES_JA.ALUMNI,
+] as const;
 
 export type KnownRoleNameJa =
   (typeof ROLE_NAMES_JA)[keyof typeof ROLE_NAMES_JA];

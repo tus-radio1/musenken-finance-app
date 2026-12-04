@@ -6,6 +6,7 @@
 | メモ | 内容 |
 |------|------|
 | [features.md](features.md) | 機能の棚卸し、データモデル、領収書アップロードの現状 |
+| [データの閲覧範囲](../security/visibility-policy.md) | 班・申請・部員情報・Tier 7・添付書類の確定した閲覧方針 |
 | [testing-ci.md](testing-ci.md) | テスト・CI の現状と E2E 導入計画 |
 | [ui-design.md](ui-design.md) | UI・デザインの不統一箇所と統一方針 |
 | [performance.md](performance.md) | ボトルネック候補と改善順序 |
@@ -103,11 +104,10 @@ S1〜S3 では service-role クライアントを使っているため、RLS で
 
 ## 決めてもらう必要があること
 
-1. 一般部員が他の部員の申請をどこまで見られるべきか（E2E と RLS テストの前提）。
-2. 仕様書（`docs/specification.md`、Git 管理外）とコードで食い違う 3 点（Tier 7 のアクセス制限、支出申請の削除権限、補助金申請時に必要な書類）について、どちらを正とするか。
-3. ~~`receipts` バケットを private にして、署名付き URL に移行するか。~~ 決定・対応済み（S4）。閲覧範囲はログイン済みの部員全員で、所有者・班単位の制限はデータの RLS と合わせて後で検討する。
-4. 補助金の `approved` の表示名（「審査通過」か「承認済」か）。
-5. ~~Vercel の関数リージョンの確認。~~ 解決済み（2026-10-24）：Vercel `sin1` と Supabase `ap-southeast-1` が一致し、変更不要。
+1. 補助金の `approved` の表示名（「審査通過」か「承認済」か）。
+2. ~~一般部員・Tier 7・添付書類の閲覧範囲。~~ 決定済み：[データの閲覧範囲](../security/visibility-policy.md)。
+3. ~~`receipts` バケットを private にして、署名付き URL に移行するか。~~ 決定・対応済み（S4）。署名 URL の発行は閲覧可能な論理削除されていない参照行に限定する（[方針](../security/visibility-policy.md#領収書根拠書類)）。
+4. ~~Vercel の関数リージョンの確認。~~ 解決済み（2026-10-24）：Vercel `sin1` と Supabase `ap-southeast-1` が一致し、変更不要。
 
 
 ## 2026-10-25 リリース時の適用順

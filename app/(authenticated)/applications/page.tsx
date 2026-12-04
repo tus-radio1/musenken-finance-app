@@ -33,7 +33,7 @@ export default async function ApplicationsPage({
 
   const [access, allGroups, { data: transactions, count }] = await Promise.all([
     getCurrentRoles(),
-    getAccountingGroups(),
+    getAccountingGroups(supabase),
     supabase.from("transactions")
       .select(
         "id, date, amount, description, transaction_kind, approval_status, accounting_group_id, accounting_groups(name, type), financial_account_id, receipt_url, remarks, created_by",
@@ -76,11 +76,7 @@ export default async function ApplicationsPage({
       <PageHeader
         title="経費申請"
         description="無線研での活動費を経費として申請できます。"
-        actions={
-          <div className="hidden md:block">
-            <TransactionForm categories={writableGroups} />
-          </div>
-        }
+        actions={!access.isTier7 && <div className="hidden md:block"><TransactionForm categories={writableGroups} /></div>}
       />
 
         <Card>
@@ -124,9 +120,7 @@ export default async function ApplicationsPage({
           </div>
         )}
 
-        <div className="md:hidden">
-          <TransactionForm categories={writableGroups} />
-        </div>
+        {!access.isTier7 && <div className="md:hidden"><TransactionForm categories={writableGroups} /></div>}
     </PageShell>
   );
 }

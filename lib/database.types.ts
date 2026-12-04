@@ -345,6 +345,15 @@ isOneToOne: false
 "can_file_into_group":
 { Args: { "p_group_id": string }; Returns: boolean
                            },
+"can_read_group":
+{ Args: { "p_group_id": string }; Returns: boolean
+                           },
+"can_read_own_group_metadata":
+{ Args: { "p_group_id": string }; Returns: boolean
+                           },
+"can_read_receipt":
+{ Args: { "p_path": string,"p_supabase_origin": string }; Returns: boolean
+                           },
 "can_view_club_ledger":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
@@ -380,16 +389,25 @@ isOneToOne: false
 "is_accounting_or_admin":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
+"is_active_member":
+{ Args: Record<PropertyKey, never>; Returns: boolean
+                           },
 "is_admin":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "is_club_group":
 { Args: { "p_accounting_group_id": string }; Returns: boolean
                            },
+"is_officer_reader":
+{ Args: Record<PropertyKey, never>; Returns: boolean
+                           },
 "is_receipt_path_owned_by_caller":
 { Args: { "p_path": string }; Returns: boolean
                            },
 "is_restricted_api_writer":
+{ Args: Record<PropertyKey, never>; Returns: boolean
+                           },
+"is_tier7":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "password_change_pending":
@@ -402,6 +420,9 @@ isOneToOne: false
                            },
 "receipt_reference_name":
 { Args: { "p_value": string }; Returns: string
+                           },
+"receipt_visibility_path":
+{ Args: { "p_supabase_origin": string,"p_value": string }; Returns: string
                            },
 "retire_member":
 { Args: { "p_user_id": string }; Returns: string

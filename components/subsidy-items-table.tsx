@@ -39,10 +39,12 @@ export function SubsidyItemsTable({
   items: initialItems,
   accountingGroups = [],
   isGlobalAdmin = false,
+  isReadOnly = false,
 }: {
   items: SubsidyItem[];
   accountingGroups?: { id: string; name: string }[];
   isGlobalAdmin?: boolean;
+  isReadOnly?: boolean;
 }) {
   const [items, setItems] = useState<SubsidyItem[]>(initialItems);
   const [previousInitialItems, setPreviousInitialItems] = useState(initialItems);
@@ -149,6 +151,7 @@ export function SubsidyItemsTable({
 
   // --- 編集操作ハンドラ ---
   const handleEditClick = (item: SubsidyItem) => {
+    if (isReadOnly) return;
     const validTerms = CATEGORY_TERMS[item.category] || [1];
     const validExpenseTypes = CATEGORY_EXPENSE_TYPES[item.category] || [];
     setEditForm({
@@ -191,6 +194,7 @@ export function SubsidyItemsTable({
   };
 
   const handleDeleteClick = (item: SubsidyItem) => {
+    if (isReadOnly) return;
     setDeletingItem(item);
     setShowDeleteDialog(true);
   };
@@ -340,6 +344,7 @@ export function SubsidyItemsTable({
             onEditClick={handleEditClick}
             onDeleteClick={handleDeleteClick}
             isGlobalAdmin={isGlobalAdmin}
+            isReadOnly={isReadOnly}
           />
 
           {/* Mobile / Tablet card layout (below xl) */}
@@ -350,6 +355,7 @@ export function SubsidyItemsTable({
             onEditClick={handleEditClick}
             onDeleteClick={handleDeleteClick}
             isGlobalAdmin={isGlobalAdmin}
+            isReadOnly={isReadOnly}
           />
         </>
       )}
@@ -360,7 +366,7 @@ export function SubsidyItemsTable({
       </p>
 
       {/* Delete confirmation dialog */}
-      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
+      <AlertDialog open={!isReadOnly && showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent className={DIALOG_WIDTH_CLASS.confirm}>
           <AlertDialogHeader>
             <AlertDialogTitle>申請の削除</AlertDialogTitle>
@@ -378,7 +384,7 @@ export function SubsidyItemsTable({
       </AlertDialog>
 
       {/* Edit dialog */}
-      <ItemsEditDialog
+      {!isReadOnly && <ItemsEditDialog
         editingItem={editingItem}
         onClose={() => { setEditingItem(null); setFile(null); }}
         editForm={editForm}
@@ -392,7 +398,7 @@ export function SubsidyItemsTable({
         accountingGroups={accountingGroups}
         availableTerms={availableTerms}
         availableExpenseTypes={availableExpenseTypes}
-      />
+      />}
     </div>
   );
 }

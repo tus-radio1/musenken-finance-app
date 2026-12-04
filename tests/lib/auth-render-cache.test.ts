@@ -104,10 +104,12 @@ describe("per-render auth snapshots", () => {
 
   it("keeps malformed role data fail-closed", async () => {
     mockClient(null, [{ roles: null }, { roles: { name: null, type: "unknown" } }]);
-    const access = await getCurrentRoles();
-    expect(access.isAdmin).toBe(false);
-    expect(access.hasAccountingRole).toBe(false);
-    expect(access.canManageMembers).toBe(false);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(getCurrentRoles()).rejects.toThrow("Role lookup failed");
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("keeps action auth and roles fresh even within a render dispatcher", async () => {
