@@ -108,17 +108,7 @@ export const updateUserPasswordSchema = z.object({
 /** updateSubsidyStatus */
 export const updateSubsidyStatusSchema = z.object({
   id: uuidSchema,
-  status: z.enum([
-    "pending",
-    "approved",
-    "rejected",
-    "receipt_submitted",
-    "paid",
-    "unexecuted",
-    "application_rejected",
-    "accounting_received",
-    "application_in_progress",
-  ]),
+  status: z.enum(Constants.public.Enums.subsidy_status),
 });
 
 // DB enum values, taken from the generated types so validated input keeps its

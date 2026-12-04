@@ -37,10 +37,6 @@ function accessFor(actor: Actor) {
 let actor: Actor;
 // Rows the subsidy_items write reports back (RLS can filter to []).
 let writtenRows: Array<{ id: string }>;
-// Transactions linked to the subsidy item, and how many a DELETE removes.
-let linkedCount: number;
-let deletedLinkedRows: Array<{ id: string }>;
-
 function resolveQuery(call: QueryCall): QueryResult {
   if (call.table === "subsidy_items" && call.op === "select") {
     return {
@@ -54,10 +50,6 @@ function resolveQuery(call: QueryCall): QueryResult {
   }
   if (call.table === "soft_delete_subsidy_item") return { data: writtenRows[0]?.id ?? null };
   if (call.table === "subsidy_items") return { data: writtenRows };
-  if (call.table === "transactions" && call.op === "select") {
-    return { data: null, count: linkedCount };
-  }
-  if (call.table === "transactions") return { data: deletedLinkedRows };
   return { error: null };
 }
 
@@ -117,8 +109,6 @@ beforeEach(() => {
   vi.mocked(logAuditEvent).mockClear();
   actor = "accounting";
   writtenRows = [];
-  linkedCount = 0;
-  deletedLinkedRows = [];
   userDb = createSupabaseMock(resolveQuery);
   adminDb = createSupabaseMock(resolveQuery);
 });
@@ -182,54 +172,22 @@ describe("successful subsidy writes", () => {
 });
 
 describe("updateSubsidyStatus to unexecuted", () => {
-  it("stops 会計 before any write when linked transactions exist", async () => {
-    writtenRows = [{ id: ITEM_ID }];
-    linkedCount = 2;
+  it.each(["accounting", "admin"] as const)(
+    "changes status for %s and keeps linked transaction rows",
+    async (role) => {
+      actor = role;
+      writtenRows = [{ id: ITEM_ID }];
 
-    const result = await updateSubsidyStatus(ITEM_ID, "unexecuted");
+      const result = await updateSubsidyStatus(ITEM_ID, "unexecuted");
 
-    expect(result).toEqual({
-      error: "出納帳に関連データがあるため、管理者に操作を依頼してください",
-    });
-    expect(writesTo(userDb.calls, "subsidy_items")).toHaveLength(0);
-    expect(writesTo(userDb.calls, "transactions")).toHaveLength(0);
-  });
-
-  it("lets 会計 mark an item without linked transactions as unexecuted", async () => {
-    writtenRows = [{ id: ITEM_ID }];
-
-    const result = await updateSubsidyStatus(ITEM_ID, "unexecuted");
-
-    expect(result).toEqual({ success: true });
-    expect(writesTo(userDb.calls, "transactions")).toHaveLength(0);
-  });
-
-  it("reports a partial delete of linked transactions", async () => {
-    actor = "admin";
-    writtenRows = [{ id: ITEM_ID }];
-    linkedCount = 2;
-    deletedLinkedRows = [{ id: "tx-1" }];
-
-    const result = await updateSubsidyStatus(ITEM_ID, "unexecuted");
-
-    expect(result).toEqual({
-      error:
-        "ステータスは更新しましたが、関連する出納帳データの一部を削除できませんでした",
-    });
-  });
-
-  it("deletes all linked transactions for an admin", async () => {
-    actor = "admin";
-    writtenRows = [{ id: ITEM_ID }];
-    linkedCount = 2;
-    deletedLinkedRows = [{ id: "tx-1" }, { id: "tx-2" }];
-
-    const result = await updateSubsidyStatus(ITEM_ID, "unexecuted");
-
-    expect(result).toEqual({ success: true });
-    // The app audits the status; the DB trigger audits each deleted transaction.
-    expect(logAuditEvent).toHaveBeenCalledTimes(1);
-  });
+      expect(result).toEqual({ success: true });
+      expect(writesTo(userDb.calls, "subsidy_items")).toEqual([
+        expect.objectContaining({ op: "update", payload: { status: "unexecuted" } }),
+      ]);
+      expect(userDb.calls.filter((call) => call.table === "transactions")).toHaveLength(0);
+      expect(logAuditEvent).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe("accounting soft delete", () => {
