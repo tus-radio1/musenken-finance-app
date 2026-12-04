@@ -294,7 +294,7 @@ isOneToOne: false
           Views: {
             "v_ledger_transactions": {
                   Row: {
-                    "accounting_group_id": string | null,"amount": number | null,"approval_status": Database["public"]['Enums']["approval_status"] | null,"approved_by": string | null,"approved_by_name": string | null,"created_by": string | null,"created_by_name": string | null,"date": string | null,"description": string | null,"financial_account_id": string | null,"financial_account_name": string | null,"fiscal_year_id": number | null,"id": string | null,"receipt_url": string | null,"rejected_reason": string | null,"remarks": string | null,"subsidy_item_id": string | null,"transaction_kind": string | null,"transfer_id": string | null
+                    "accounting_group_id": string,"amount": number,"approval_status": Database["public"]['Enums']["approval_status"],"approved_by": string | null,"approved_by_name": string | null,"created_by": string | null,"created_by_name": string | null,"date": string,"description": string,"financial_account_id": string,"financial_account_name": string | null,"fiscal_year_id": number | null,"id": string,"receipt_url": string | null,"rejected_reason": string | null,"remarks": string | null,"subsidy_item_id": string | null,"transaction_kind": string,"transfer_id": string | null
                   }
                   ComputedFields: never
                   Relationships: [
@@ -345,6 +345,15 @@ isOneToOne: false
 "can_file_into_group":
 { Args: { "p_group_id": string }; Returns: boolean
                            },
+"can_read_group":
+{ Args: { "p_group_id": string }; Returns: boolean
+                           },
+"can_read_own_group_metadata":
+{ Args: { "p_group_id": string }; Returns: boolean
+                           },
+"can_read_receipt":
+{ Args: { "p_path": string,"p_supabase_origin": string }; Returns: boolean
+                           },
 "can_view_club_ledger":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
@@ -380,16 +389,25 @@ isOneToOne: false
 "is_accounting_or_admin":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
+"is_active_member":
+{ Args: Record<PropertyKey, never>; Returns: boolean
+                           },
 "is_admin":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "is_club_group":
 { Args: { "p_accounting_group_id": string }; Returns: boolean
                            },
+"is_officer_reader":
+{ Args: Record<PropertyKey, never>; Returns: boolean
+                           },
 "is_receipt_path_owned_by_caller":
 { Args: { "p_path": string }; Returns: boolean
                            },
 "is_restricted_api_writer":
+{ Args: Record<PropertyKey, never>; Returns: boolean
+                           },
+"is_tier7":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "password_change_pending":
@@ -402,6 +420,9 @@ isOneToOne: false
                            },
 "receipt_reference_name":
 { Args: { "p_value": string }; Returns: string
+                           },
+"receipt_visibility_path":
+{ Args: { "p_supabase_origin": string,"p_value": string }; Returns: string
                            },
 "retire_member":
 { Args: { "p_user_id": string }; Returns: string

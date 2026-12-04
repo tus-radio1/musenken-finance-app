@@ -38,6 +38,16 @@ WHERE NOT EXISTS (
   WHERE name = '会計' AND accounting_group_id IS NULL
 );
 
+-- Local definitions for read-only Tier 7 permission and E2E fixtures. These
+-- are role definitions only; no real users or assignments are seeded here.
+INSERT INTO public.roles (name, type, accounting_group_id)
+SELECT tier7.name, 'general', NULL
+FROM (VALUES ('仮部員'), ('OB'), ('OG'), ('OB・OG')) AS tier7(name)
+WHERE NOT EXISTS (
+  SELECT 1 FROM public.roles AS existing
+  WHERE existing.name = tier7.name AND existing.accounting_group_id IS NULL
+);
+
 -- Accounting system user referenced by system_config.accounting_user_id and
 -- ACCOUNTING_USER_ID_FALLBACK (lib/system-config.shared.ts). The app writes this
 -- ID into transactions.created_by / approved_by, so a matching profile must
