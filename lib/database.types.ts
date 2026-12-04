@@ -351,6 +351,9 @@ isOneToOne: false
 "create_transfer":
 { Args: { "p_amount": number,"p_created_by"?: string,"p_date": string,"p_description": string,"p_from_account_id": string,"p_receipt_url"?: string,"p_remarks"?: string,"p_to_account_id": string }; Returns: string
                            },
+"custom_access_token_hook":
+{ Args: { "event": Json }; Returns: Json
+                           },
 "get_budget_usage":
 { Args: { "p_fiscal_year_id": number }; Returns: {
               "accounting_group_id": string,"expenses": number,"income": number,"pending": number
@@ -372,6 +375,9 @@ isOneToOne: false
 { Args: { "p_path": string }; Returns: boolean
                            },
 "is_restricted_api_writer":
+{ Args: Record<PropertyKey, never>; Returns: boolean
+                           },
+"password_change_pending":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
 "rate_limit_hit":
