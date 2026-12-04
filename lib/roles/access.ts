@@ -9,7 +9,7 @@
 import "server-only";
 
 import type { AuthContext } from "@/lib/auth/types";
-import { buildRoleAccess, parseRoleAssignments } from "./parse";
+import { buildRoleAccess, hasMalformedRoleJoin, parseRoleAssignments } from "./parse";
 import type { RoleAccessContext } from "./types";
 
 export type RoleAccessResult =
@@ -30,6 +30,11 @@ export async function getUserRoleAccess(
 
   if (error) {
     console.error("[getUserRoleAccess] Role lookup error:", error);
+    return { ok: false };
+  }
+
+  if (hasMalformedRoleJoin(data)) {
+    console.error("[getUserRoleAccess] Malformed role lookup result");
     return { ok: false };
   }
 

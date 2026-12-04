@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Home, List, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useSidebarDataContext } from "@/components/sidebar-data-provider";
+import { canViewLedger, canViewMembers } from "@/lib/roles/permissions";
 
 const bottomNavItems = [
   { href: "/", label: "ホーム", icon: Home },
@@ -13,11 +15,17 @@ const bottomNavItems = [
 
 export function MobileBottomNav() {
   const pathname = usePathname();
+  const { access } = useSidebarDataContext();
+  const visibleItems = bottomNavItems.filter((item) =>
+    item.href === "/ledger" ? canViewLedger(access)
+      : item.href === "/members" ? canViewMembers(access)
+        : true,
+  );
 
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-40 md:hidden border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
       <div className="flex items-center justify-around h-14">
-        {bottomNavItems.map((item) => {
+        {visibleItems.map((item) => {
           const Icon = item.icon;
           const active = pathname === item.href;
           return (

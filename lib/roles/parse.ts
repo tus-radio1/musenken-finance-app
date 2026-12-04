@@ -6,7 +6,7 @@
  * ブラウザ（lib/use-sidebar-data.ts）の両方から使うため server-only にしない。
  */
 
-import { MANAGE_MEMBER_ROLE_NAMES, ROLE_NAMES_JA, ROLE_TYPES } from "./constants";
+import { MANAGE_MEMBER_ROLE_NAMES, ROLE_NAMES_JA, ROLE_TYPES, TIER7_ROLE_NAMES } from "./constants";
 import type { RoleAccessContext, RoleAssignment } from "./types";
 
 /** Columns of `roles` as selected through `user_roles`. All optional on purpose. */
@@ -47,18 +47,33 @@ export function parseRoleAssignments(
   );
 }
 
+/** Null joins or incomplete role definitions must fail the permission lookup. */
+export function hasMalformedRoleJoin(
+  rows: readonly RawUserRoleRow[] | null | undefined,
+): boolean {
+  return (rows ?? []).some((row) => {
+    const joined = row?.roles;
+    if (joined === null || joined === undefined) return true;
+    const roles = normalizeJoined(joined);
+    return roles.length === 0 || roles.some(
+      (role) => !role?.name?.trim() || !role?.type?.trim(),
+    );
+  });
+}
+
 export function buildRoleAccess(
   roles: readonly RoleAssignment[],
 ): RoleAccessContext {
-  const isAdmin = roles.some((r) => r.type === ROLE_TYPES.ADMIN);
-  const hasAccountingRole = roles.some(
+  const isTier7 = roles.some((r) => (TIER7_ROLE_NAMES as readonly string[]).includes(r.name));
+  const isAdmin = !isTier7 && roles.some((r) => r.type === ROLE_TYPES.ADMIN);
+  const hasAccountingRole = !isTier7 && roles.some(
     (r) => r.name === ROLE_NAMES_JA.ACCOUNTING,
   );
-  const canManageMembers =
+  const canManageMembers = !isTier7 && (
     isAdmin ||
     roles.some((r) =>
       (MANAGE_MEMBER_ROLE_NAMES as readonly string[]).includes(r.name),
-    );
+    ));
 
   const groupRoleTypes: Record<string, RoleAssignment["type"][]> = {};
   for (const r of roles) {
@@ -71,6 +86,7 @@ export function buildRoleAccess(
 
   return {
     roles: [...roles],
+    isTier7,
     isAdmin,
     hasAccountingRole,
     canManageMembers,

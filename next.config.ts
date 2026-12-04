@@ -63,6 +63,17 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        // A signed receipt redirects to a private object URL. Do not send the
+        // application's URL or path as a referrer to the storage host.
+        source: "/api/receipts",
+        headers: [
+          {
+            key: "Referrer-Policy",
+            value: "no-referrer",
+          },
+        ],
+      },
     ];
   },
 };

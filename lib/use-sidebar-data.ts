@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
+  canViewLedger,
+  canViewMembers,
   canManageMembers,
   canManageSubsidies,
   canViewBudgetPage,
@@ -34,8 +36,8 @@ export function useSidebarData(data: SidebarData) {
     { href: "/", label: "ホーム", icon: Home },
     { href: "/applications", label: "経費申請", icon: FileText },
     { href: "/subsidies", label: "支援金申請", icon: HandCoins },
-    { href: "/ledger", label: "出納帳", icon: List },
-    { href: "/members", label: "部員情報", icon: Users },
+    ...(canViewLedger(access) ? [{ href: "/ledger", label: "出納帳", icon: List }] : []),
+    ...(canViewMembers(access) ? [{ href: "/members", label: "部員情報", icon: Users }] : []),
     // 表示判定はページ・Server Action と同じ lib/roles/permissions の関数
     ...(canViewBudgetPage(access)
       ? [{ href: "/budget", label: "予算管理", icon: PieChart }]
@@ -56,6 +58,7 @@ export function useSidebarData(data: SidebarData) {
     pathname,
     roleNames,
     roleTypes,
+    access,
     userProfile,
     isLoadingRoles: false,
     pendingSubsidies,

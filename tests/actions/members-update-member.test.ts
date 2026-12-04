@@ -79,6 +79,7 @@ function accessFor(actor: Actor) {
   const isAdmin = actor === "admin";
   return {
     roles,
+    isTier7: actor === "member",
     isAdmin,
     hasAccountingRole: false,
     canManageMembers: actor !== "member",

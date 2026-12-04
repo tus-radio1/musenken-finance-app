@@ -34,6 +34,7 @@ export default async function MembersManagePage() {
   const { supabase } = auth;
 
   const access = await getCurrentRoles();
+  if (access.isTier7) redirect("/");
   const hasAccess = canManageMembers(access);
 
   if (!hasAccess) {

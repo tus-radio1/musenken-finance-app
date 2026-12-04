@@ -33,19 +33,36 @@ const PENDING = "pending";
 // ---------------------------------------------------------------------------
 
 export function isAdmin(access: RoleAccessContext): boolean {
-  return access.isAdmin;
+  return !isTier7(access) && access.isAdmin;
+}
+
+export function isTier7(access: RoleAccessContext): boolean {
+  return access.isTier7;
 }
 
 export function isAccounting(access: RoleAccessContext): boolean {
-  return access.hasAccountingRole;
+  return !isTier7(access) && access.hasAccountingRole;
 }
 
 export function isAdminOrAccounting(access: RoleAccessContext): boolean {
-  return access.isAdmin || access.hasAccountingRole;
+  return !isTier7(access) && (access.isAdmin || access.hasAccountingRole);
+}
+
+export function canViewLedger(access: RoleAccessContext): boolean {
+  return !isTier7(access);
+}
+
+export function canViewMembers(access: RoleAccessContext): boolean {
+  return !isTier7(access);
+}
+
+export function canCreateApplications(access: RoleAccessContext): boolean {
+  return !isTier7(access);
 }
 
 /** 管理者・会計・部長・副部長は部全体会計以外の全グループを扱える。 */
 export function hasAllNonClubGroupAccess(access: RoleAccessContext): boolean {
+  if (isTier7(access)) return false;
   return (
     isAdminOrAccounting(access) ||
     access.roles.some(
@@ -59,6 +76,7 @@ export function hasRoleInGroup(
   access: RoleAccessContext,
   accountingGroupId: string,
 ): boolean {
+  if (isTier7(access)) return false;
   return access.roles.some((r) => r.accountingGroupId === accountingGroupId);
 }
 
@@ -79,6 +97,7 @@ function canUseGroup(
   access: RoleAccessContext,
   group: GroupRef | null | undefined,
 ): boolean {
+  if (isTier7(access)) return false;
   if (!group) return false;
   if (isClubGroup(group)) return isAdminOrAccounting(access);
   return (
@@ -93,6 +112,7 @@ export function canViewGroup(
   access: RoleAccessContext,
   group: GroupRef | null | undefined,
 ): boolean {
+  if (isTier7(access)) return false;
   if (group && isClubGroup(group)) return canViewClubLedger(access);
   return canUseGroup(access, group);
 }
@@ -102,6 +122,7 @@ export function canFileTransactionInGroup(
   access: RoleAccessContext,
   group: GroupRef | null | undefined,
 ): boolean {
+  if (isTier7(access)) return false;
   return canUseGroup(access, group);
 }
 
@@ -130,12 +151,13 @@ export function checkTransactionApproval(
   actorId: string,
   isCurrentFiscalYear: boolean,
 ): ApprovalCheck {
+  if (isTier7(access)) return { ok: false, reason: "forbidden" };
   if (tx.transaction_kind === "transfer" || !isAdminOrAccounting(access)) {
     return { ok: false, reason: "forbidden" };
   }
   if (tx.created_by === actorId) return { ok: false, reason: "own_transaction" };
   if (tx.approval_status !== PENDING) return { ok: false, reason: "not_pending" };
-  if (!access.isAdmin && !isCurrentFiscalYear) {
+  if (!isAdmin(access) && !isCurrentFiscalYear) {
     return { ok: false, reason: "past_fiscal_year" };
   }
   return { ok: true };
@@ -147,6 +169,7 @@ export function canApproveTransaction(
   actorId: string,
   isCurrentFiscalYear: boolean,
 ): boolean {
+  if (isTier7(access)) return false;
   return checkTransactionApproval(access, tx, actorId, isCurrentFiscalYear).ok;
 }
 
@@ -156,6 +179,7 @@ export function canEditTransaction(
   tx: TransactionRef,
   actorId: string,
 ): boolean {
+  if (isTier7(access)) return false;
   if (tx.transaction_kind === "transfer") return false;
   if (isAdminOrAccounting(access)) return true;
   return tx.created_by === actorId && tx.approval_status === PENDING;
@@ -171,15 +195,16 @@ export function canSetApprovalFieldsDirectly(
   access: RoleAccessContext,
   params: { isOwnRow: boolean; isCurrentFiscalYear: boolean },
 ): boolean {
-  if (access.isAdmin) return true;
+  if (isTier7(access)) return false;
+  if (isAdmin(access)) return true;
   return (
-    access.hasAccountingRole && !params.isOwnRow && params.isCurrentFiscalYear
+    isAccounting(access) && !params.isOwnRow && params.isCurrentFiscalYear
   );
 }
 
 /** 申請者・承認者の付け替えは管理者のみ。 */
 export function canReassignTransactionPeople(access: RoleAccessContext): boolean {
-  return access.isAdmin;
+  return !isTier7(access) && access.isAdmin;
 }
 
 /** Admins/accounting may delete any row; owners may delete pending rows. */
@@ -188,6 +213,7 @@ export function canDeleteTransaction(
   tx: TransactionRef,
   actorId: string,
 ): boolean {
+  if (isTier7(access)) return false;
   if (tx.transaction_kind === "transfer") return false;
   if (isAdminOrAccounting(access)) return true;
   return tx.created_by === actorId && tx.approval_status === PENDING;
@@ -212,8 +238,9 @@ export function canEditBudget(
   access: RoleAccessContext,
   fiscalYear: { isCurrent: boolean },
 ): boolean {
-  if (access.isAdmin) return true;
-  return access.hasAccountingRole && fiscalYear.isCurrent;
+  if (isTier7(access)) return false;
+  if (isAdmin(access)) return true;
+  return isAccounting(access) && fiscalYear.isCurrent;
 }
 
 export function canCreateFiscalYear(access: RoleAccessContext): boolean {
@@ -239,12 +266,12 @@ export function canSoftDeleteSubsidyItems(access: RoleAccessContext): boolean {
 }
 
 export function canManageMembers(access: RoleAccessContext): boolean {
-  return access.canManageMembers;
+  return !isTier7(access) && access.canManageMembers;
 }
 
 /** 部全体会計の閲覧: 管理者・会計・部長・副部長。 */
 export function canViewClubLedger(access: RoleAccessContext): boolean {
-  return hasAllNonClubGroupAccess(access);
+  return !isTier7(access) && hasAllNonClubGroupAccess(access);
 }
 
 /** 部全体会計の取引作成・編集、資金移動: 会計と管理者のみ。 */
@@ -254,7 +281,7 @@ export function canCreateClubTransaction(access: RoleAccessContext): boolean {
 
 /** 財布マスタの管理: 管理者のみ。 */
 export function canManageFinancialAccounts(access: RoleAccessContext): boolean {
-  return access.isAdmin;
+  return !isTier7(access) && access.isAdmin;
 }
 
 // ---------------------------------------------------------------------------
@@ -290,6 +317,7 @@ export function getTransactionRowPermissions(
     isReadOnly: boolean;
   },
 ): TransactionRowPermissions {
+  if (isTier7(access)) return NO_ROW_PERMISSIONS;
   if (context.isReadOnly || !context.actorId || tx.transaction_kind === "transfer") {
     return NO_ROW_PERMISSIONS;
   }

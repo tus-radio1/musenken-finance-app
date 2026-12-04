@@ -1,4 +1,4 @@
-import { getCurrentUser } from "@/lib/auth/context";
+import { getCurrentUser, getCurrentRoles } from "@/lib/auth/context";
 import { redirect } from "next/navigation";
 import {
   Card,
@@ -25,6 +25,8 @@ export default async function MembersManagementPage() {
   const auth = await getCurrentUser();
   if (!auth) redirect("/login");
   const { supabase } = auth;
+  const access = await getCurrentRoles();
+  if (access.isTier7) redirect("/");
 
   const [profiles, { data: allUserRoles }] = await Promise.all([
     fetchMemberProfiles(supabase),

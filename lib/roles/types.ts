@@ -8,6 +8,7 @@ export type RoleAssignment = {
 
 export type RoleAccessContext = {
   roles: readonly RoleAssignment[];
+  isTier7: boolean;
   isAdmin: boolean;
   hasAccountingRole: boolean;
   canManageMembers: boolean;

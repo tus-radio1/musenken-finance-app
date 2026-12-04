@@ -6,7 +6,7 @@ import { MobileNewTransactionFab } from "@/components/mobile-new-transaction-fab
 import { getSortableDateValue } from "@/lib/date";
 import { selectVisibleTeams } from "@/lib/teams";
 import { getAccountingGroups } from "@/lib/cache";
-import { canFileTransactionInGroup } from "@/lib/roles/permissions";
+import { canFileTransactionInGroup, isTier7 } from "@/lib/roles/permissions";
 import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/feedback/error-state";
@@ -24,7 +24,7 @@ export default async function Home() {
       .eq("is_current", true)
       .single(),
     getCurrentRoles(),
-    getAccountingGroups(),
+    getAccountingGroups(supabase),
   ]);
 
   let fyYear: number | undefined = fyCurrent?.year ?? undefined;
@@ -159,7 +159,7 @@ export default async function Home() {
           totalAmountThisYear={totalAmountThisYear}
         />
       </div>
-      <MobileNewTransactionFab categories={categories || []} />
+      {!isTier7(access) && <MobileNewTransactionFab categories={categories} />}
     </PageShell>
   );
 }

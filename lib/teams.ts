@@ -15,6 +15,7 @@ import {
   isOpenGroup,
 } from "@/lib/roles/permissions";
 import type { RoleAccessContext } from "@/lib/roles/types";
+import type { SupabaseServerClient } from "@/lib/auth/types";
 
 export type TeamInfo = {
   id: string;
@@ -52,8 +53,9 @@ export function selectVisibleTeams(
 }
 
 export async function getUserTeams(
+  supabase: SupabaseServerClient,
   access: RoleAccessContext,
 ): Promise<TeamInfo[]> {
-  const groups = await getAccountingGroups();
+  const groups = await getAccountingGroups(supabase);
   return selectVisibleTeams(access, groups);
 }

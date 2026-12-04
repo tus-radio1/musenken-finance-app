@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { authPath, submitExpense, uniqueDescription } from "./support";
+import { authPath, submitExpense, transactionRow, uniqueDescription } from "./support";
 
 test.use({ storageState: authPath("memberA") });
 
@@ -21,3 +21,22 @@ for (const filename of ["receipt.pdf", "receipt.png"]) {
     expect(receipt.headers()["content-type"]).toMatch(filename.endsWith(".pdf") ? /application\/pdf/ : /image\//);
   });
 }
+
+test.describe("Tier 7 read-only history", () => {
+  test.use({ storageState: authPath("tier7") });
+
+  test("opens an existing own receipt without application or edit controls", async ({ page }) => {
+    await page.goto("/applications");
+    const row = transactionRow(page, "E2E Tier 7 Own History");
+    await expect(row).toBeVisible();
+    const receiptLink = row.getByRole("link", { name: "表示", exact: true });
+    await expect(receiptLink).toBeVisible();
+    await expect(page.getByRole("button", { name: "＋ 新規申請", exact: true })).toHaveCount(0);
+    await expect(row.getByRole("button", { name: "メニューを開く", exact: true })).toHaveCount(0);
+
+    const receiptHref = await receiptLink.getAttribute("href");
+    expect(receiptHref).toBeTruthy();
+    const response = await page.request.get(receiptHref!, { maxRedirects: 0 });
+    expect(response.status()).toBe(302);
+  });
+});

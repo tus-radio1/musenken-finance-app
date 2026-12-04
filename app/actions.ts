@@ -47,6 +47,7 @@ import {
   checkTransactionApproval,
   isAdmin,
   isAdminOrAccounting,
+  isTier7,
   isClubGroup,
   type ApprovalDenialReason,
 } from "@/lib/roles/permissions";
@@ -151,9 +152,9 @@ export async function signOut() {
 }
 
 export async function uploadReceiptAction(formData: FormData) {
-  // Authentication check
-  const authResult = await resolveAuthContext();
+  const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "申請の作成権限がありません" };
   const auth = authResult.context;
 
   // Rate limiting: 10 uploads per hour per user
@@ -199,8 +200,9 @@ export async function uploadReceiptAction(formData: FormData) {
 
 /** Cancel only the authenticated caller's unreferenced upload. */
 export async function discardReceiptUpload(path: string) {
-  const auth = await resolveAuthContext();
+  const auth = await resolveAuthWithRoles();
   if (!auth.ok) return { error: auth.error };
+  if (isTier7(auth.access)) return { error: "申請の変更権限がありません" };
   if (typeof path !== "string" || !isReceiptPathOwnedBy(path, auth.context.userId)) {
     return { error: RECEIPT_PATH_ERROR };
   }
@@ -213,6 +215,9 @@ export async function createTransaction(
   receiptPath?: string | null,
   transactionId?: string,
 ) {
+  const authResult = await resolveAuthWithRoles();
+  if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "申請の作成・変更権限がありません" };
   let saved = false;
   try {
     const result = await persistTransaction(values, receiptPath, transactionId);
@@ -247,6 +252,7 @@ async function persistTransaction(
 
   const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "申請の作成・変更権限がありません" };
   const auth = authResult.context;
 
   // A new receipt must be an object the caller uploaded via uploadReceiptAction.
@@ -389,6 +395,7 @@ export async function updateTransactionStatus(
 
   const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "申請の変更権限がありません" };
   const auth = authResult.context;
   const access = authResult.access;
 
@@ -485,6 +492,7 @@ export async function updateTransaction(
 
   const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "申請の変更権限がありません" };
   const auth = authResult.context;
   const access = authResult.access;
   const accountingUserId = await getAccountingUserId();
@@ -740,6 +748,7 @@ export async function deleteTransaction(id: string) {
 
   const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "申請の削除権限がありません" };
   const auth = authResult.context;
   const access = authResult.access;
 

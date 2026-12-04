@@ -105,6 +105,39 @@ test("a flagged member is confined to /settings until the password is changed", 
   }
 });
 
+test("a password-change-required Tier 7 account keeps the gate before its read-only access", async ({ browser }) => {
+  const member = await createThrowaway({ must_change_password: true, temp_password_expires_at: FUTURE });
+  const admin = localAdmin();
+  const { error: assignmentError } = await admin.from("user_roles").insert({
+    user_id: member.userId,
+    role_id: "e2e00000-0000-4000-8000-000000000016",
+  });
+  if (assignmentError) throw assignmentError;
+  const context = await anonymousContext(browser);
+  try {
+    const page = await context.newPage();
+    await login(page, member.studentNumber, member.password);
+    await expect(page).toHaveURL("/settings");
+    await page.goto("/applications");
+    await expect(page).toHaveURL("/settings");
+
+    const newPassword = `Cc3${randomBytes(18).toString("base64url")}`;
+    await page.getByLabel("新しいパスワード", { exact: true }).fill(newPassword);
+    await page.getByLabel("新しいパスワード（確認）").fill(newPassword);
+    await page.getByRole("button", { name: "パスワードを更新", exact: true }).click();
+    await expect(page).toHaveURL("/");
+    await page.goto("/applications");
+    await expect(page).toHaveURL("/applications");
+    await expect(page.getByRole("button", { name: "＋ 新規申請", exact: true })).toHaveCount(0);
+    await page.goto("/ledger");
+    await expect(page).toHaveURL(/\/$/);
+  } finally {
+    await context.close();
+    await admin.from("user_roles").delete().eq("user_id", member.userId);
+    await retireThrowaway(member.userId);
+  }
+});
+
 test("an expired temporary password cannot log in and an expiring session is signed out", async ({ browser }) => {
   const member = await createThrowaway({ must_change_password: true, temp_password_expires_at: PAST });
   const context = await anonymousContext(browser);

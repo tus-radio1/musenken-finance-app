@@ -10,15 +10,18 @@ const SIGNED_URL =
   "https://project.supabase.co/storage/v1/object/sign/receipts/a.png?token=t";
 
 type SignResult = { data: { signedUrl: string } | null; error: unknown };
+type LookupResult = { data: boolean | null; error: unknown };
 
 const state = {
   authenticated: true,
   signResult: { data: { signedUrl: SIGNED_URL }, error: null } as SignResult,
+  lookupResult: { data: true, error: null } as LookupResult,
 };
 
 const storageFrom = vi.fn();
 const createSignedUrl = vi.fn();
 const createAdminClient = vi.fn();
+const rpc = vi.fn();
 
 vi.mock("server-only", () => ({}));
 
@@ -30,7 +33,7 @@ vi.mock("@/utils/supabase/server", () => ({
 vi.mock("@/lib/auth/context", () => ({
   resolveAuthContext: async () =>
     state.authenticated
-      ? { ok: true, context: { userId: USER_ID, profileId: USER_ID } }
+      ? { ok: true, context: { userId: USER_ID, profileId: USER_ID, supabase: { rpc } } }
       : { ok: false, error: "認証が必要です" },
 }));
 
@@ -42,8 +45,12 @@ function request(query: string): NextRequest {
 }
 
 beforeEach(() => {
+  process.env.NEXT_PUBLIC_SUPABASE_URL = "http://localhost:54321";
   state.authenticated = true;
   state.signResult = { data: { signedUrl: SIGNED_URL }, error: null };
+  state.lookupResult = { data: true, error: null };
+  rpc.mockReset();
+  rpc.mockImplementation(async () => state.lookupResult);
   createSignedUrl.mockReset();
   createSignedUrl.mockImplementation(async () => state.signResult);
   storageFrom.mockReset();
@@ -75,6 +82,11 @@ describe("GET /api/receipts", () => {
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe(SIGNED_URL);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(rpc).toHaveBeenCalledWith("can_read_receipt", {
+      p_path: `${USER_ID}/a.png`,
+      p_supabase_origin: "http://localhost:54321",
+    });
     expect(storageFrom).toHaveBeenCalledWith("receipts");
     expect(createSignedUrl).toHaveBeenCalledWith(
       `${USER_ID}/a.png`,
@@ -82,10 +94,38 @@ describe("GET /api/receipts", () => {
     );
   });
 
-  it("lets any member open another member's or a legacy root file", async () => {
+  it("denies another member's receipt when caller RLS has no readable reference", async () => {
+    state.lookupResult = { data: false, error: null };
     const other = "b0000000-0000-4000-8000-00000000000b/x.pdf";
-    expect((await GET(request(`?path=${encodeURIComponent(other)}`))).status).toBe(302);
+    expect((await GET(request(`?path=${encodeURIComponent(other)}`))).status).toBe(404);
+    expect(createAdminClient).not.toHaveBeenCalled();
+  });
+
+  it("allows a readable legacy root reference after the caller RLS lookup", async () => {
     expect((await GET(request("?path=legacy.pdf"))).status).toBe(302);
+    expect(rpc).toHaveBeenCalledWith("can_read_receipt", {
+      p_path: "legacy.pdf",
+      p_supabase_origin: "http://localhost:54321",
+    });
+  });
+
+  it("returns generic 404 without signing when no readable live reference exists", async () => {
+    state.lookupResult = { data: false, error: null };
+    const response = await GET(request("?path=private.pdf"));
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(createAdminClient).not.toHaveBeenCalled();
+  });
+
+  it("fails closed on authorization lookup errors", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    state.lookupResult = { data: null, error: { message: "internal query error" } };
+    const response = await GET(request("?path=private.pdf"));
+    expect(response.status).toBe(502);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(createAdminClient).not.toHaveBeenCalled();
   });
 
   it.each(["", "?path=", "?path=..%2Fsecret.png", "?path=%2Fa.png", "?path=a%2F%2Fb.png"])(

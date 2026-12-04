@@ -16,7 +16,7 @@ import {
 } from "@/lib/validations";
 import { resolveAuthWithRoles } from "@/lib/auth/context";
 import { revalidatePath } from "next/cache";
-import { canCreateClubTransaction } from "@/lib/roles/permissions";
+import { canCreateClubTransaction, isTier7 } from "@/lib/roles/permissions";
 import { readLedgerTransactions } from "@/lib/ledger-data";
 
 export async function fetchLedgerTransactions(params: {
@@ -30,6 +30,7 @@ export async function fetchLedgerTransactions(params: {
 
   const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "アクセス権限がありません" as const };
   const auth = authResult.context;
   const access = authResult.access;
 
@@ -42,6 +43,7 @@ export async function fetchLedgerTransactions(params: {
 export async function fetchFinancialAccounts() {
   const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "財布データの取得権限がありません" as const };
   const auth = authResult.context;
 
   const { data, error } = await auth.supabase
@@ -79,6 +81,7 @@ export async function createTransfer(params: {
 
   const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "資金移動の作成権限がありません" };
   const auth = authResult.context;
   const access = authResult.access;
 
