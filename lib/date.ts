@@ -7,8 +7,8 @@
  *
  * 会計年度の定義: N年4月〜N+1年3月 を「N年度」とする。
  * 3/31 は前年度、4/1 は当年度に属する。
- * この境界ロジックは supabase/functions/update-fiscal-year/index.ts の
- * computeFiscalYear() と fiscal_years テーブルの start_date/end_date で管理する。
+ * 自動切替の境界ロジックは private.rollover_fiscal_year() と
+ * fiscal_years テーブルの start_date/end_date で管理する。
  */
 
 const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;

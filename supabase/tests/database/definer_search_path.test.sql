@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(7);
+SELECT plan(23);
 
 SELECT ok(
   NOT EXISTS (
@@ -47,6 +47,92 @@ SELECT is(
    WHERE p.oid = 'public.is_club_group(uuid)'::regprocedure),
   ARRAY['search_path=""']::text[],
   'is_club_group has an empty search_path'
+);
+SELECT is(
+  (SELECT p.proconfig FROM pg_catalog.pg_proc AS p
+   WHERE p.oid = 'private.set_current_fiscal_year(integer)'::regprocedure),
+  ARRAY['search_path=""']::text[],
+  'private.set_current_fiscal_year has an empty search_path'
+);
+SELECT is(
+  (SELECT pg_catalog.pg_get_userbyid(p.proowner) FROM pg_catalog.pg_proc AS p
+   WHERE p.oid = 'private.set_current_fiscal_year(integer)'::regprocedure),
+  'postgres',
+  'private.set_current_fiscal_year is owned by postgres'
+);
+SELECT ok(
+  (SELECT NOT p.prosecdef FROM pg_catalog.pg_proc AS p
+   WHERE p.oid = 'private.set_current_fiscal_year(integer)'::regprocedure),
+  'private.set_current_fiscal_year uses invoker security'
+);
+SELECT ok(
+  NOT has_function_privilege('anon', 'private.set_current_fiscal_year(integer)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'private.set_current_fiscal_year(integer)', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'private.set_current_fiscal_year(integer)', 'EXECUTE'),
+  'API roles cannot execute private.set_current_fiscal_year'
+);
+SELECT is(
+  (SELECT p.proconfig FROM pg_catalog.pg_proc AS p
+   WHERE p.oid = 'private.rollover_fiscal_year()'::regprocedure),
+  ARRAY['search_path=""']::text[],
+  'private.rollover_fiscal_year has an empty search_path'
+);
+SELECT is(
+  (SELECT pg_catalog.pg_get_userbyid(p.proowner) FROM pg_catalog.pg_proc AS p
+   WHERE p.oid = 'private.rollover_fiscal_year()'::regprocedure),
+  'postgres',
+  'private.rollover_fiscal_year is owned by postgres'
+);
+SELECT ok(
+  (SELECT NOT p.prosecdef FROM pg_catalog.pg_proc AS p
+   WHERE p.oid = 'private.rollover_fiscal_year()'::regprocedure),
+  'private.rollover_fiscal_year uses invoker security'
+);
+SELECT ok(
+  NOT has_function_privilege('anon', 'private.rollover_fiscal_year()', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'private.rollover_fiscal_year()', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'private.rollover_fiscal_year()', 'EXECUTE'),
+  'API roles cannot execute private.rollover_fiscal_year'
+);
+SELECT ok(
+  pg_catalog.to_regprocedure('public.set_current_fiscal_year(integer)') IS NULL,
+  'the public fiscal-year RPC is absent'
+);
+SELECT is(
+  (SELECT p.proconfig FROM pg_catalog.pg_proc AS p
+   WHERE p.oid = 'private.audit_row_change()'::regprocedure),
+  ARRAY['search_path=""']::text[],
+  'private.audit_row_change has an empty search_path'
+);
+SELECT is(
+  (SELECT pg_catalog.pg_get_userbyid(p.proowner) FROM pg_catalog.pg_proc AS p
+   WHERE p.oid = 'private.audit_row_change()'::regprocedure),
+  'postgres',
+  'private.audit_row_change is owned by postgres'
+);
+SELECT ok(NOT has_table_privilege('anon', 'private.audit_system_context', 'SELECT'), 'anon cannot read system context');
+SELECT ok(NOT has_table_privilege('authenticated', 'private.audit_system_context', 'INSERT'), 'authenticated cannot insert system context');
+SELECT ok(
+  NOT (
+    has_table_privilege('service_role', 'private.audit_system_context', 'SELECT')
+    OR has_table_privilege('service_role', 'private.audit_system_context', 'INSERT')
+    OR has_table_privilege('service_role', 'private.audit_system_context', 'UPDATE')
+    OR has_table_privilege('service_role', 'private.audit_system_context', 'DELETE')
+    OR has_table_privilege('service_role', 'private.audit_system_context', 'TRUNCATE')
+  ),
+  'service_role cannot access system context directly'
+);
+SELECT ok(
+  NOT has_function_privilege('anon', 'private.audit_row_change()', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated', 'private.audit_row_change()', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'private.audit_row_change()', 'EXECUTE'),
+  'API roles cannot execute the private audit trigger function'
+);
+SELECT is(
+  (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class AS c
+   WHERE c.oid = 'private.audit_system_context'::regclass),
+  'postgres',
+  'private.audit_system_context is owned by postgres'
 );
 
 INSERT INTO auth.users (id, email)

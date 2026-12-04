@@ -19,6 +19,16 @@ export const AUDIT_ACTION_LABELS = {
   INSERT: "登録", UPDATE: "更新", DELETE: "削除", SOFT_DELETE: "論理削除",
 } as const;
 
+export function auditActorDisplay(
+  actorKind: string,
+  actorLabel: string | null,
+  actorName?: string,
+): string {
+  if (actorKind === "system") return `システム (${actorLabel ?? "不明"})`;
+  if (actorName) return actorName;
+  return actorKind === "service" ? "サービス" : "不明";
+}
+
 const optionalParam = <T extends z.ZodType>(schema: T) =>
   z.preprocess((value) => value === "" ? undefined : value, schema.optional());
 

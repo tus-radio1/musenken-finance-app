@@ -4,7 +4,7 @@ import { getCurrentRoles, getCurrentUser } from "@/lib/auth/context";
 import { canViewAuditLogs } from "@/lib/roles/permissions";
 import {
   AUDIT_ACTION_LABELS, AUDIT_PAGE_SIZE, AUDIT_TABLE_LABELS,
-  auditChangedFields, auditDateBounds, auditLogParamsSchema, auditPageHref,
+  auditActorDisplay, auditChangedFields, auditDateBounds, auditLogParamsSchema, auditPageHref,
   auditRecordSummary, auditValueText, formatAuditTimestamp,
 } from "@/lib/audit-log-display";
 import { PageShell } from "@/components/layout/page-shell";
@@ -40,7 +40,7 @@ export default async function AuditLogsPage({ searchParams }: Props) {
   const bounds = auditDateBounds(params);
   let query = auth.supabase.from("audit_logs")
     .select(
-      "id, table_name, record_id, action, old_data, new_data, changed_by, changed_at, source, actor_kind",
+      "id, table_name, record_id, action, old_data, new_data, changed_by, changed_at, source, actor_kind, actor_label",
       { count: "exact" },
     );
   if (params.table) query = query.eq("table_name", params.table);
@@ -114,8 +114,7 @@ export default async function AuditLogsPage({ searchParams }: Props) {
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <time dateTime={log.changed_at}>{formatAuditTimestamp(log.changed_at)}</time>
               <span>
-                {(log.changed_by && actors.get(log.changed_by)) ||
-                  (log.actor_kind === "service" ? "サービス" : "不明")}
+                {auditActorDisplay(log.actor_kind, log.actor_label, log.changed_by ? actors.get(log.changed_by) : undefined)}
               </span>
               <Badge variant="secondary">{AUDIT_TABLE_LABELS[log.table_name as keyof typeof AUDIT_TABLE_LABELS] ?? log.table_name}</Badge>
               <Badge variant="outline">{AUDIT_ACTION_LABELS[log.action as keyof typeof AUDIT_ACTION_LABELS] ?? log.action}</Badge>

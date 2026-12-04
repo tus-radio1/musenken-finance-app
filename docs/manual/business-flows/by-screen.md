@@ -215,7 +215,7 @@
 | 無効なグループの年度データ削除 | どの年度でも可 | 現年度のみ | `page.tsx:280-286` |
 
 - **状態の変化**:
-  - 新規年度は `is_current = false` で作られます（`app/(authenticated)/budget/actions.ts:166-171`）。4 月 1 日 0:00（JST）に Edge Function `update-fiscal-year` が `is_current` を切り替えますが、その時点で該当年度の行がなければ切り替えをスキップします（`supabase/functions/update-fiscal-year/index.ts:50-76`）。
+  - 新規年度は `is_current = false` で作られます（`app/(authenticated)/budget/actions.ts:166-171`）。毎年 4 月 1 日 0:00（JST）に pg_cron が `private.rollover_fiscal_year()` を実行し、該当年度の行がない場合は cron 実行がエラーになります。年度行を事前に作成してください。
   - 年度データ削除は、そのグループ・年度の取引と予算を物理削除します（`app/(authenticated)/budget/actions.ts:270-290`）。
 - **画面遷移**: サイドバーから入る。年度選択は `?year=` 付きの URL へ移動する。
 

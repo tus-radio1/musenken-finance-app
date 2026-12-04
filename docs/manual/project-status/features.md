@@ -15,7 +15,7 @@
 | DB / 認証 / ストレージ | Supabase（Postgres + RLS、Supabase Auth、Storage バケット `receipts`）。`@supabase/ssr` でクッキーセッションを扱う | `utils/supabase/*.ts`、`proxy.ts` |
 | 認証ガード | `proxy.ts`（Next.js 16 の middleware 相当）で未ログイン時に `/login` へリダイレクト | `proxy.ts:146-148` |
 | ログイン方式 | 学籍番号 + パスワード | `app/login/actions.ts:16` |
-| Edge Function | `update-fiscal-year`（毎年 4/1 0:00 JST に `pg_cron` + `pg_net` で起動） | `supabase/functions/update-fiscal-year/index.ts`、`supabase/migrations/20260401023041_schedule_update_fiscal_year.sql` |
+| 年度切替 cron | 毎年 4/1 0:00 JST に `pg_cron` が `private.rollover_fiscal_year()` を直接実行 | `supabase/migrations/20261204150000_expand_trusted_audit_coverage.sql`、`supabase/migrations/20261204151000_reschedule_fiscal_year_cron.sql` |
 | ホスティング | フロントエンドは Vercel の Git 連携、DB は GitHub Actions からデプロイ | `README.md`、`docs/manual/dev-environment/ci-cd.md` |
 | パッケージ管理 | npm（`package-lock.json`）。Node.js 22 | `README.md` |
 | テスト | Vitest（`tests/lib/*.test.ts`、`lib/` の純粋関数のみ） | `vitest.config.mts` |
@@ -62,7 +62,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 部員情報 | `app/(authenticated)/members/page.tsx`、`components/members-table.tsx` | 完了 | |
 | 部員管理（追加・編集・退部・削除・PW リセット） | `app/(authenticated)/members/manage/*` | 完了 | 会計・部長・副部長・admin。追加時に「仮部員」ロールを自動付与（`members/manage/actions.ts:111`） |
 | 予算管理（年度予算・グループ追加・有効/無効・年度データ削除） | `app/(authenticated)/budget/*` | 完了 | 繰入金・収入（carryover）にも対応（`20260426130000_add_carryover_and_income.sql`） |
-| 会計年度の自動切替 | `supabase/functions/update-fiscal-year/index.ts` | 完了 | 本番では `pg_cron` / `pg_net` / `supabase_vault` 拡張の有効化が前提（マイグレーション内の NOTE） |
+| 会計年度の自動切替 | `private.rollover_fiscal_year()` | 完了 | `pg_cron` から SQL を直接実行。対象年度がなければ cron 実行が失敗するため、年度を事前作成する |
 | 設定（パスワード変更・テーマ） | `app/(authenticated)/settings/*` | 完了 | |
 | 監査ログ | `lib/audit-log.ts`、`app/(authenticated)/audit-logs/page.tsx` | 完了 | 2026-10-25：会計・admin 向け変更履歴。対象・操作・変更者・期間フィルター、50件単位のページ送り、変更項目の差分表示。RLS の SELECT ポリシーを会計向けに追加 |
 | 旧 admin 画面 | `app/(authenticated)/admin/users/page.tsx`、`admin/actions.ts`、`admin/create-user.ts` | 廃止 | ページは `notFound()`。`setGlobalAdmin` などの Server Action は `lib/validations.ts` 以外から参照されておらず、デッドコード |
@@ -102,7 +102,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 環境 | DB | フロントエンド | 手順書 |
 | --- | --- | --- | --- |
 | ローカル | Docker 上の Supabase（`npm run db:start` / `db:reset` で migrations と `seed.sql` を適用） | `npm run dev` | `docs/manual/dev-environment/local-setup.md` |
-| staging | `develop` への push で `deploy-db.yml` がマイグレーションと Edge Function をデプロイ | Vercel Preview | `docs/manual/dev-environment/staging-setup.md` |
+| staging | `develop` への push で `deploy-db.yml` がマイグレーションを適用 | Vercel Preview | `docs/manual/dev-environment/staging-setup.md` |
 | production | `main` への push 後、`production` Environment の承認者が承認するとデプロイ | Vercel Production | `docs/manual/dev-environment/ci-cd.md` |
 
 - CI: `.github/workflows/ci.yml`（`develop` / `main` 向け PR と push で lint、型検査、テスト、ビルド、ローカル DB の reset と lint）

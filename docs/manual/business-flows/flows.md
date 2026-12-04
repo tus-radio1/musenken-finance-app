@@ -304,13 +304,13 @@ sequenceDiagram
     actor K as 会計・管理者
     participant BG as 予算管理 /budget
     participant FY as fiscal_years / budgets
-    participant EF as Edge Function update-fiscal-year
+    participant CR as pg_cron / private.rollover_fiscal_year
     actor ALL as 全員
 
     K->>BG: 「新規年度の予算設定」年度・各グループの予算額と繰入金
     BG->>FY: 年度を is_current = false で作成、予算額か繰入金が 0 より大きいグループだけ予算行を作成
-    Note over EF: 毎年 4/1 0:00 JST に pg_cron が起動
-    EF->>FY: 新年度の行があれば is_current を切り替え、なければスキップ
+    Note over CR: 毎年 4/1 0:00 JST に起動
+    CR->>FY: 新年度の行があれば is_current を切り替え、なければ cron 実行がエラー
     ALL->>ALL: 出納帳・支援金管理・予算管理の既定表示が新年度に
     Note over K,ALL: 旧年度は管理者以外は閲覧のみになる
     opt 年度途中
@@ -318,7 +318,7 @@ sequenceDiagram
     end
 ```
 
-根拠: `app/(authenticated)/budget/actions.ts:131-199`、`supabase/functions/update-fiscal-year/index.ts:46-110`、`supabase/migrations/20260401023041_schedule_update_fiscal_year.sql`。
+根拠: `app/(authenticated)/budget/actions.ts:131-199`、`supabase/migrations/20261204150000_expand_trusted_audit_coverage.sql`、`supabase/migrations/20261204151000_reschedule_fiscal_year_cron.sql`。
 
 - 経費は日付から会計年度が決まります。日付に該当する年度の行がないと「会計年度の取得に失敗しました」で登録できません（`app/actions.ts:262-273`）。
 - 支援金は日付に関係なく「現在の年度」で登録されます（`app/(authenticated)/subsidies/actions.ts:79-85`）。

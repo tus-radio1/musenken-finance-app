@@ -68,16 +68,19 @@ staging Supabase の Auth 設定で Vercel preview 用の Site URL と Redirect 
 
 - `supabase/config.toml` の `[auth] enable_signup = false` はローカル環境用の設定です。デプロイワークフローは `config push` をしないため、リモートの設定は Dashboard で管理します。`[auth.email] enable_signup` は Email プロバイダの有効・無効を表すので `true` のままにします。
 
-## 年度更新 cron の Vault secrets
+## 年度更新 cron の確認
 
-staging の SQL Editor で（production は既に登録済みのはずなので存在を確認するだけにします）、年度更新 Edge Function 用の Vault secrets を登録します。名前はマイグレーションの `project_url` と `service_role_key` に一致させます。
+年度更新 cron は DB マイグレーションから `private.rollover_fiscal_year()` を直接実行します。staging と production の各リリースで次を確認してください。
 
 ```sql
-SELECT vault.create_secret('<project-url>', 'project_url');
-SELECT vault.create_secret('<service-role-key>', 'service_role_key');
+SHOW cron.timezone;
+
+SELECT jobname, schedule, command, username, active
+FROM cron.job
+WHERE jobname = 'update-fiscal-year';
 ```
 
-値は secrets manager から取得し、SQL 履歴やリポジトリに残さないよう注意します。
+タイムゾーンは `GMT` または `UTC`、ジョブは `0 15 31 3 *`、コマンドは `SELECT private.rollover_fiscal_year();`、所有者は `postgres` である必要があります。DB マイグレーションが成功した後、Dashboard から旧 `update-fiscal-year` Edge Function を削除します。Vault の `project_url` と `service_role_key` は他の利用者がないことを確認してから削除できます。
 
 ## Free plan の注意
 
