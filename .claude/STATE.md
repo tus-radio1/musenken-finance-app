@@ -180,7 +180,8 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 <!-- Maintained by the Claude main agent. Last updated: 2026-12-04. -->
 
 - Branch: `fix/issue-98-temp-password-token-hook` (from develop 2e8aa90). Design analysis: `.claude/logs/codex/20261204T064921Z-issue98-design.md`.
-- Status: implementing (Codex Luna xhigh).
+- Status (2026-12-04): implemented (Codex Luna) + verified by main: lint, typecheck, vitest 729, build, pgTAP 525, db lint, E2E 70/70. PR to develop opened. Hook error observed locally: HTTP 403, msg `temp_password_expired` (login matches status+message only).
+- Next: after develop merge, user enables the hook on staging Dashboard (Authentication → Hooks → Customize Access Token → Postgres `public.custom_access_token_hook`) and verifies; same for production after the main release.
 - User decisions (2026-12-04): (1) in-window must-change users are denied ALL data via PostgREST (restrictive RLS on the 11 user-facing public tables + gate in user-callable SECURITY DEFINER RPCs); expired users are refused token issue/refresh by a Custom Access Token hook. (2) Up to 1h residual validity of JWTs issued before a reissue is accepted (no auth.users lookup in RLS).
 - Binding design: RLS gate reads `auth.jwt()->'app_metadata'->'must_change_password'` (strict JSON true); no extra custom claim. Hook `public.custom_access_token_hook(jsonb)`, executable only by `supabase_auth_admin`. `/settings` layout + page must render without DB reads for must-change users. Settings action must refresh the session after clearing flags on every success path.
 - Release: migration + code ship together; after each DB deploy the user enables the hook in the Dashboard (Authentication → Hooks) for staging, then production. Enabling before the function exists breaks sign-in.
