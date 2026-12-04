@@ -51,8 +51,26 @@ let actor: Actor;
 let existingBudget: { id: string } | null;
 let budgetWriteRows: Array<{ id: string }>;
 let groupWriteRows: Array<{ id: string }>;
+let upsertBudgetError: { code: string; message: string } | null;
 
 function resolveQuery(call: QueryCall): QueryResult {
+  if (call.op === "rpc") {
+    if (call.table === "upsert_budget") {
+      return upsertBudgetError
+        ? { data: null, error: upsertBudgetError }
+        : { data: BUDGET_ID };
+    }
+    if (call.table === "create_fiscal_year_budgets") {
+      return { data: (call.payload as { p_year: number }).p_year };
+    }
+    if (call.table === "toggle_accounting_group_active") {
+      return groupWriteRows.length === 0
+        ? { data: null, error: { code: "P0002", message: "group missing" } }
+        : { data: GROUP_ID };
+    }
+    if (call.table === "delete_group_year_data") return { data: null };
+    if (call.table === "create_accounting_group") return { data: GROUP_ID };
+  }
   if (call.table === "fiscal_years" && call.op === "select") {
     const year = eqValue(call, "year");
     if (typeof year === "number") {
@@ -110,8 +128,8 @@ const { upsertBudget, toggleAccountingGroupActive, createAccountingGroup,
   "@/app/(authenticated)/budget/actions"
 );
 
-function budgetWrites() {
-  return writesTo(adminDb.calls, "budgets");
+function budgetRpcCalls() {
+  return userDb.calls.filter((call) => call.table === "upsert_budget");
 }
 
 beforeEach(() => {
@@ -120,6 +138,7 @@ beforeEach(() => {
   existingBudget = null;
   budgetWriteRows = [{ id: BUDGET_ID }];
   groupWriteRows = [{ id: GROUP_ID }];
+  upsertBudgetError = null;
   userDb = createSupabaseMock(resolveQuery);
   adminDb = createSupabaseMock(resolveQuery);
 });
@@ -136,7 +155,14 @@ describe("upsertBudget", () => {
     const result = await upsertBudget(GROUP_ID, 5000, CURRENT_FY);
 
     expect(result).toEqual({ success: true });
-    expect(budgetWrites()).toHaveLength(1);
+    expect(budgetRpcCalls()).toHaveLength(1);
+    expect(budgetRpcCalls()[0].payload).toEqual({
+      p_group_id: GROUP_ID,
+      p_amount: 5000,
+      p_fiscal_year: CURRENT_FY,
+      p_carryover_amount: 0,
+    });
+    expect(writesTo(adminDb.calls, "budgets")).toHaveLength(0);
   });
 
   // Bug (R5, D4): the server let group leaders edit their group's budget.
@@ -146,14 +172,14 @@ describe("upsertBudget", () => {
     const result = await upsertBudget(GROUP_ID, 5000, CURRENT_FY);
 
     expect(result).toHaveProperty("error");
-    expect(budgetWrites()).toHaveLength(0);
+    expect(budgetRpcCalls()).toHaveLength(0);
   });
 
   it("lets admins edit a past fiscal year", async () => {
     const result = await upsertBudget(GROUP_ID, 5000, PAST_FY);
 
     expect(result).toEqual({ success: true });
-    expect(budgetWrites()[0].payload).toMatchObject({ fiscal_year_id: PAST_FY });
+    expect(budgetRpcCalls()[0].payload).toMatchObject({ p_fiscal_year: PAST_FY });
   });
 
   it("rejects 会計 editing a past fiscal year", async () => {
@@ -162,14 +188,14 @@ describe("upsertBudget", () => {
     const result = await upsertBudget(GROUP_ID, 5000, PAST_FY);
 
     expect(result).toEqual({ error: "予算の編集権限がありません" });
-    expect(budgetWrites()).toHaveLength(0);
+    expect(budgetRpcCalls()).toHaveLength(0);
   });
 
   it("rejects an unknown fiscal year", async () => {
     const result = await upsertBudget(GROUP_ID, 5000, 2030);
 
     expect(result).toEqual({ error: "会計年度が未設定です" });
-    expect(budgetWrites()).toHaveLength(0);
+    expect(budgetRpcCalls()).toHaveLength(0);
   });
 
   it("uses the current fiscal year resolved on the server when none is given", async () => {
@@ -178,17 +204,17 @@ describe("upsertBudget", () => {
     const result = await upsertBudget(GROUP_ID, 5000);
 
     expect(result).toEqual({ success: true });
-    expect(budgetWrites()[0].payload).toMatchObject({ fiscal_year_id: CURRENT_FY });
+    expect(budgetRpcCalls()[0].payload).toMatchObject({ p_fiscal_year: CURRENT_FY });
   });
 
   it("reports an error when the update of an existing budget touched no row", async () => {
-    existingBudget = { id: BUDGET_ID };
-    budgetWriteRows = [];
+    upsertBudgetError = { code: "23503", message: "foreign key" };
 
     const result = await upsertBudget(GROUP_ID, 5000, CURRENT_FY);
 
     expect(result).toEqual({ error: "予算の保存に失敗しました" });
-    expect(budgetWrites()[0].op).toBe("update");
+    expect(budgetRpcCalls()).toHaveLength(1);
+    expect(writesTo(adminDb.calls, "budgets")).toHaveLength(0);
   });
 });
 
@@ -214,7 +240,11 @@ describe("toggleAccountingGroupActive", () => {
     const result = await toggleAccountingGroupActive(GROUP_ID, false);
 
     expect(result).toEqual({ success: true });
-    expect(writesTo(adminDb.calls, "accounting_groups")).toHaveLength(1);
+    expect(userDb.client.rpc).toHaveBeenCalledWith("toggle_accounting_group_active", {
+      p_group_id: GROUP_ID,
+      p_is_active: false,
+    });
+    expect(writesTo(adminDb.calls, "accounting_groups")).toHaveLength(0);
   });
 });
 
@@ -224,19 +254,49 @@ describe("accounting group management preserves D4", () => {
   it("creates a group with a current-year budget", async () => {
     expect(await createAccountingGroup("New group", "general", CURRENT_FY, 1000))
       .toEqual({ success: true, groupId: GROUP_ID });
-    expect(budgetWrites()[0].payload).toMatchObject({ fiscal_year_id: CURRENT_FY });
+    expect(userDb.client.rpc).toHaveBeenCalledWith("create_accounting_group", expect.objectContaining({
+      p_name: "New group",
+      p_type: "general",
+      p_fiscal_year: CURRENT_FY,
+      p_amount: 1000,
+      p_carryover_amount: 0,
+    }));
   });
 
   it("creates a group without a budget", async () => {
     expect(await createAccountingGroup("New group", "general"))
       .toEqual({ success: true, groupId: GROUP_ID });
-    expect(budgetWrites()).toHaveLength(0);
+    const groupCall = userDb.calls.find((call) => call.table === "create_accounting_group");
+    expect(groupCall?.payload).toEqual({
+      p_name: "New group",
+      p_type: "general",
+      p_amount: 0,
+      p_carryover_amount: 0,
+    });
+  });
+
+  it("returns an error without partial success when group and budget RPC fails", async () => {
+    userDb.client.rpc.mockResolvedValueOnce({
+      data: null,
+      error: { code: "23503", message: "budget foreign key failure" },
+    });
+
+    const result = await createAccountingGroup("Atomic group", "general", CURRENT_FY, 1000);
+
+    expect(result).toEqual({ error: "会計グループの作成に失敗しました" });
+    expect(result).not.toHaveProperty("success");
+    expect(writesTo(adminDb.calls, "accounting_groups")).toHaveLength(0);
+    expect(writesTo(adminDb.calls, "budgets")).toHaveLength(0);
   });
 
   it("deletes current group/year transactions and budget", async () => {
     expect(await deleteGroupYearData(GROUP_ID, CURRENT_FY)).toEqual({ success: true });
-    expect(writesTo(adminDb.calls, "transactions")[0].op).toBe("delete");
-    expect(budgetWrites()[0].op).toBe("delete");
+    expect(userDb.client.rpc).toHaveBeenCalledWith("delete_group_year_data", {
+      p_group_id: GROUP_ID,
+      p_fiscal_year: CURRENT_FY,
+    });
+    expect(writesTo(adminDb.calls, "transactions")).toHaveLength(0);
+    expect(writesTo(adminDb.calls, "budgets")).toHaveLength(0);
   });
 
   it.each(["create", "delete"] as const)("rejects past-year budget %s before any service write", async (operation) => {
@@ -245,6 +305,7 @@ describe("accounting group management preserves D4", () => {
       : await deleteGroupYearData(GROUP_ID, PAST_FY);
     expect(result).toEqual({ error: "予算の編集権限がありません" });
     expect(adminDb.calls).toHaveLength(0);
+    expect(userDb.calls.filter((call) => call.op === "rpc")).toHaveLength(0);
   });
 
   it.each([null, { message: "db down" }])("fails closed for an unknown or unreadable fiscal year (%s)", async (error) => {
@@ -261,14 +322,14 @@ describe("accounting group management preserves D4", () => {
   });
 
   it("creates a fiscal year and its initial budgets as non-admin 会計", async () => {
-    userDb = createSupabaseMock((call) => call.table === "fiscal_years"
-      ? { data: null } : resolveQuery(call));
     expect(await createFiscalYearBudgets(2027, [{ groupId: GROUP_ID, amount: 1000 }]))
       .toEqual({ success: true });
-    expect(writesTo(adminDb.calls, "fiscal_years")[0].payload).toMatchObject({ year: 2027 });
-    expect(budgetWrites()[0].payload).toEqual([
-      { accounting_group_id: GROUP_ID, amount: 1000, carryover_amount: 0, fiscal_year_id: 2027 },
-    ]);
+    expect(userDb.client.rpc).toHaveBeenCalledWith("create_fiscal_year_budgets", {
+      p_year: 2027,
+      p_budgets: [{ groupId: GROUP_ID, amount: 1000, carryoverAmount: 0 }],
+    });
+    expect(writesTo(adminDb.calls, "fiscal_years")).toHaveLength(0);
+    expect(writesTo(adminDb.calls, "budgets")).toHaveLength(0);
   });
 
   it("denies group management to a leader", async () => {

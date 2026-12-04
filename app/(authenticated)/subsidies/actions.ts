@@ -14,11 +14,10 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import type { TablesUpdate } from "@/lib/database.types";
+import type { Json, TablesUpdate } from "@/lib/database.types";
 import { subsidyFormSchema } from "@/lib/schema";
 import { resolveAuthContext, resolveAuthWithRoles } from "@/lib/auth/context";
 import { isAdmin } from "@/lib/roles/permissions";
-import { createAdminClient } from "@/utils/supabase/server";
 import { formatDateForDatabase } from "@/lib/date";
 import {
   RECEIPT_PATH_ERROR_MESSAGE,
@@ -242,34 +241,62 @@ export async function updateMySubsidyItem(
   }
   updateData = { ...updateData, ...receiptCheck.normalized };
 
-  // Use admin client to bypass RLS for the update.
-  // Ownership and status are already validated above with the user's client;
-  // the status / deleted_at predicates make the write fail if either changed
-  // between that read and this update (e.g. approved by accounting meanwhile).
-  const supabaseAdmin = createAdminClient();
-  const { data: updatedRows, error: updateError } = await supabaseAdmin
-    .from("subsidy_items")
-    .update(updateData)
-    .eq("id", id)
-    .eq("applicant_id", auth.profileId)
-    .eq("status", item.status)
-    .is("deleted_at", null)
-    .select("id");
-
+  const { data: mutationResult, error: updateError } = await auth.supabase.rpc(
+    "update_own_subsidy_item",
+    {
+      p_id: id,
+      p_expected_status: item.status,
+      p_patch: updateData as Json,
+    },
+  );
   if (updateError) {
-    console.error("updateMySubsidyItem error:", updateError);
+    console.error("updateMySubsidyItem RPC error:", updateError);
+    if (updateError.code === "P0002") {
+      return { error: "申請の状態が変更されたため更新できませんでした。再読み込みしてください" };
+    }
+    if (updateError.code === "42501") {
+      return {
+        error: updateError.message.includes("owner")
+          ? "他人の申請は編集できません"
+          : RECEIPT_PATH_ERROR_MESSAGE,
+      };
+    }
     return { error: "申請情報の更新に失敗しました" };
   }
-  if (!updatedRows || updatedRows.length === 0) {
+  if (!mutationResult || typeof mutationResult !== "object" || Array.isArray(mutationResult)) {
+    console.error("updateMySubsidyItem RPC returned an invalid result");
     return { error: "申請の状態が変更されたため更新できませんでした。再読み込みしてください" };
   }
 
+  const paths = mutationResult as {
+    id: string;
+    old_receipt_url: string | null;
+    old_evidence_url: string | null;
+    new_receipt_url: string | null;
+    new_evidence_url: string | null;
+  };
+
   // Remove replaced files only after the record points to the new ones.
-  // Old paths come from the DB row read above, never from client input.
-  for (const column of receiptCheck.changed) {
+  // Both old and new paths come from the locked-row RPC result, never input.
+  if (paths.id !== id) {
+    console.error("updateMySubsidyItem RPC returned a mismatched id");
+    return { error: "申請情報の更新に失敗しました" };
+  }
+  const cleanupPaths = [
+    {
+      oldPath: paths.old_receipt_url,
+      newPath: paths.new_receipt_url,
+    },
+    {
+      oldPath: paths.old_evidence_url,
+      newPath: paths.new_evidence_url,
+    },
+  ];
+  for (const { oldPath, newPath } of cleanupPaths) {
+    if (oldPath === newPath) continue;
     await removeReplacedReceipt({
-      oldPath: item[column],
-      newPath: receiptCheck.normalized[column],
+      oldPath,
+      newPath,
       actorUserId: auth.userId,
     });
   }

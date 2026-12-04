@@ -30,8 +30,25 @@ let itemOwner: string;
 let isAccounting: boolean;
 // Status seen by the write; differs from itemStatus to simulate a concurrent change.
 let statusAtWrite: string | null;
+let applicantMutationError: { code: string; message: string } | null;
 
 function resolveQuery(call: QueryCall): QueryResult {
+  if (call.table === "update_own_subsidy_item" && call.op === "rpc") {
+    if (applicantMutationError) return { data: null, error: applicantMutationError };
+    if (statusAtWrite && statusAtWrite !== itemStatus) {
+      return { data: null, error: { code: "P0002", message: "stale status" } };
+    }
+    const patch = (call.payload as { p_patch: Record<string, unknown> }).p_patch;
+    return {
+      data: {
+        id: ITEM_ID,
+        old_receipt_url: null,
+        old_evidence_url: null,
+        new_receipt_url: patch.receipt_url ?? null,
+        new_evidence_url: patch.evidence_url ?? null,
+      },
+    };
+  }
   if (call.table === "subsidy_items" && call.op === "select") {
     return { data: { status: itemStatus, applicant_id: itemOwner } };
   }
@@ -123,12 +140,13 @@ beforeEach(() => {
   itemOwner = APPLICANT_ID;
   isAccounting = true;
   statusAtWrite = null;
+  applicantMutationError = null;
   userDb = createSupabaseMock(resolveQuery);
   adminDb = createSupabaseMock(resolveQuery);
 });
 
 // ---------------------------------------------------------------------------
-// updateMySubsidyItem (applicant, service-role write)
+// updateMySubsidyItem (applicant, operator JWT RPC)
 // ---------------------------------------------------------------------------
 
 describe("updateMySubsidyItem", () => {
@@ -138,9 +156,11 @@ describe("updateMySubsidyItem", () => {
     const result = await updateMySubsidyItem(ITEM_ID, values);
 
     expect(result).toEqual({ success: true });
-    const [payload] = updatePayloads(adminDb);
+    const [call] = userDb.calls.filter((entry) => entry.table === "update_own_subsidy_item");
+    const payload = (call.payload as { p_patch: Record<string, unknown> }).p_patch;
     expect(payload).toEqual({ name: "New name" });
     expectNoPrivilegedKeys(payload);
+    expect(writesTo(adminDb.calls, "subsidy_items")).toHaveLength(0);
   });
 
   it("writes receipt_url and remarks only for an approved item", async () => {
@@ -155,9 +175,12 @@ describe("updateMySubsidyItem", () => {
     const result = await updateMySubsidyItem(ITEM_ID, values);
 
     expect(result).toEqual({ success: true });
-    expect(updatePayloads(adminDb)).toEqual([
-      { receipt_url: `${APPLICANT_ID}/a.png`, remarks: "Receipt uploaded" },
-    ]);
+    expect(userDb.client.rpc).toHaveBeenCalledWith("update_own_subsidy_item", {
+      p_id: ITEM_ID,
+      p_expected_status: "approved",
+      p_patch: { receipt_url: `${APPLICANT_ID}/a.png`, remarks: "Receipt uploaded" },
+    });
+    expect(writesTo(adminDb.calls, "subsidy_items")).toHaveLength(0);
   });
 
   it.each([
@@ -180,7 +203,7 @@ describe("updateMySubsidyItem", () => {
     expect(result).toEqual({
       error: "受付中または審査通過の申請のみ編集できます",
     });
-    expect(updatePayloads(adminDb)).toHaveLength(0);
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
   });
 
   it("excludes receipt_url and formats date for a pending item", async () => {
@@ -191,18 +214,21 @@ describe("updateMySubsidyItem", () => {
     });
 
     expect(result).toEqual({ success: true });
-    const [payload] = updatePayloads(adminDb);
+    const [call] = userDb.calls.filter((entry) => entry.table === "update_own_subsidy_item");
+    const payload = (call.payload as { p_patch: Record<string, unknown> }).p_patch;
     expect(payload).not.toHaveProperty("receipt_url");
     expect(payload.requested_amount).toBe(1200);
     expect(payload.date).toBe("2026-04-15");
+    expect(writesTo(adminDb.calls, "subsidy_items")).toHaveLength(0);
   });
 
-  it("conditions the write on the status and deletion state it checked", async () => {
+  it("passes the fetched status as the expected status for the locked-row RPC", async () => {
     await updateMySubsidyItem(ITEM_ID, { name: "x" });
 
-    const [update] = writesTo(adminDb.calls, "subsidy_items");
-    expect(eqValue(update, "status")).toBe("pending");
-    expect(update.filters).toContainEqual({ method: "is", args: ["deleted_at", null] });
+    expect(userDb.client.rpc).toHaveBeenCalledWith("update_own_subsidy_item", expect.objectContaining({
+      p_expected_status: "pending",
+      p_patch: { name: "x" },
+    }));
   });
 
   it("fails when the item was approved between the check and the write", async () => {
@@ -221,7 +247,7 @@ describe("updateMySubsidyItem", () => {
     const result = await updateMySubsidyItem(ITEM_ID, { name: "x" });
 
     expect(result).toEqual({ error: "他人の申請は編集できません" });
-    expect(updatePayloads(adminDb)).toHaveLength(0);
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
   });
 });
 
