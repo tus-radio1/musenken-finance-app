@@ -17,6 +17,10 @@ export const users = {
   admin: { studentNumber: "9900004", name: "E2E Admin" },
   president: { studentNumber: "9900005", name: "E2E President" },
   leader: { studentNumber: "9900006", name: "E2E Leader" },
+  general: { studentNumber: "9900007", name: "E2E General" },
+  tier7: { studentNumber: "9900008", name: "E2E Tier 7" },
+  tier7Admin: { studentNumber: "9900009", name: "E2E Tier 7 Admin" },
+  former: { studentNumber: "9900010", name: "E2E Former Member" },
 } as const;
 export type UserRole = keyof typeof users;
 export const authPath = (role: UserRole): string => path.resolve("e2e/.auth", `${role}.json`);

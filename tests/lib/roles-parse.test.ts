@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildRoleAccess,
+  hasMalformedRoleJoin,
   normalizeJoined,
   parseRoleAssignments,
   toRoleAssignment,
@@ -69,6 +70,16 @@ describe("parseRoleAssignments", () => {
   });
 });
 
+describe("hasMalformedRoleJoin", () => {
+  it("fails closed for null joins and incomplete role definitions", () => {
+    expect(hasMalformedRoleJoin([{ roles: null }])).toBe(true);
+    expect(hasMalformedRoleJoin([{ roles: { name: "admin", type: null } }])).toBe(true);
+    expect(hasMalformedRoleJoin([{ roles: { name: "", type: "general" } }])).toBe(true);
+    expect(hasMalformedRoleJoin([{ roles: [] }])).toBe(true);
+    expect(hasMalformedRoleJoin([{ roles: { name: "admin", type: "admin" } }])).toBe(false);
+  });
+});
+
 describe("buildRoleAccess", () => {
   it("detects admin by type and 会計 by name", () => {
     const access = buildRoleAccess([
@@ -77,6 +88,7 @@ describe("buildRoleAccess", () => {
     ]);
 
     expect(access.isAdmin).toBe(true);
+    expect(access.isTier7).toBe(false);
     expect(access.hasAccountingRole).toBe(true);
   });
 
@@ -117,6 +129,7 @@ describe("buildRoleAccess", () => {
   it("returns an empty context for no roles", () => {
     expect(buildRoleAccess([])).toEqual({
       roles: [],
+      isTier7: false,
       isAdmin: false,
       hasAccountingRole: false,
       canManageMembers: false,

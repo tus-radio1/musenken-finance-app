@@ -105,11 +105,7 @@ export default async function SubsidiesPage({
       <PageHeader
         title="支援金申請"
         description="課外活動支援金等の申請と履歴を管理します。"
-        actions={
-          <div className="hidden md:block">
-            <SubsidyForm categories={accountingGroups || []} />
-          </div>
-        }
+        actions={!access.isTier7 && <div className="hidden md:block"><SubsidyForm categories={accountingGroups || []} /></div>}
       />
 
         {/* 集計カード */}
@@ -164,6 +160,7 @@ export default async function SubsidiesPage({
               items={tableData}
               accountingGroups={accountingGroups || []}
               isGlobalAdmin={isGlobalAdmin}
+              isReadOnly={access.isTier7}
             />
           </CardContent>
         </Card>
@@ -200,9 +197,7 @@ export default async function SubsidiesPage({
           </div>
         )}
 
-        <div className="md:hidden">
-          <SubsidyForm categories={accountingGroups || []} />
-        </div>
+        {!access.isTier7 && <div className="md:hidden"><SubsidyForm categories={accountingGroups || []} /></div>}
     </PageShell>
   );
 }

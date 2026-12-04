@@ -1,8 +1,10 @@
-# 実装状況インベントリ（2026-10-22 時点 / `develop` ブランチ）
+# 実装状況インベントリ（初回調査 2026-10-22 / 閲覧方針を 2026-12-05 更新）
 
 このドキュメントは、TODO リストを作るための現状把握用です。記載内容はすべて、リポジトリ内のファイルと、この調査で実行したコマンド（`git log`、`gh issue list`、`gh pr list`、`grep` など）の結果にもとづいています。テストや CI、UI デザイン、パフォーマンスの監査は対象外です。
 
 要件定義の本体は `.claude/docs/DESIGN.md` です。機能仕様の原本はローカル専用の `docs/specification.md`（`.gitignore` の 45〜49 行目により `docs/manual/` 以外の `docs/` は Git 管理外）にあります。
+
+現在の行・部員・添付書類の閲覧範囲は、後から追加された [データの閲覧範囲](../security/visibility-policy.md) を参照してください。この追跡対象の方針は、Tier 7 に関するローカル専用 specification / beta 文書の古い説明より優先します。
 
 ## 概要とスタック
 
@@ -52,7 +54,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | ログイン / ログアウト | `app/login/page.tsx`、`app/login/actions.ts`、`app/actions.ts:65`（`signOut`） | 完了 | 学籍番号でログイン。`lib/rate-limit.ts` にログイン用のレート制限あり |
 | ホーム（直近 5 件・今年度集計） | `app/(authenticated)/page.tsx`、`components/dashboard-stats.tsx`、`components/recent-applications.tsx` | 完了 | 経費と支援金を合算して集計（`page.tsx:112-120`） |
 | 経費申請 一覧・新規・編集・削除 | `app/(authenticated)/applications/page.tsx`、`components/applications-table.tsx`、`components/transaction-form.tsx`、`components/transaction-row-actions.tsx`、`app/actions.ts` | 一部 | 検索・フィルタ・ソートあり。仕様では「削除は admin のみ」だが、実装は作成者本人が `pending` のものを削除できる（`app/actions.ts:9`、RLS `transactions_delete_own_pending`）。仕様側の更新漏れの可能性あり |
-| 経費の承認 / 却下 | `components/approval-actions.tsx`、`app/actions.ts:293`（`updateTransactionStatus`） | 完了 | admin または対象グループの leader。本人の申請は承認不可 |
+| 経費の承認 / 却下 | `components/approval-actions.tsx`、`app/actions.ts:293`（`updateTransactionStatus`） | 完了 | 通常取引の承認者は admin と会計。班長は承認できず、本人の申請も承認不可 |
 | 領収書アップロード（経費） | `components/transaction/receipt-upload.tsx`、`lib/image.ts`、`app/actions.ts:73` | 一部 | 詳細は後述。ボタンでファイルを選ぶ方式のみで、D&D はない |
 | 支援金申請 一覧・新規・編集・削除 | `app/(authenticated)/subsidies/page.tsx`、`components/subsidy-form.tsx`、`components/subsidy-items-table.tsx`、`components/subsidy/items-edit-dialog.tsx`、`app/(authenticated)/subsidies/actions.ts` | 一部 | 新規申請時は「根拠書類」（見積書等）のアップロードが必須。仕様 C3 の「領収書（必須）」とは異なり、領収書は承認後に提出する流れ（`subsidies/actions.ts:9`）。実装が新しく、仕様書が古い可能性が高い |
 | 支援金管理（ステータス変更・詳細編集・削除） | `app/(authenticated)/subsidies/manage/*` | 完了 | admin / 会計のみ（`subsidies/manage/actions.ts:21`）。過年度は admin 以外は読み取り専用（`subsidies/manage/page.tsx:53`） |
@@ -66,7 +68,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 設定（パスワード変更・テーマ） | `app/(authenticated)/settings/*` | 完了 | |
 | 監査ログ | `lib/audit-log.ts`、`app/(authenticated)/audit-logs/page.tsx` | 完了 | 2026-10-25：会計・admin 向け変更履歴。対象・操作・変更者・期間フィルター、50件単位のページ送り、変更項目の差分表示。RLS の SELECT ポリシーを会計向けに追加 |
 | 旧 admin 画面 | `app/(authenticated)/admin/users/page.tsx`、`admin/actions.ts`、`admin/create-user.ts` | 廃止 | ページは `notFound()`。`setGlobalAdmin` などの Server Action は `lib/validations.ts` 以外から参照されておらず、デッドコード |
-| Tier 7（仮部員・OB/OG）のアクセス制限 | `lib/use-sidebar-data.ts:161-177` | 一部 | 仕様では Tier 7 は経費申請・支援金申請・出納帳・部員情報に入れないが、ナビ・ページともに制限がない。一方、ローカルの `docs/beta-test/README.md` は仮部員・OB/OG も「閲覧・申請のみ」可能と書いており、仕様書と矛盾している。どちらが正かの判断が必要 |
+| Tier 7（仮部員・OB/OG）のアクセス制限 | `lib/roles/permissions.ts`、`supabase/migrations/20261204180000_enforce_read_visibility.sql` | 完了 | `仮部員`・`OB`・`OG`・`OB・OG` は他ロールより優先。共有台帳・部員情報・他人の申請は閲覧不可。自分の既存申請と領収書は閲覧のみで、新規申請や編集は不可。詳細は[閲覧方針](../security/visibility-policy.md) |
 
 ## データモデルと権限
 
@@ -85,16 +87,18 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 
 全 11 テーブルで RLS が有効です。主なポリシーは `20260320100100_add_rls_policies.sql` と `20260612120000_add_club_wide_ledger.sql` にあります。
 
-- `transactions` の SELECT は「論理削除されていない」かつ「部全体グループでない、または会計/admin」のみが条件です（`add_club_wide_ledger.sql:363-369`）。**班ごとの閲覧制限は DB では行っておらず、アプリ側（`ledger/actions.ts:76`）だけで判定**しています。
-- `subsidy_items` の SELECT は `deleted_at IS NULL` のみで、ログインユーザーは全員の申請を読めます（`add_rls_policies.sql:116-119`）。
+- `transactions` の SELECT は `can_read_group()` で班種別・現在のロール・役員権限を確認します。一般部員は `general` / 種別未設定の班、制限付き班は所属者と役員、部全体班は admin・会計・部長・副部長が閲覧できます。本人の論理削除されていない申請は、現在の班権限がなくても読めます。
+- `subsidy_items` の SELECT は申請者本人、取引を読める班の利用者、admin・会計に限ります。全ステータス・全カラムが対象で、申請理由や根拠書類の列を別投影にはしていません。
+- `profiles` と `user_roles` は Tier 1〜6 の全員に読み取り可能です。部員ディレクトリに学籍番号を含めることを意図した方針です。Tier 7 は本人の行と自身に割り当てられたロール定義だけを読めます。
+- `get_budget_usage()` は閲覧可能な班だけを返し、Tier 7・初回パスワード変更中の利用者を拒否します。`v_ledger_transactions` は引き続き `security_invoker = on` です。
 - 書き込みの多くは `createAdminClient()`（service role）経由で RLS をバイパスし、権限判定は Server Action 側の `resolveAuthWithRoles()` と `lib/auth/permissions.ts` が担います。
 
 ### ロールと権限
 
 - ロール種別: `admin` / `accounting` / `leader` / `general`（`lib/roles/constants.ts`）
-- 日本語ロール名: 会計・部長・副部長・仮部員・OB・OG（同上）
+- 日本語ロール名: 会計・部長・副部長・仮部員・OB・OG・OB・OG（同上。Tier 7 は仮部員・OB・OG・OB・OG のいずれかの完全一致で判定）
 - 判定ロジック: `lib/roles/access.ts`（`isAdmin`、`hasAccountingRole`、`canManageMembers`、グループ別ロール）
-- ナビ表示: 予算管理と支援金管理は会計または admin、部員管理は会計・部長・副部長・admin（`lib/use-sidebar-data.ts:153-175`）
+- ナビ表示: Tier 7 には出納帳・部員情報・管理・新規申請へのリンクを表示しません。Tier 7 のアクセス制限はクライアントの表示だけでなく、ページ・Server Action・RLS でも確認します。
 - ページ側の権限チェック: `/budget`（`budget/page.tsx:119`）、`/members/manage`、`/subsidies/manage`（`fetchAllSubsidies` 内）はサーバー側で拒否します。
 
 ## 環境とデプロイ
@@ -107,7 +111,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 
 - CI: `.github/workflows/ci.yml`（`develop` / `main` 向け PR と push で lint、型検査、テスト、ビルド、ローカル DB の reset と lint）
 - 環境変数の雛形: `.env.example`、`.env.local.example`、`.env.production.example`。`.env.local` は `.gitignore:34` で除外済み
-- `receipts` バケットは `20261008120000_ensure_receipts_bucket.sql` で作成されます（`public = true`、上限 10 MiB、許可 MIME 9 種）。既存の本番バケットは `ON CONFLICT DO NOTHING` のため変更されません
+- `receipts` バケットは private です。署名 URL は `GET /api/receipts` が呼び出し元の RLS で読める、論理削除されていない取引・支援金参照を確認した場合だけ発行します。証憑ファイル自体の保持と閲覧権限は別です（[方針](../security/visibility-policy.md#領収書根拠書類)）。
 - ローカル専用メモ `docs/prod_migration/task.md` には、本番移行の Step 1〜4（スキーマ適用、データのダンプとリストア、`receipts` ストレージの移行）が未チェックのまま残っています。実施済みかどうかはこのリポジトリからは確認できません
 
 ## 直近の開発履歴
@@ -194,11 +198,11 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 3. **アップロード失敗時に元の領収書が消える**: `uploadReceiptAction` は、新しいファイルをアップロードする**前に**既存ファイルを削除します（`app/actions.ts:129-146`）。新しいファイル名には毎回ランダムな値が入るため、`existingPath !== sanitizedFileName` は常に真です。その後アップロードや DB 更新が失敗すると、DB には削除済みファイルへのパスが残り、リンク切れになります。
 4. **孤立ファイル対策は対応済み（2026-10-25）**: 取引・支援金の作成失敗時は Server Action で、ダイアログを閉じた場合や書類差し替え後の保存失敗時は共通アップロード処理で、今回アップロードした未参照ファイルの整理を試みます。削除できるのは本人の `<userId>/` 配下にあるファイルだけで、旧 URL を正規化して論理削除済み行も含めた全参照と削除履歴を確認します。参照中・他人のファイル・削除済みレコードの証憑は削除しません。
 5. **レート制限が会計担当の作業を止める可能性があり、防御としても効かない**: 上限は 10 回 / 時 / ユーザーです。管理画面では 1 件の編集で領収書と根拠書類の 2 回アップロードすることがあるので、5 件ほど処理すると上限に達します。一方で実装はインメモリ（`lib/rate-limit.ts:8-9`）なので、Vercel のように複数インスタンスで動く環境では制限が正しく効きません。また `subsidy-form.tsx:176-178` はサーバーのエラー文言を捨てて汎用メッセージを出すため、レート制限に達しても利用者には理由が分かりません。
-6. **領収書が公開 URL で誰でも見られる**: `receipts` バケットは `public = true`（`20261008120000_ensure_receipts_bucket.sql`）です。認証済みユーザー向けの SELECT ポリシー（`20260325120000_add_storage_policies.sql`）があっても、公開 URL ではそれを経由しません。パスに UUID が入っているので推測は難しいものの、URL が漏れれば誰でも閲覧できます。個人情報を含む領収書であれば、非公開バケットと署名付き URL への移行を検討する価値があります。なお同じファイルの INSERT ポリシーは `<uid>/` フォルダ配下を前提にしていますが、実際のアップロードは service role でバケット直下に置くため、このポリシーは使われていません。
-7. **DB レベルの閲覧制限が弱い**: `transactions` は班をまたいで、`subsidy_items` は全件、ログインユーザーなら anon key で直接読めます。画面上の閲覧制限はアプリ側だけで実装されています。
+6. **対応済み（2026-12-05）: 領収書と DB の閲覧権限を一致**: バケットは private です。署名 API は、呼び出し元が RLS で読める論理削除されていない参照行があることを確認します。孤立パスや削除済み行だけが参照する証憑は閲覧できません。
+7. **対応済み（2026-12-05）: DB レベルの閲覧範囲**: 取引、支援金、部員、ロール、班、予算、集計 RPC に同じ閲覧方針を適用します。Tier 7 は本人の既存履歴を除き、共有データにアクセスできません。
 8. **部全体グループの判定方法が食い違っている**: サーバーは `accounting_groups.type === "club"`（`ledger/actions.ts:64`）で判定し、クライアントはグループ名 `"部全体"`（`components/ledger-view.tsx:127`）で判定しています。グループ名を変えると、集計カードや拡張列が表示されなくなります。
 9. **資金移動 UI は接続済み（2026-10-25）**: 部全体出納帳から会計・admin が利用できます。財布管理 UI は同日のユーザー判断で延期しました。
-10. **仕様書と実装の食い違い**: Tier 7 のアクセス制限、経費申請の削除権限、支援金申請時の書類の扱いが、`docs/specification.md` と実装で異なります。仕様書が Git 管理外のため、どちらを正とするかを決めて、仕様を `docs/manual/` か `.claude/docs/DESIGN.md` に取り込む必要があります。
+10. **文書の追従**: `docs/specification.md` は Git 管理外です。Tier 7 の閲覧範囲は [追跡対象の閲覧方針](../security/visibility-policy.md) が正です。経費申請の削除権限と支援金申請時の書類要件は本対応の範囲外です。
 11. **デッドコード**: `app/(authenticated)/admin/actions.ts`、`admin/create-user.ts`、`lib/auth/permissions.ts` の `canManageFinancialAccounts` は、どこからも呼ばれていません。
 
 

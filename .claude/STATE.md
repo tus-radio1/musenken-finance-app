@@ -214,3 +214,21 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 **Status (2026-12-04):** spec `.claude/logs/codex/20261204T125224Z-issues-63-65-spec.md` (Sol low); implemented (Luna xhigh); Sol low review = ship (`.claude/logs/codex/20261204T134122Z-issues-63-65-review.md`; main fixed the wrong-period snapshot ordering). Verified by main: pgTAP 929, vitest 744, lint, typecheck, build, E2E 70/70. Migration `20261204170000_close_fiscal_year_and_password_audit_gaps.sql` aborts if >1 current year and requires cron.timezone UTC/GMT (prod GMT). Release: code first, then migration (reset fails closed until the RPC exists). After prod deploy: read-only check cron job `0 15 * * *` + current year.
 **Closes (planned):** #63, #64, #65.
 **Acceptance:** `npm run lint && npm run typecheck && npm run test && npm run build`; `npx supabase db reset` then `npx supabase test db`; E2E once at the end (`E2E_PORT=3100 npm run e2e`).
+
+## Current Work: GHSA-7pq8-h3hf-r6x2 read visibility (Codex handoff)
+
+<!-- Maintained by the Claude main agent. Last updated: 2026-12-04. -->
+
+- Branch: `fix/ghsa-7pq8-read-visibility` (from develop b66479a). Brief (Sol low): `.claude/logs/codex/20261204T141958Z-ghsa-7pq8-brief.md`.
+- **Owner decisions (binding, 2026-12-04):**
+  - A: open groups (`type` general / NULL): every non-deleted transaction (all statuses, all fields) readable by active members (Tier 1-6).
+  - B: restricted groups (non-null type other than general/club): admin, 会計, 部長, 副部長, plus users holding a role linked to that group. A creator keeps READ on their own rows after losing membership (no access to others' rows).
+  - C: `subsidy_items`: full rows readable by the applicant, by anyone who can read the group's transactions (same rule as A/B/club), and by admin/会計. No column projection.
+  - D: `profiles` / `user_roles`: readable by all active members (Tier 1-6), student IDs included (keep current directory). Document this as policy. Tier 7 sees only own rows.
+  - E: `/api/receipts` signs only when the path is referenced by a `transactions.receipt_url` / `subsidy_items.receipt_url` / `subsidy_items.evidence_url` row the caller can read through their RLS client. Unreferenced paths / deleted rows → deny.
+  - F: Tier 7 (仮部員・OB・OG): may log in, change password, settings, home. No ledger, no directory, no others' applications, no new applications/edits. Tier 7 overrides other roles. Own existing applications (and their receipts) read-only.
+  - G: historical years use current membership (no membership history).
+- Spec (binding, Sol low): `.claude/logs/codex/20261204T144949Z-ghsa-7pq8-spec.md`.
+- Prod role inventory (read-only, 2026-12-04): Tier 7 names in prod are `OB・OG` (type general, 46 users) and `仮部員` (0 users); no separate `OB`/`OG`. No Tier 7 user holds another role. Tier 7 users' rows: 20 transactions all `refunded`, 13 subsidies all `paid` → no open claims affected.
+- Status (2026-12-05): implemented by Luna xhigh (run hit the 3600s timeout before reporting; work was complete). Verified by main: lint, typecheck, vitest 753, db reset, db lint, pgTAP 1035, db:types no drift, build, E2E 76/76 (export SUPABASE_URL/NEXT_PUBLIC_SUPABASE_URL/NEXT_PUBLIC_SUPABASE_ANON_KEY/SUPABASE_SERVICE_ROLE_KEY from `npx supabase status -o env` — `--local` returns nothing), git diff --check. Sol low review: ship (`.claude/logs/codex/20261204T160245Z-ghsa-7pq8-review.md`). Commits 862ae26 (DB), 18fe2d6 (docs), 2575223 (app). PR to develop next.
+- Release: code and migration ship together. New `/api/receipts` fails closed (502) until `can_read_receipt` exists, so approve the Production DB deploy right after the main merge. After prod deploy: read-only check that the restrictive policies and `can_read_receipt` exist, then close GHSA-7pq8.

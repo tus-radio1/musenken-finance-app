@@ -95,3 +95,85 @@ test.describe("other member permissions", () => {
     });
   }
 });
+
+test.describe("general member visibility", () => {
+  test.use({ storageState: authPath("general") });
+
+  test("reads an open group row and cannot select the restricted group", async ({ page }) => {
+    const description = "E2E General Open Visibility";
+    await openLedger(page, groups.open.name);
+    const row = transactionRow(page, description);
+    await expect(row).toBeVisible();
+    await expect(row).toContainText("処理済(確定)");
+    await expect(row.getByRole("button", { name: "メニューを開く", exact: true })).toHaveCount(0);
+
+    await page.goto("/ledger");
+    await page.getByRole("combobox", { name: "会計グループ", exact: true }).click();
+    await expect(page.getByRole("option", { name: groups.team.name, exact: true })).toHaveCount(0);
+  });
+});
+
+test.describe("Tier 7 visibility", () => {
+  test.use({ storageState: authPath("tier7") });
+
+  test("reads own history and receipt while restricted pages and writes stay unavailable", async ({ page }) => {
+    const description = "E2E Tier 7 Own History";
+    await page.goto("/applications");
+    const ownRow = transactionRow(page, description);
+    await expect(ownRow).toBeVisible();
+    await expect(ownRow.getByRole("link", { name: "表示", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "＋ 新規申請", exact: true })).toHaveCount(0);
+    await expect(ownRow.getByRole("button", { name: "メニューを開く", exact: true })).toHaveCount(0);
+
+    const ownReceipt = `${(await setupMetadata()).userIds.tier7}/tier7-own.png`;
+    const ownResponse = await page.request.get(
+      `/api/receipts?path=${encodeURIComponent(ownReceipt)}`,
+      { maxRedirects: 0 },
+    );
+    expect(ownResponse.status()).toBe(302);
+    expect(ownResponse.headers()["cache-control"]).toBe("private, no-store");
+    expect(ownResponse.headers()["referrer-policy"]).toBe("no-referrer");
+
+    const otherReceipt = `${(await setupMetadata()).userIds.memberA}/other-user.png`;
+    const otherResponse = await page.request.get(
+      `/api/receipts?path=${encodeURIComponent(otherReceipt)}`,
+      { maxRedirects: 0 },
+    );
+    expect(otherResponse.status()).toBe(404);
+
+    for (const path of ["/ledger", "/members", "/budget", "/members/manage", "/subsidies/manage"]) {
+      await page.goto(path);
+      await expect(page).toHaveURL(/\/$/);
+    }
+  });
+});
+
+test.describe("Tier 7 combined with admin", () => {
+  test.use({ storageState: authPath("tier7Admin") });
+
+  test("keeps only own read access despite the admin assignment", async ({ page }) => {
+    await page.goto("/applications");
+    await expect(transactionRow(page, "E2E Tier 7 Combined Own History")).toBeVisible();
+    await expect(transactionRow(page, "E2E Other User Receipt")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "＋ 新規申請", exact: true })).toHaveCount(0);
+    await page.goto("/ledger");
+    await expect(page).toHaveURL(/\/$/);
+  });
+});
+
+test.describe("former group member history", () => {
+  test.use({ storageState: authPath("former") });
+
+  test("reads own historical rows and receipt after losing group membership", async ({ page }) => {
+    await page.goto("/applications");
+    const ownRow = transactionRow(page, "E2E Former Own History");
+    await expect(ownRow).toBeVisible();
+    await expect(ownRow.getByRole("link", { name: "表示", exact: true })).toBeVisible();
+    const path = `${(await setupMetadata()).userIds.former}/former-history.png`;
+    const response = await page.request.get(
+      `/api/receipts?path=${encodeURIComponent(path)}`,
+      { maxRedirects: 0 },
+    );
+    expect(response.status()).toBe(302);
+  });
+});

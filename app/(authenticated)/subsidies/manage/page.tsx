@@ -17,11 +17,12 @@ export default async function SubsidiesManagePage({
   const auth = await getCurrentUser();
   if (!auth) redirect("/login");
   const { supabase } = auth;
+  const access = await getCurrentRoles();
+  if (access.isTier7) redirect("/");
   const params = await searchParams;
 
   // Fetch fiscal years for year selector
-  const [access, { data: fiscalYears }, profilesResult, groupsResult] = await Promise.all([
-    getCurrentRoles(),
+  const [{ data: fiscalYears }, profilesResult, groupsResult] = await Promise.all([
     supabase.from("fiscal_years").select("year, is_current").order("year", { ascending: false }),
     readProfilesList(auth),
     supabase.from("accounting_groups").select("id, name").order("name"),

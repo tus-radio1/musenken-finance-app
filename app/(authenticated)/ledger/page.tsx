@@ -17,18 +17,19 @@ export default async function LedgerPage({
   const auth = await getCurrentUser();
   if (!auth) redirect("/login");
   const { supabase, user } = auth;
+  const access = await getCurrentRoles();
+  if (access.isTier7) redirect("/");
 
   const profileId = user.id;
 
   const params = await searchParams;
 
   // Roles, metadata, profiles and financial accounts are independent — run in parallel
-  const [access, allGroups, accountingUserId, fiscalYears, { data: profiles }, { data: financialAccounts }] =
+  const [allGroups, accountingUserId, fiscalYears, { data: profiles }, { data: financialAccounts }] =
     await Promise.all([
-      getCurrentRoles(),
-      getAccountingGroups(),
+      getAccountingGroups(supabase),
       getAccountingUserId(),
-      getFiscalYears(),
+      getFiscalYears(supabase),
       supabase.from("profiles").select("id, name, deleted_at"),
       supabase.from("financial_accounts").select("id, name, is_active").order("display_order"),
     ]);

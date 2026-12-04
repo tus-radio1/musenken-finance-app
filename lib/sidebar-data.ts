@@ -29,6 +29,7 @@ export async function getSidebarData(): Promise<SidebarData> {
   ) {
     const access = {
       roles: [],
+      isTier7: false,
       isAdmin: false,
       hasAccountingRole: false,
       canManageMembers: false,

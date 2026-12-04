@@ -49,7 +49,7 @@ describe("selectVisibleTeams", () => {
 
   it.each(["部長", "副部長"])("shows %s the club ledger in getUserTeams", async (name) => {
     const access = buildRoleAccess([role(name, "general")]);
-    expect(ids(await getUserTeams(access))).toEqual([MINE, OTHER, OPEN, UNTYPED, CLUB]);
+    expect(ids(await getUserTeams({} as never, access))).toEqual([MINE, OTHER, OPEN, UNTYPED, CLUB]);
   });
 
   it("shows 会計 and admins every active group including the club ledger", () => {
@@ -85,6 +85,6 @@ describe("getUserTeams", () => {
   it("filters the cached groups for the given access", async () => {
     const access = buildRoleAccess([]);
 
-    expect(ids(await getUserTeams(access))).toEqual([OPEN, UNTYPED]);
+    expect(ids(await getUserTeams({} as never, access))).toEqual([OPEN, UNTYPED]);
   });
 });

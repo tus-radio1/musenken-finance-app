@@ -47,6 +47,7 @@ type ItemsDesktopTableProps = {
   onEditClick: (item: SubsidyItem) => void;
   onDeleteClick: (item: SubsidyItem) => void;
   isGlobalAdmin: boolean;
+  isReadOnly?: boolean;
 };
 
 export function ItemsDesktopTable({
@@ -57,6 +58,7 @@ export function ItemsDesktopTable({
   onEditClick,
   onDeleteClick,
   isGlobalAdmin,
+  isReadOnly = false,
 }: ItemsDesktopTableProps) {
   return (
     <div className="hidden xl:block">
@@ -99,10 +101,10 @@ export function ItemsDesktopTable({
           </TableHeader>
           <TableBody>
             {items.map((item) => {
-              const canEdit =
-                isGlobalAdmin || item.status === "pending" || item.status === "approved";
-              const canDelete =
-                isGlobalAdmin || item.status === "pending";
+              const canEdit = !isReadOnly && (
+                isGlobalAdmin || item.status === "pending" || item.status === "approved");
+              const canDelete = !isReadOnly && (
+                isGlobalAdmin || item.status === "pending");
               return (
                 <Fragment key={item.id}>
                 <TableRow>

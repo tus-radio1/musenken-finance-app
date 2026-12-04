@@ -52,17 +52,17 @@ export default async function BudgetPage({
   const params = await searchParams;
 
   // Step 1: auth + fiscalYears are independent — run in parallel
-  const [auth, fiscalYears] =
-    await Promise.all([
-      getCurrentUser(),
-      getFiscalYears(),
-    ]);
-
+  const auth = await getCurrentUser();
   if (!auth) {
     redirect("/login");
   }
 
   const { supabase } = auth;
+  const [fiscalYears, access] = await Promise.all([
+    getFiscalYears(supabase),
+    getCurrentRoles(),
+  ]);
+  if (access.isTier7) redirect("/");
 
   // 選択された年度、またはデフォルトで現在の年度
   const selectedYearParam = params.year;
@@ -89,13 +89,11 @@ export default async function BudgetPage({
   type BudgetUsageRow = { accounting_group_id: string; expenses: number; pending: number; income: number };
 
   const [
-    access,
     categories,
     { data: budgets, error: budgetsError },
     { data: usageRows, error: usageError },
   ] = await Promise.all([
-    getCurrentRoles(),
-    getAccountingGroups(),
+    getAccountingGroups(supabase),
     budgetQuery,
     fyYear
       ? supabase.rpc("get_budget_usage", { p_fiscal_year_id: fyYear })

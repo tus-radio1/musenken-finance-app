@@ -17,7 +17,7 @@ import { z } from "zod";
 import type { Json, TablesUpdate } from "@/lib/database.types";
 import { subsidyFormSchema } from "@/lib/schema";
 import { resolveAuthContext, resolveAuthWithRoles } from "@/lib/auth/context";
-import { isAdmin } from "@/lib/roles/permissions";
+import { isAdmin, isTier7 } from "@/lib/roles/permissions";
 import { formatDateForDatabase } from "@/lib/date";
 import {
   RECEIPT_PATH_ERROR_MESSAGE,
@@ -49,6 +49,9 @@ const createSubsidyItemServerSchema = subsidyFormSchema.extend({
 });
 
 export async function createSubsidyItem(values: z.infer<typeof subsidyFormSchema>) {
+  const authResult = await resolveAuthWithRoles();
+  if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "申請の作成権限がありません" };
   let saved = false;
   try {
     const result = await persistSubsidyItem(values);
@@ -71,8 +74,9 @@ async function persistSubsidyItem(
 
   const validatedValues = inputValidation.data;
 
-  const authResult = await resolveAuthContext();
+  const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "申請の作成権限がありません" };
   const auth = authResult.context;
 
   // The evidence file must be an object the caller uploaded via uploadReceiptAction.
@@ -176,6 +180,9 @@ export async function updateMySubsidyItem(
     evidence_url?: string | null;
   },
 ) {
+  const authResult = await resolveAuthWithRoles();
+  if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "申請の変更権限がありません" };
   const inputValidation = validateInput(updateMySubsidyItemSchema, {
     id,
     values,
@@ -187,8 +194,6 @@ export async function updateMySubsidyItem(
   // approved_amount, applicant_id, ...) are stripped by the schema.
   const validatedValues = inputValidation.data.values;
 
-  const authResult = await resolveAuthContext();
-  if (!authResult.ok) return { error: authResult.error };
   const auth = authResult.context;
 
   // Ensure the user actually owns this subsidy item and it is currently 'pending'
@@ -313,6 +318,7 @@ export async function deleteMySubsidyItem(id: string) {
 
   const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "申請の削除権限がありません" };
   const auth = authResult.context;
   const access = authResult.access;
 

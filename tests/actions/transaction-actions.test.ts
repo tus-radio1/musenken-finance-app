@@ -37,7 +37,7 @@ const CURRENT_FY = 2026;
 const PAST_FY = 2025;
 const PAST_FY_DATE = new Date("2025-05-01T00:00:00+09:00");
 
-type Actor = "member" | "leader" | "accounting" | "admin" | "outsider" | "chair" | "viceChair";
+type Actor = "member" | "leader" | "accounting" | "admin" | "outsider" | "chair" | "viceChair" | "tier7";
 
 type Role = {
   name: string;
@@ -53,10 +53,12 @@ const ACTOR_ROLES: Record<Actor, Role[]> = {
   accounting: [{ name: "会計", type: "accounting", accountingGroupId: null }],
   admin: [{ name: "Local Admin", type: "admin", accountingGroupId: null }],
   outsider: [{ name: "general", type: "general", accountingGroupId: G2 }],
+  tier7: [{ name: "仮部員", type: "general", accountingGroupId: null }],
 };
 
 function accessFor(actor: Actor) {
   const roles = ACTOR_ROLES[actor];
+  const isTier7 = actor === "tier7";
   const groupRoleTypes: Record<string, string[]> = {};
   for (const r of roles) {
     if (r.accountingGroupId) {
@@ -66,10 +68,11 @@ function accessFor(actor: Actor) {
       ];
     }
   }
-  const isAdmin = roles.some((r) => r.type === "admin");
-  const hasAccountingRole = roles.some((r) => r.name === "会計");
+  const isAdmin = !isTier7 && roles.some((r) => r.type === "admin");
+  const hasAccountingRole = !isTier7 && roles.some((r) => r.name === "会計");
   return {
     roles,
+    isTier7,
     isAdmin,
     hasAccountingRole,
     canManageMembers: isAdmin || hasAccountingRole,
@@ -181,10 +184,13 @@ vi.mock("@/lib/auth/context", () => {
 
 const {
   createTransaction,
+  uploadReceiptAction,
   updateTransactionStatus,
   updateTransaction,
   deleteTransaction,
 } = await import("@/app/actions");
+const { createAdminClient } = await import("@/utils/supabase/server");
+const { removeUnreferencedReceipt } = await import("@/lib/receipt-storage");
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -601,6 +607,26 @@ describe("updateTransaction destination group (item 4)", () => {
 // ---------------------------------------------------------------------------
 
 describe("createTransaction", () => {
+  it("rejects Tier 7 before attempting receipt cleanup or financial writes", async () => {
+    actor = "tier7";
+
+    const result = await createTransaction(formValues(), "some/path.png", TX_ID);
+
+    expect(result).toHaveProperty("error");
+    expect(txWrites("insert")).toHaveLength(0);
+    expect(removeUnreferencedReceipt).not.toHaveBeenCalled();
+  });
+
+  it("rejects Tier 7 receipt uploads before creating a service-role client", async () => {
+    actor = "tier7";
+    vi.mocked(createAdminClient).mockClear();
+
+    const result = await uploadReceiptAction(new FormData());
+
+    expect(result).toHaveProperty("error");
+    expect(createAdminClient).not.toHaveBeenCalled();
+  });
+
   // Bug (item 4): only the club case was checked, not group membership.
   it("rejects filing into a restricted group the user has no role in", async () => {
     actor = "outsider";
