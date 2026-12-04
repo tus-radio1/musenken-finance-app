@@ -46,6 +46,20 @@ export function localAdmin(): SupabaseClient<Database> {
   return createClient<Database>(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
+export function localAnon(): SupabaseClient<Database> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) throw new Error("Export local NEXT_PUBLIC_SUPABASE_* values first");
+  const parsed = new URL(url);
+  if (parsed.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname)) {
+    throw new Error("E2E anonymous access is restricted to the local Supabase stack");
+  }
+  if (process.env.SUPABASE_URL !== url) {
+    throw new Error("Export matching local SUPABASE_URL before running E2E");
+  }
+  return createClient<Database>(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+}
+
 export async function setupMetadata(): Promise<SetupMetadata> {
   return JSON.parse(await readFile(metadataPath, "utf8")) as SetupMetadata;
 }

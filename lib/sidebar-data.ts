@@ -4,11 +4,17 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { getCurrentUser, getCurrentRoles } from "@/lib/auth/context";
 import { canViewAuditLogs } from "@/lib/roles/permissions";
+import { evaluatePasswordChangeState } from "@/lib/password-policy";
 import type { SidebarData } from "@/lib/sidebar-types";
 
 export const getCurrentProfile = cache(async () => {
   const auth = await getCurrentUser();
   if (!auth) redirect("/login");
+  if (
+    evaluatePasswordChangeState(auth.user.app_metadata, new Date()).status !== "ok"
+  ) {
+    return null;
+  }
   const result = await auth.supabase.from("profiles").select("name")
     .eq("id", auth.profileId).maybeSingle();
   if (result.error) throw result.error;
@@ -18,6 +24,29 @@ export const getCurrentProfile = cache(async () => {
 export async function getSidebarData(): Promise<SidebarData> {
   const auth = await getCurrentUser();
   if (!auth) redirect("/login");
+  if (
+    evaluatePasswordChangeState(auth.user.app_metadata, new Date()).status !== "ok"
+  ) {
+    const access = {
+      roles: [],
+      isAdmin: false,
+      hasAccountingRole: false,
+      canManageMembers: false,
+      groupRoleTypes: {},
+    } satisfies SidebarData["access"];
+    return {
+      roleNames: [],
+      roleTypes: [],
+      access,
+      showAuditLogs: false,
+      pendingSubsidies: [],
+      userProfile: {
+        full_name: auth.user.user_metadata?.name || "",
+        email: null,
+        role: null,
+      },
+    };
+  }
   const [access, profile, pending] = await Promise.all([
     getCurrentRoles(),
     getCurrentProfile(),

@@ -6,10 +6,11 @@ const NOW = new Date("2026-12-03T03:00:00.000Z");
 const EXPIRES_AT = "2026-12-17T03:00:00.000Z";
 const STRONG_PASSWORD = "NewPassw0rd";
 
-const { getUser, updateUser, refreshSession, createClient } = vi.hoisted(() => ({
+const { getUser, updateUser, refreshSession, signOut, createClient } = vi.hoisted(() => ({
   getUser: vi.fn(),
   updateUser: vi.fn(),
   refreshSession: vi.fn(),
+  signOut: vi.fn(),
   createClient: vi.fn(),
 }));
 
@@ -44,10 +45,11 @@ beforeEach(() => {
   adminDb = createSupabaseMock(() => ({}));
   getUserById = vi.fn(async () => ({ data: { user: userWith(FLAGGED) }, error: null }));
   Object.assign(adminDb.authAdmin, { getUserById });
-  createClient.mockResolvedValue({ auth: { getUser, updateUser, refreshSession } });
+  createClient.mockResolvedValue({ auth: { getUser, updateUser, refreshSession, signOut } });
   getUser.mockResolvedValue({ data: { user: userWith(FLAGGED) }, error: null });
   updateUser.mockResolvedValue({ data: {}, error: null });
   refreshSession.mockResolvedValue({ data: {}, error: null });
+  signOut.mockResolvedValue({ error: null });
 });
 
 afterEach(() => {
@@ -59,7 +61,7 @@ describe("updateUserPassword", () => {
   it("changes the password, clears the forced-change flags and refreshes the session", async () => {
     const result = await updateUserPassword(STRONG_PASSWORD);
 
-    expect(result).toEqual({ success: true });
+    expect(result).toEqual({ success: true, requiresLogin: false });
     expect(updateUser).toHaveBeenCalledWith({ password: STRONG_PASSWORD });
     expect(adminDb.authAdmin.updateUserById).toHaveBeenCalledWith(USER_ID, {
       app_metadata: { must_change_password: null, temp_password_expires_at: null },
@@ -67,14 +69,14 @@ describe("updateUserPassword", () => {
     expect(refreshSession).toHaveBeenCalledTimes(1);
   });
 
-  it("does not touch app_metadata for a user without the flags", async () => {
+  it("refreshes a session whose password flags were already clear", async () => {
     getUser.mockResolvedValue({ data: { user: userWith({}) }, error: null });
 
     const result = await updateUserPassword(STRONG_PASSWORD);
 
-    expect(result).toEqual({ success: true });
+    expect(result).toEqual({ success: true, requiresLogin: false });
     expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
-    expect(refreshSession).not.toHaveBeenCalled();
+    expect(refreshSession).toHaveBeenCalledTimes(1);
   });
 
   it("rejects the derived initial password before calling Auth", async () => {
@@ -135,8 +137,9 @@ describe("updateUserPassword", () => {
 
     const result = await updateUserPassword(STRONG_PASSWORD);
 
-    expect(result).toEqual({ success: true });
+    expect(result).toEqual({ success: true, requiresLogin: false });
     expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+    expect(refreshSession).toHaveBeenCalledTimes(1);
   });
 
   it("reports a failure when the flags cannot be cleared", async () => {
@@ -150,6 +153,15 @@ describe("updateUserPassword", () => {
     expect(result.success).toBe(false);
     expect(result.error).toContain("パスワードは変更されましたが");
     expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it("keeps the password change successful and signs out when session refresh fails", async () => {
+    refreshSession.mockResolvedValue({ data: {}, error: { message: "hook failed" } });
+
+    const result = await updateUserPassword(STRONG_PASSWORD);
+
+    expect(result).toEqual({ success: true, requiresLogin: true });
+    expect(signOut).toHaveBeenCalledTimes(1);
   });
 
   it("requires a signed-in user", async () => {

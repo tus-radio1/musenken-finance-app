@@ -10,12 +10,13 @@ export default async function SettingsPage() {
   const auth = await getCurrentUser();
   if (!auth) redirect("/login");
 
-  const profile = await getCurrentProfile();
   // getCurrentUser() は Auth サーバーから取得した最新の app_metadata を持つ
   const passwordState = evaluatePasswordChangeState(
     auth.user.app_metadata,
     new Date(),
   );
+  const profile =
+    passwordState.status === "ok" ? await getCurrentProfile() : null;
 
   return (
     <PageShell width="form">
@@ -24,7 +25,7 @@ export default async function SettingsPage() {
         description="アカウントの設定や外観を変更できます。"
       />
       <SettingsClient
-        fullName={profile?.name || ""}
+        fullName={profile?.name || auth.user.user_metadata?.name || ""}
         passwordChangeRequired={passwordState.status !== "ok"}
         temporaryPasswordExpiresAt={
           passwordState.status === "ok" ? null : passwordState.expiresAt
