@@ -187,3 +187,12 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 - Release: migration + code ship together; after each DB deploy the user enables the hook in the Dashboard (Authentication → Hooks) for staging, then production. Enabling before the function exists breaks sign-in.
 - Acceptance: `npm run lint && npm run typecheck && npx vitest run && npm run build`; `supabase db reset --local && supabase test db --local && supabase db lint --local`; E2E once (`E2E_PORT=3100 npm run e2e`).
 - Closes: #98.
+
+## Current Work: Issue #130 + GHSA-vr88-3rgj-h5qg (Codex handoff)
+
+<!-- Maintained by the Claude main agent. Last updated: 2026-12-04. -->
+
+- #130 (pin `search_path` on `is_admin` / `has_role` / `is_club_group`): branch `fix/issue-130-definer-search-path` (from develop bbb978c). DONE + verified by main (pgTAP 532 pass, db lint clean); PR to develop opened. Implemented via Codex Luna xhigh (prompt: session scratchpad `issue130-impl.md`). Plan: migration `20261204130000_pin_definer_search_path.sql` (`ALTER FUNCTION ... SET search_path = ''`, bodies unchanged) + pgTAP `definer_search_path.test.sql` (all public SECURITY DEFINER functions pinned).
+- GHSA-vr88 (forgeable `audit_logs` rows, best-effort app logging): read-only design analysis by Codex Sol (user 2026-12-04: spec reading / design → Sol OK) (prompt: scratchpad `ghsa-vr88-design.md`); awaiting user decisions before implementation. Advisory is a draft — keep public PR/commit text non-exploit-detailed.
+- Acceptance (#130): `supabase db reset --local && supabase test db --local && supabase db lint --local`.
+- Closes: #130.
