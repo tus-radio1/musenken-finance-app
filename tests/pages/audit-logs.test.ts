@@ -8,7 +8,9 @@ let role = "会計";
 let failRead = false;
 let source = "legacy";
 let actorKind = "user";
+let actorLabel: string | null = null;
 let changedBy: string | null = ACTOR;
+let recordId = "record-1";
 let db: ReturnType<typeof createSupabaseMock>;
 vi.mock("@/lib/auth/context", () => ({
   getCurrentUser: async () => ({ supabase: db.client }),
@@ -22,13 +24,16 @@ beforeEach(() => {
   failRead = false;
   source = "legacy";
   actorKind = "user";
+  actorLabel = null;
   changedBy = ACTOR;
+  recordId = "record-1";
   db = createSupabaseMock((call) => {
     if (failRead) return { error: { message: "unavailable" } };
     if (call.table === "profiles") return { data: [{ id: ACTOR, name: "Deleted actor", deleted_at: "2026-10-24" }] };
     return { data: [{
-      id: "log-1", table_name: "transactions", record_id: "record-1", action: "UPDATE",
+      id: "log-1", table_name: "transactions", record_id: recordId, action: "UPDATE",
       changed_by: changedBy, changed_at: "2026-10-24T15:00:00Z", source, actor_kind: actorKind,
+      actor_label: actorLabel,
       old_data: { description: "before", amount: 100, unchanged: "same" },
       new_data: { description: "<script>alert(1)</script>", amount: 200, unchanged: "same" },
     }], count: 101 };
@@ -86,6 +91,37 @@ describe("audit logs server page", () => {
 
     expect(html).toContain("サービス");
     expect(html).not.toContain(">legacy</span>");
+  });
+  it("labels fixed system actors and renders arbitrary text record IDs safely", async () => {
+    changedBy = null;
+    actorKind = "system";
+    actorLabel = "update-fiscal-year";
+    source = "db_trigger";
+    recordId = "FY 2027 / <config-key>";
+
+    const html = await render();
+
+    expect(html).toContain("システム (update-fiscal-year)");
+    expect(html).toContain("FY 2027 / &lt;config-key&gt;");
+    expect(html).not.toContain("FY 2027 / <config-key>");
+  });
+  it("offers filters for all ten audited tables", async () => {
+    const html = await render();
+
+    for (const [table, label] of Object.entries({
+      transactions: "取引",
+      subsidy_items: "支援金",
+      profiles: "部員",
+      budgets: "予算",
+      accounting_groups: "会計グループ",
+      fiscal_years: "会計年度",
+      roles: "役職",
+      user_roles: "役職割当",
+      financial_accounts: "財布",
+      system_config: "システム設定",
+    })) {
+      expect(html).toContain(`<option value="${table}">${label}</option>`);
+    }
   });
   it("shows a recoverable error when reads fail", async () => {
     failRead = true;
