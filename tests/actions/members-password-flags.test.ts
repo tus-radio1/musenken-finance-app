@@ -47,6 +47,9 @@ const { addMember, resetPasswordMember } = await import(
 );
 
 function resolveQuery(call: QueryCall): QueryResult {
+  if (call.table === "initialize_member" && call.op === "rpc") {
+    return { data: NEW_USER_ID, error: null };
+  }
   if (call.table === "roles" && call.op === "select") {
     return { data: { id: "44444444-4444-4444-8444-444444444444" }, error: null };
   }
@@ -88,12 +91,24 @@ describe("addMember password flags", () => {
       expect.objectContaining({
         email: "4625001@ed.tus.ac.jp",
         password: "25rc4625001",
-        app_metadata: {
+        app_metadata: expect.objectContaining({
           must_change_password: true,
           temp_password_expires_at: "2026-12-17T03:00:00.000Z",
-        },
+          audit_member_provisioning: {
+            actor_id: ACTOR_ID,
+            name: "新入部員",
+            student_number: "4625001",
+            grade: 1,
+          },
+        }),
       }),
     );
+    expect(userDb.client.rpc).toHaveBeenCalledWith("initialize_member", {
+      p_user_id: NEW_USER_ID,
+      p_name: "新入部員",
+      p_student_number: "4625001",
+      p_grade: 1,
+    });
   });
 
   it("does not create a user without the manage-members permission", async () => {

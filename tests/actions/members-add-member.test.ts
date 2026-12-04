@@ -9,7 +9,6 @@ import {
 const ACTOR_ID = "11111111-1111-4111-8111-111111111111";
 const ADMIN_ID = "22222222-2222-4222-8222-222222222222";
 const NEW_USER_ID = "33333333-3333-4333-8333-333333333333";
-const PROVISIONAL_ROLE_ID = "44444444-4444-4444-8444-444444444444";
 
 const { resolveAuthContextMock, resolveAuthWithRolesMock, verifyAdminMock, verifyManageMembersPermissionMock } = vi.hoisted(() => ({
   resolveAuthContextMock: vi.fn(),
@@ -21,22 +20,13 @@ const { resolveAuthContextMock, resolveAuthWithRolesMock, verifyAdminMock, verif
 type Actor = "accounting" | "admin";
 
 let actor: Actor;
-let profileUpsertError: unknown | null;
-let provisionalRole: { id: string } | null;
-let provisionalRoleError: unknown | null;
-let roleInsertError: unknown | null;
+let initializeError: { code: string; message: string } | null;
 let userDb: ReturnType<typeof createSupabaseMock>;
 let adminDb: ReturnType<typeof createSupabaseMock>;
 
 function resolveQuery(call: QueryCall): QueryResult {
-  if (call.table === "profiles" && call.op === "upsert") {
-    return { data: null, error: profileUpsertError };
-  }
-  if (call.table === "roles" && call.op === "select") {
-    return { data: provisionalRole, error: provisionalRoleError };
-  }
-  if (call.table === "user_roles" && call.op === "insert") {
-    return { data: null, error: roleInsertError };
+  if (call.table === "initialize_member" && call.op === "rpc") {
+    return { data: initializeError ? null : NEW_USER_ID, error: initializeError };
   }
   return { data: null, error: null };
 }
@@ -81,10 +71,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, "error").mockImplementation(() => {});
   actor = "accounting";
-  profileUpsertError = null;
-  provisionalRole = { id: PROVISIONAL_ROLE_ID };
-  provisionalRoleError = null;
-  roleInsertError = null;
+  initializeError = null;
   userDb = createSupabaseMock(resolveQuery);
   adminDb = createSupabaseMock(resolveQuery);
 
@@ -110,7 +97,7 @@ afterEach(() => {
 });
 
 describe("addMember", () => {
-  it("lets an accounting manager create a member through the admin client", async () => {
+  it("lets an accounting manager initialize a member through the operator JWT", async () => {
     const result = await addMember(VALID_MEMBER);
 
     expect(result).toMatchObject({
@@ -118,17 +105,29 @@ describe("addMember", () => {
       userId: NEW_USER_ID,
       initialPassword: expect.any(String),
     });
-    expect(profileWrites()).toHaveLength(1);
-    expect(profileWrites()[0].op).toBe("upsert");
-    expect(roleWrites()).toHaveLength(1);
-    expect(roleWrites()[0].payload).toEqual({
-      user_id: NEW_USER_ID,
-      role_id: PROVISIONAL_ROLE_ID,
-    });
-    expect(adminDb.calls).toContainEqual(
-      expect.objectContaining({ table: "roles", op: "select" }),
-    );
-    expect(userDb.calls).toHaveLength(0);
+    expect(userDb.calls).toContainEqual(expect.objectContaining({
+      table: "initialize_member",
+      op: "rpc",
+      payload: {
+        p_user_id: NEW_USER_ID,
+        p_name: VALID_MEMBER.name,
+        p_student_number: VALID_MEMBER.student_number,
+        p_grade: VALID_MEMBER.grade,
+      },
+    }));
+    expect(adminDb.authAdmin.createUser).toHaveBeenCalledWith(expect.objectContaining({
+      app_metadata: expect.objectContaining({
+        audit_member_provisioning: {
+          actor_id: ACTOR_ID,
+          name: VALID_MEMBER.name,
+          student_number: VALID_MEMBER.student_number,
+          grade: VALID_MEMBER.grade,
+        },
+      }),
+    }));
+    expect(profileWrites()).toHaveLength(0);
+    expect(roleWrites()).toHaveLength(0);
+    expect(adminDb.calls).toHaveLength(0);
     expect(adminDb.authAdmin.deleteUser).not.toHaveBeenCalled();
     expect(revalidatePath).toHaveBeenCalledWith("/members/manage");
     expect(revalidatePath).toHaveBeenCalledWith("/members");
@@ -140,9 +139,23 @@ describe("addMember", () => {
     const result = await addMember(VALID_MEMBER);
 
     expect(result).toMatchObject({ success: true, userId: NEW_USER_ID });
-    expect(profileWrites()).toHaveLength(1);
-    expect(roleWrites()).toHaveLength(1);
-    expect(userDb.calls).toHaveLength(0);
+    expect(userDb.calls).toHaveLength(1);
+    expect(userDb.calls[0].table).toBe("initialize_member");
+  });
+
+  it("binds the unsanitized name in protected provisioning metadata", async () => {
+    const member = { ...VALID_MEMBER, name: "新入😀" };
+    await addMember(member);
+
+    expect(adminDb.authAdmin.createUser).toHaveBeenCalledWith(expect.objectContaining({
+      app_metadata: expect.objectContaining({
+        audit_member_provisioning: expect.objectContaining({ name: "新入😀" }),
+      }),
+      user_metadata: expect.objectContaining({ name: "新入[U+1F600]" }),
+    }));
+    expect(userDb.client.rpc).toHaveBeenCalledWith("initialize_member", expect.objectContaining({
+      p_name: "新入😀",
+    }));
   });
 
   it("does not create an Auth user when member management is denied", async () => {
@@ -180,42 +193,48 @@ describe("addMember", () => {
     expect(adminDb.calls).toHaveLength(0);
   });
 
-  it("rolls back the Auth user when profile upsert fails", async () => {
-    profileUpsertError = { message: "profile write failed" };
+  it("rolls back the Auth user when the atomic initialization RPC fails", async () => {
+    initializeError = { code: "23505", message: "profile write failed" };
 
     const result = await addMember(VALID_MEMBER);
 
     expect(result).toEqual({ error: PROFILE_ERROR });
     expect(adminDb.authAdmin.deleteUser).toHaveBeenCalledWith(NEW_USER_ID);
     expect(roleWrites()).toHaveLength(0);
-    expect(userDb.calls).toHaveLength(0);
+    expect(profileWrites()).toHaveLength(0);
+    expect(userDb.calls.filter((call) => call.op === "rpc")).toHaveLength(1);
   });
 
   it("rolls back the Auth user when the provisional role is missing", async () => {
-    provisionalRole = null;
-    provisionalRoleError = { message: "No rows found" };
+    initializeError = { code: "P0002", message: "No matching provisional role" };
 
     const result = await addMember(VALID_MEMBER);
 
     expect(result).toEqual({ error: ROLE_ERROR });
     expect(adminDb.authAdmin.deleteUser).toHaveBeenCalledWith(NEW_USER_ID);
     expect(roleWrites()).toHaveLength(0);
-    expect(userDb.calls).toHaveLength(0);
+    expect(profileWrites()).toHaveLength(0);
+    expect(userDb.calls.filter((call) => call.op === "rpc")).toHaveLength(1);
   });
 
-  it("rolls back the Auth user when provisional role assignment fails", async () => {
-    roleInsertError = { message: "role insert failed" };
+  it("rolls back the Auth user when provisional-role insertion fails inside the RPC", async () => {
+    initializeError = { code: "P0001", message: "provisional role assignment insert failed" };
 
     const result = await addMember(VALID_MEMBER);
 
-    expect(result).toEqual({ error: ROLE_ERROR });
+    expect(result).toEqual({ error: PROFILE_ERROR });
     expect(adminDb.authAdmin.deleteUser).toHaveBeenCalledWith(NEW_USER_ID);
-    expect(roleWrites()).toHaveLength(1);
-    expect(userDb.calls).toHaveLength(0);
+    expect(roleWrites()).toHaveLength(0);
+    expect(profileWrites()).toHaveLength(0);
+    expect(userDb.calls).toContainEqual(expect.objectContaining({
+      table: "initialize_member",
+      op: "rpc",
+      payload: expect.objectContaining({ p_user_id: NEW_USER_ID }),
+    }));
   });
 
   it("returns the profile error and logs a marker when rollback fails", async () => {
-    profileUpsertError = { message: "profile write failed" };
+    initializeError = { code: "23505", message: "profile write failed" };
     adminDb.authAdmin.deleteUser.mockResolvedValue({
       data: {},
       error: { message: "delete failed" },

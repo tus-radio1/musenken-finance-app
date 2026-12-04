@@ -153,7 +153,15 @@ export async function addMember(raw: {
       email,
       password,
       email_confirm: true,
-      app_metadata: passwordFlags,
+      app_metadata: {
+        ...passwordFlags,
+        audit_member_provisioning: {
+          actor_id: auth.userId,
+          name: input.name,
+          student_number: input.student_number,
+          grade: input.grade,
+        },
+      },
       user_metadata: {
         name: sanitizeForGoTrue(input.name),
         student_number: input.student_number,
@@ -174,47 +182,24 @@ export async function addMember(raw: {
 
   const userId = created.user.id;
 
-  // 2) profiles に同期 - permission was checked above; use the service-role client.
-  const { error: profileErr } = await admin.from("profiles").upsert(
+  // 2) The operator JWT performs profile creation and provisional assignment atomically.
+  const { data: initializedUserId, error: initializeError } = await auth.supabase.rpc(
+    "initialize_member",
     {
-      id: userId,
-      name: input.name,
-      student_number: input.student_number,
-      grade: input.grade,
-      updated_at: new Date().toISOString(),
+      p_user_id: userId,
+      p_name: input.name,
+      p_student_number: input.student_number,
+      p_grade: input.grade,
     },
-    { onConflict: "id" },
   );
-  if (profileErr) {
-    console.error("[addMember] Profile upsert error:", profileErr);
+  if (initializeError || initializedUserId !== userId) {
+    console.error("[addMember] Member initialization error:", initializeError);
     await rollbackCreatedUser(admin, userId);
-    return { error: PROFILE_CREATE_ERROR } as const;
-  }
-
-  // 3) 「仮部員」ロールを自動付与 - use the service-role client.
-  const { data: kariRole, error: kariRoleError } = await admin
-    .from("roles")
-    .select("id")
-    .eq("name", ROLE_NAMES_JA.PROVISIONAL_MEMBER)
-    .is("accounting_group_id", null)
-    .single();
-
-  if (!kariRole || kariRoleError) {
-    console.error(
-      "[addMember] Provisional role lookup error:",
-      kariRoleError ?? "No matching role",
-    );
-    await rollbackCreatedUser(admin, userId);
-    return { error: ROLE_ASSIGNMENT_ERROR } as const;
-  }
-
-  const { error: roleAssignErr } = await admin
-    .from("user_roles")
-    .insert({ user_id: userId, role_id: kariRole.id });
-  if (roleAssignErr) {
-    console.error("[addMember] Role assignment error:", roleAssignErr);
-    await rollbackCreatedUser(admin, userId);
-    return { error: ROLE_ASSIGNMENT_ERROR } as const;
+    return {
+      error: initializeError?.code === "P0002"
+        ? ROLE_ASSIGNMENT_ERROR
+        : PROFILE_CREATE_ERROR,
+    } as const;
   }
 
   revalidatePath("/members/manage");
@@ -253,7 +238,8 @@ export async function updateMember(
 
   const admin = createAdminClient();
 
-  // 0) ロール変更の可否を書き込み前に判定する。
+  // 0) Preserve the existing operator-facing role validation. The RPC repeats
+  //    this check under database locks before changing any rows.
   //    非管理者は権限に影響するロール（管理者・会計・部長・副部長・グループロール等）を
   //    付与・解除できない（lib/roles/assignment.ts 参照）。
   const currentRoleIds = await fetchAssignedRoleIds(admin, userId);
@@ -279,29 +265,25 @@ export async function updateMember(
     return { error: "入力データが不正です" } as const;
   }
 
-  // 1) profiles 更新 - service role: profiles の RLS は本人と管理者しか更新できず、
-  //    部長・副部長・会計による更新は 0 行になっていた。権限は上で確認済み。
-  //    1 行更新できなければ Auth・ロールには進まない。
-  const { data: updatedProfiles, error: profileErr } = await admin
-    .from("profiles")
-    .update({
-      name: input.name,
-      student_number: input.student_number,
-      grade: input.grade,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", userId)
-    .is("deleted_at", null)
-    .select("id");
-  if (profileErr) {
-    console.error(profileErr);
-    return { error: "プロフィール更新に失敗しました" } as const;
-  }
-  if (!updatedProfiles || updatedProfiles.length !== 1) {
-    return { error: MEMBER_NOT_FOUND_ERROR } as const;
+  // 1) Commit profile and role changes in a single operator-attributed RPC.
+  const { data: updatedUserId, error: updateError } = await auth.supabase.rpc(
+    "update_member",
+    {
+      p_user_id: userId,
+      p_name: input.name,
+      p_student_number: input.student_number,
+      p_grade: input.grade,
+      p_role_ids: input.role_ids,
+    },
+  );
+  if (updateError || updatedUserId !== userId) {
+    console.error("[updateMember] RPC error:", updateError);
+    if (updateError?.code === "P0002") return { error: MEMBER_NOT_FOUND_ERROR } as const;
+    if (updateError?.code === "42501") return { error: PROTECTED_ROLE_ERROR } as const;
+    return { error: "ロールの更新に失敗しました" } as const;
   }
 
-  // 2) auth user metadata update - requires admin client for auth.admin.*
+  // 2) Auth metadata is a separate system; a failure does not undo the DB commit.
   const { error: authErr } = await admin.auth.admin.updateUserById(userId, {
     user_metadata: {
       name: sanitizeForGoTrue(input.name),
@@ -311,33 +293,9 @@ export async function updateMember(
   });
   if (authErr) {
     console.error("[updateMember] Auth metadata update error:", authErr);
-    return { error: "ユーザー情報の更新に失敗しました" } as const;
-  }
-
-  // 3) ロール同期: 差分のみ削除・追加する（判定済みの割り当て以外には触れない）
-  //    - uses admin client to bypass RLS
-  if (rolePlan.toRemove.length > 0) {
-    const { error: roleDelErr } = await admin
-      .from("user_roles")
-      .delete()
-      .eq("user_id", userId)
-      .in("role_id", rolePlan.toRemove);
-    if (roleDelErr) {
-      console.error("[updateMember] Role deletion error:", roleDelErr);
-      return { error: "ロールの更新に失敗しました" } as const;
-    }
-  }
-
-  if (rolePlan.toAdd.length > 0) {
-    const inserts = rolePlan.toAdd.map((roleId) => ({
-      user_id: userId,
-      role_id: roleId,
-    }));
-    const { error: insertErr } = await admin.from("user_roles").insert(inserts);
-    if (insertErr) {
-      console.error(insertErr);
-      return { error: "ロール更新に失敗しました" } as const;
-    }
+    return {
+      error: "部員情報は保存されましたが、Auth のユーザー情報同期に失敗しました。もう一度同じ内容を保存して同期してください",
+    } as const;
   }
 
   revalidatePath("/members/manage");
@@ -373,11 +331,6 @@ export async function retireMember(userId: string) {
     return { error: PROTECTED_TARGET_ERROR } as const;
   }
 
-  // Writes use the service-role client: profiles / user_roles RLS only lets
-  // admins change other users, so a non-admin manager's writes touched 0 rows.
-  // Permission (and S1) is checked above. Everything is read and validated
-  // before the first write; atomicity of the steps is R6.
-
   // 0) OB・OG ロールと現在のロールを書き込み前に確認する
   const { data: obRole, error: obRoleFetchErr } = await admin
     .from("roles")
@@ -391,50 +344,19 @@ export async function retireMember(userId: string) {
   if (!actorIsAdmin && !isDelegableRole(toRoleAssignment(obRole))) {
     return { error: PROTECTED_ROLE_ERROR } as const;
   }
-  // The snapshot validated above: roles granted after the check are untouched.
-  const currentRoleIds = targetRoles.roleIds;
-
-  // 1) grade を 0 に変更（1 行更新できなければ中止）
-  const { data: updatedProfiles, error: profileErr } = await admin
-    .from("profiles")
-    .update({ grade: 0, updated_at: new Date().toISOString() })
-    .eq("id", userId)
-    .is("deleted_at", null)
-    .select("id");
-  if (profileErr) {
-    console.error(profileErr);
+  // 1) Grade and role changes commit atomically under the operator JWT.
+  const { data: retiredUserId, error: retireError } = await auth.supabase.rpc(
+    "retire_member",
+    { p_user_id: userId },
+  );
+  if (retireError || retiredUserId !== userId) {
+    console.error("[retireMember] RPC error:", retireError);
+    if (retireError?.code === "P0002") return { error: MEMBER_NOT_FOUND_ERROR } as const;
+    if (retireError?.code === "42501") return { error: PROTECTED_ROLE_ERROR } as const;
     return { error: "プロフィール更新に失敗しました" } as const;
   }
-  if (!updatedProfiles || updatedProfiles.length !== 1) {
-    return { error: MEMBER_NOT_FOUND_ERROR } as const;
-  }
 
-  // 2) OB・OG ロールを付与（付与済みなら何もしない）
-  if (!currentRoleIds.includes(obRole.id)) {
-    const { error: obRoleErr } = await admin
-      .from("user_roles")
-      .insert({ user_id: userId, role_id: obRole.id });
-    if (obRoleErr) {
-      console.error("[retireMember] OB role assignment error:", obRoleErr);
-      return { error: "OB・OGロールの付与に失敗しました" } as const;
-    }
-  }
-
-  // 3) 確認済みの旧ロールだけを削除する（確認後に付与されたロールは消さない）
-  const rolesToRemove = currentRoleIds.filter((id) => id !== obRole.id);
-  if (rolesToRemove.length > 0) {
-    const { error: roleDelErr } = await admin
-      .from("user_roles")
-      .delete()
-      .eq("user_id", userId)
-      .in("role_id", rolesToRemove);
-    if (roleDelErr) {
-      console.error("[retireMember] Role deletion error:", roleDelErr);
-      return { error: "ロールの削除に失敗しました" } as const;
-    }
-  }
-
-  // 4) auth metadata update - requires admin client for auth.admin.*
+  // 2) Auth metadata update remains a separate admin API operation.
   const { error: authErr } = await admin.auth.admin.updateUserById(userId, {
     user_metadata: { grade: 0 },
   });

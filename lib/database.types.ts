@@ -348,11 +348,20 @@ isOneToOne: false
 "claim_receipt_cleanup":
 { Args: { "p_owner_id": string,"p_path": string }; Returns: boolean
                            },
+"create_accounting_group":
+{ Args: { "p_amount"?: number,"p_carryover_amount"?: number,"p_fiscal_year"?: number,"p_name": string,"p_type": string }; Returns: string
+                           },
+"create_fiscal_year_budgets":
+{ Args: { "p_budgets": Json,"p_year": number }; Returns: number
+                           },
 "create_transfer":
 { Args: { "p_amount": number,"p_created_by"?: string,"p_date": string,"p_description": string,"p_from_account_id": string,"p_receipt_url"?: string,"p_remarks"?: string,"p_to_account_id": string }; Returns: string
                            },
 "custom_access_token_hook":
 { Args: { "event": Json }; Returns: Json
+                           },
+"delete_group_year_data":
+{ Args: { "p_fiscal_year": number,"p_group_id": string }; Returns: undefined
                            },
 "get_budget_usage":
 { Args: { "p_fiscal_year_id": number }; Returns: {
@@ -361,6 +370,9 @@ isOneToOne: false
                            },
 "has_role":
 { Args: { "role_name": string }; Returns: boolean
+                           },
+"initialize_member":
+{ Args: { "p_grade": number,"p_name": string,"p_student_number": string,"p_user_id": string }; Returns: string
                            },
 "is_accounting_or_admin":
 { Args: Record<PropertyKey, never>; Returns: boolean
@@ -388,11 +400,26 @@ isOneToOne: false
 "receipt_reference_name":
 { Args: { "p_value": string }; Returns: string
                            },
+"retire_member":
+{ Args: { "p_user_id": string }; Returns: string
+                           },
 "soft_delete_member":
 { Args: { "p_user_id": string }; Returns: string
                            },
 "soft_delete_subsidy_item":
 { Args: { "p_id": string }; Returns: string
+                           },
+"toggle_accounting_group_active":
+{ Args: { "p_group_id": string,"p_is_active": boolean }; Returns: string
+                           },
+"update_member":
+{ Args: { "p_grade": number,"p_name": string,"p_role_ids": (string)[],"p_student_number": string,"p_user_id": string }; Returns: string
+                           },
+"update_own_subsidy_item":
+{ Args: { "p_expected_status": Database["public"]['Enums']["subsidy_status"],"p_id": string,"p_patch": Json }; Returns: Json
+                           },
+"upsert_budget":
+{ Args: { "p_amount": number,"p_carryover_amount"?: number,"p_fiscal_year"?: number,"p_group_id": string }; Returns: string
                            }
           }
           Enums: {
