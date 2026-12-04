@@ -91,29 +91,32 @@ export async function updateUserPassword(password: string) {
       new Date(),
     );
     if (
-      latestState.status === "ok" ||
-      latestState.expiresAt !== passwordState.expiresAt
+      latestState.status !== "ok" &&
+      latestState.expiresAt === passwordState.expiresAt
     ) {
-      revalidatePath("/settings");
-      return { success: true };
-    }
-
-    const { error: clearError } = await admin.auth.admin.updateUserById(user.id, {
-      app_metadata: CLEARED_PASSWORD_FLAGS,
-    });
-    if (clearError) {
-      console.error("[updateUserPassword] Flag clear error:", clearError);
-      return { success: false, error: FLAG_CLEAR_FAILED_ERROR };
-    }
-
-    // Cookie のセッション（JWT のクレーム）にも解除後の app_metadata を反映する。
-    // proxy.ts は getUser() の最新値で判定するため、失敗してもリダイレクトは止まる。
-    const { error: refreshError } = await supabase.auth.refreshSession();
-    if (refreshError) {
-      console.error("[updateUserPassword] Session refresh error:", refreshError);
+      const { error: clearError } = await admin.auth.admin.updateUserById(user.id, {
+        app_metadata: CLEARED_PASSWORD_FLAGS,
+      });
+      if (clearError) {
+        console.error("[updateUserPassword] Flag clear error:", clearError);
+        return { success: false, error: FLAG_CLEAR_FAILED_ERROR };
+      }
     }
   }
 
+  // Refresh after every successful password update, including users whose
+  // flags were already cleared. The token hook validates the updated metadata.
+  const { error: refreshError } = await supabase.auth.refreshSession();
+  if (refreshError) {
+    console.error("[updateUserPassword] Session refresh error:", refreshError);
+    const { error: signOutError } = await supabase.auth.signOut();
+    if (signOutError) {
+      console.error("[updateUserPassword] Sign-out after refresh failure:", signOutError);
+    }
+    revalidatePath("/settings");
+    return { success: true, requiresLogin: true };
+  }
+
   revalidatePath("/settings");
-  return { success: true };
+  return { success: true, requiresLogin: false };
 }

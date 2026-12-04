@@ -42,7 +42,11 @@ describe("loginAction rate limits", () => {
   });
 
   it("preserves the generic authentication error", async () => {
-    signIn.mockResolvedValue({ error: { message: "Invalid credentials" } });
+    signIn.mockResolvedValue({ error: {
+      status: 400,
+      code: "invalid_credentials",
+      message: "Invalid login credentials",
+    } });
     expect(await loginAction("9900001", "wrong")).toEqual({ error: "学籍番号またはパスワードが正しくありません" });
   });
 
@@ -59,6 +63,41 @@ describe("loginAction temporary password expiry", () => {
   const signedInWith = (appMetadata: Record<string, unknown>) => ({
     data: { user: { id: "user-1", app_metadata: appMetadata }, session: {} },
     error: null,
+  });
+
+  it("maps the observed custom-token-hook rejection to the expiry message", async () => {
+    signIn.mockResolvedValue({
+      data: { user: null, session: null },
+      error: { status: 403, code: "unknown", message: "temp_password_expired" },
+    });
+
+    expect(await loginAction("9900001", "correct-temporary-password")).toEqual({
+      error: EXPIRED_ERROR,
+    });
+    expect(signOut).not.toHaveBeenCalled();
+  });
+
+  it("maps the hook rejection regardless of the GoTrue error code", async () => {
+    signIn.mockResolvedValue({
+      data: { user: null, session: null },
+      error: { status: 403, code: "hook_error", message: "temp_password_expired" },
+    });
+
+    expect(await loginAction("9900001", "correct-temporary-password")).toEqual({
+      error: EXPIRED_ERROR,
+    });
+  });
+
+  it.each([
+    { status: 400, code: "invalid_credentials", message: "Invalid login credentials" },
+    { status: 403, code: "unknown", message: "another hook error" },
+    { status: 400, code: "unknown", message: "temp_password_expired" },
+  ])("does not expose expiry for unrelated sign-in errors", async (error) => {
+    signIn.mockResolvedValue({ data: { user: null, session: null }, error });
+
+    expect(await loginAction("9900001", "wrong-password")).toEqual({
+      error: "学籍番号またはパスワードが正しくありません",
+    });
   });
 
   it("signs out and rejects an expired temporary password", async () => {
