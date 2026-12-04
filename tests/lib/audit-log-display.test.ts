@@ -72,6 +72,30 @@ describe("audit summaries", () => {
     expect(auditRecordSummary("subsidy_items", { name: "支援金" }, null, "id")).toBe("支援金");
     expect(auditRecordSummary("transactions", null, null, "id")).toBe("id");
   });
+  it("summarizes the exact password reset request marker with its target ID", () => {
+    const targetId = "22222222-2222-4222-8222-222222222222";
+    expect(auditRecordSummary("profiles", null, {
+      event: "password_reset_requested",
+      target_user_id: targetId,
+    }, targetId)).toBe(`パスワードリセット要求 / ${targetId}`);
+    expect(auditRecordSummary("profiles", null, { name: "部員" }, targetId)).toBe("部員");
+  });
+  it("uses the existing fallback for malformed or unrelated request markers", () => {
+    const targetId = "22222222-2222-4222-8222-222222222222";
+    expect(auditRecordSummary("profiles", null, {
+      event: "password_reset_requested",
+      target_user_id: "different-target",
+    }, targetId)).toBe(targetId);
+    expect(auditRecordSummary("profiles", null, {
+      event: "other-event",
+      target_user_id: targetId,
+      name: "部員",
+    }, targetId)).toBe("部員");
+    expect(auditRecordSummary("transactions", null, {
+      event: "password_reset_requested",
+      target_user_id: targetId,
+    }, targetId)).toBe(targetId);
+  });
   it("keeps generic display support for historical profile fields", () => {
     expect(auditChangedFields({ student_number: "1234567" }, { student_number: "7654321" })).toEqual([
       { key: "student_number", before: "1234567", after: "7654321" },

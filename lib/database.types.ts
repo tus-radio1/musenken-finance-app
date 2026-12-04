@@ -339,7 +339,10 @@ isOneToOne: false
                 }
           }
           Functions: {
-            "can_file_into_group":
+            "audit_member_password_reset_request":
+{ Args: { "p_user_id": string }; Returns: string
+                           },
+"can_file_into_group":
 { Args: { "p_group_id": string }; Returns: boolean
                            },
 "can_view_club_ledger":

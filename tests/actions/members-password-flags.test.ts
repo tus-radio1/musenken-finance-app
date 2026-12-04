@@ -12,6 +12,7 @@ const NOW = new Date("2026-12-03T03:00:00.000Z");
 
 let userDb: ReturnType<typeof createSupabaseMock>;
 let adminDb: ReturnType<typeof createSupabaseMock>;
+let passwordAuditError: { message: string } | null;
 
 const { verifyAdmin, verifyManageMembersPermission, resetCheck } = vi.hoisted(() => ({
   verifyAdmin: vi.fn(),
@@ -47,6 +48,9 @@ const { addMember, resetPasswordMember } = await import(
 );
 
 function resolveQuery(call: QueryCall): QueryResult {
+  if (call.table === "audit_member_password_reset_request" && call.op === "rpc") {
+    return { data: "55555555-5555-4555-8555-555555555555", error: passwordAuditError };
+  }
   if (call.table === "initialize_member" && call.op === "rpc") {
     return { data: NEW_USER_ID, error: null };
   }
@@ -62,6 +66,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   userDb = createSupabaseMock(resolveQuery);
   adminDb = createSupabaseMock(resolveQuery);
+  passwordAuditError = null;
   verifyAdmin.mockResolvedValue({ ok: true });
   verifyManageMembersPermission.mockResolvedValue({ ok: true });
   resetCheck.mockResolvedValue({ success: true, remaining: 2, resetAt: NOW.getTime() + 900_000 });
@@ -139,6 +144,31 @@ describe("resetPasswordMember password flags", () => {
         temp_password_expires_at: "2026-12-10T03:00:00.000Z",
       },
     });
+    expect(userDb.client.rpc).toHaveBeenCalledWith(
+      "audit_member_password_reset_request",
+      { p_user_id: TARGET_ID },
+    );
+    expect(userDb.client.rpc.mock.invocationCallOrder[0]).toBeLessThan(
+      adminDb.authAdmin.updateUserById.mock.invocationCallOrder[0],
+    );
+    expect(userDb.calls.filter((call) => call.table === "audit_member_password_reset_request"))
+      .toEqual([expect.objectContaining({ payload: { p_user_id: TARGET_ID } })]);
+  });
+
+  it("fails closed when the request audit RPC fails", async () => {
+    passwordAuditError = { message: "audit unavailable" };
+
+    const result = await resetPasswordMember(TARGET_ID);
+
+    expect(result).toEqual({
+      error: "パスワードリセットの監査記録に失敗しました。時間をおいて再試行してください",
+    });
+    expect(userDb.client.rpc).toHaveBeenCalledTimes(1);
+    expect(userDb.client.rpc).toHaveBeenCalledWith(
+      "audit_member_password_reset_request",
+      { p_user_id: TARGET_ID },
+    );
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
   });
 
   it("does not return a password when the Auth update fails", async () => {
@@ -150,12 +180,14 @@ describe("resetPasswordMember password flags", () => {
     const result = await resetPasswordMember(TARGET_ID);
 
     expect(result).toEqual({ error: "パスワードリセットに失敗しました" });
+    expect(userDb.client.rpc).toHaveBeenCalledTimes(1);
   });
 
   it("refuses to reset the actor's own password (it would revoke the actor's session)", async () => {
     const result = await resetPasswordMember(ACTOR_ID);
 
     expect(result).toEqual({ error: "自分のパスワードは設定画面から変更してください" });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
     expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
   });
 
@@ -165,6 +197,25 @@ describe("resetPasswordMember password flags", () => {
     const result = await resetPasswordMember(TARGET_ID);
 
     expect(result).toEqual({ error: "管理者権限が必要です" });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid target input before auditing or calling Auth", async () => {
+    const result = await resetPasswordMember("not-a-uuid");
+
+    expect(result).toEqual({ error: "入力データが不正です" });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("rejects rate-limited requests before auditing or calling Auth", async () => {
+    resetCheck.mockResolvedValueOnce({ success: false, remaining: 0, resetAt: NOW.getTime() + 60_000 });
+
+    const result = await resetPasswordMember(TARGET_ID);
+
+    expect(result).toHaveProperty("error");
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
     expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
   });
 });
