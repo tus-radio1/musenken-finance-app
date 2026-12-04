@@ -6,6 +6,17 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # typescript-eslint (via eslint-config-next) does not support TS 7 yet;
+      # remove once it does (closed PR #117).
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major"]
+      # Keep the types on the Node runtime major (.nvmrc); bump with Node.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # CLI v3 needs config and deploy changes; tracked in #111.
+      - dependency-name: supabase
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
         update-types:
