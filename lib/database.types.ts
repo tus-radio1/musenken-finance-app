@@ -39,14 +39,14 @@ export type Database = {
                   ]
                 },"audit_logs": {
                   Row: {
-                    "action": string,"changed_at": string,"changed_by": string | null,"id": string,"new_data": Json | null,"old_data": Json | null,"record_id": string,"table_name": string
+                    "action": string,"actor_kind": string,"changed_at": string,"changed_by": string | null,"id": string,"new_data": Json | null,"old_data": Json | null,"operation_id": string | null,"record_id": string,"source": string,"table_name": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "action": string,"changed_at"?: string,"changed_by"?: string | null,"id"?: string,"new_data"?: Json | null,"old_data"?: Json | null,"record_id": string,"table_name": string
+                    "action": string,"actor_kind"?: string,"changed_at"?: string,"changed_by"?: string | null,"id"?: string,"new_data"?: Json | null,"old_data"?: Json | null,"operation_id"?: string | null,"record_id": string,"source"?: string,"table_name": string
                   }
                   Update: {
-                    "action"?: string,"changed_at"?: string,"changed_by"?: string | null,"id"?: string,"new_data"?: Json | null,"old_data"?: Json | null,"record_id"?: string,"table_name"?: string
+                    "action"?: string,"actor_kind"?: string,"changed_at"?: string,"changed_by"?: string | null,"id"?: string,"new_data"?: Json | null,"old_data"?: Json | null,"operation_id"?: string | null,"record_id"?: string,"source"?: string,"table_name"?: string
                   }
                   Relationships: [
                     

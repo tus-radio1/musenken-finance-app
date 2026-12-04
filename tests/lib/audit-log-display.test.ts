@@ -61,9 +61,14 @@ describe("audit summaries", () => {
     expect(auditRecordSummary("transactions", old, null, "id")).toContain("移動");
   });
   it("uses names for members and subsidies, with record ID as fallback", () => {
-    expect(auditRecordSummary("profiles", null, { name: "部員", student_number: "1234567" }, "id")).toBe("部員 / 1234567");
+    expect(auditRecordSummary("profiles", null, { name: "部員", student_number: "1234567" }, "id")).toBe("部員");
     expect(auditRecordSummary("subsidy_items", { name: "支援金" }, null, "id")).toBe("支援金");
     expect(auditRecordSummary("transactions", null, null, "id")).toBe("id");
+  });
+  it("keeps generic display support for historical profile fields", () => {
+    expect(auditChangedFields({ student_number: "1234567" }, { student_number: "7654321" })).toEqual([
+      { key: "student_number", before: "1234567", after: "7654321" },
+    ]);
   });
   it("formats a UTC timestamp in JST across the date boundary", () => {
     expect(formatAuditTimestamp("2026-10-24T15:00:00Z")).toBe("2026/10/25 00:00:00");

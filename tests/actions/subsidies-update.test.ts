@@ -56,7 +56,6 @@ vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
   unstable_cache: (fn: unknown) => fn,
 }));
-vi.mock("@/lib/audit-log", () => ({ logAuditEvent: vi.fn() }));
 vi.mock("@/lib/system-config", () => ({
   getAccountingUserIdSync: vi.fn(() => null),
 }));
@@ -97,7 +96,6 @@ const { updateSubsidyItem } = await import(
 const { updateSubsidyStatus } = await import(
   "@/app/(authenticated)/subsidies/manage/actions"
 );
-const { logAuditEvent } = await import("@/lib/audit-log");
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -121,7 +119,6 @@ type ManageUpdates = Parameters<typeof updateSubsidyItem>[1];
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  vi.mocked(logAuditEvent).mockClear();
   itemStatus = "pending";
   itemOwner = APPLICANT_ID;
   isAccounting = true;
@@ -233,7 +230,7 @@ describe("updateMySubsidyItem", () => {
 // ---------------------------------------------------------------------------
 
 describe("updateSubsidyItem (manage)", () => {
-  it("writes and audits only schema-validated fields", async () => {
+  it("writes only schema-validated fields", async () => {
     const updates = {
       approved_amount: 5000,
       remarks: "ok",
@@ -248,10 +245,6 @@ describe("updateSubsidyItem (manage)", () => {
     expect(updatePayloads(userDb)).toEqual([
       { approved_amount: 5000, remarks: "ok" },
     ]);
-    expect(vi.mocked(logAuditEvent).mock.calls[0][0].newData).toEqual({
-      approved_amount: 5000,
-      remarks: "ok",
-    });
   });
 
   it("rejects callers without accounting or admin role", async () => {

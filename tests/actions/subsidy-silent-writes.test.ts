@@ -65,10 +65,6 @@ vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
   unstable_cache: (fn: unknown) => fn,
 }));
-vi.mock("@/lib/audit-log", () => ({
-  logAuditEvent: vi.fn(async () => undefined),
-  recordAuditEvent: vi.fn(async () => ({ ok: true })),
-}));
 vi.mock("@/lib/system-config", () => ({
   getAccountingUserIdSync: vi.fn(() => null),
 }));
@@ -102,11 +98,9 @@ const { deleteMySubsidyItem } = await import(
 );
 const { updateSubsidyStatus, updateSubsidyItem, deleteSubsidyItem } =
   await import("@/app/(authenticated)/subsidies/manage/actions");
-const { logAuditEvent } = await import("@/lib/audit-log");
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  vi.mocked(logAuditEvent).mockClear();
   actor = "accounting";
   writtenRows = [];
   userDb = createSupabaseMock(resolveQuery);
@@ -123,27 +117,24 @@ describe("0-row subsidy writes", () => {
     expect(result).toHaveProperty("error");
   });
 
-  it("updateSubsidyStatus reports an error and skips the audit", async () => {
+  it("updateSubsidyStatus reports an error when no row was updated", async () => {
     const result = await updateSubsidyStatus(ITEM_ID, "approved");
 
     expect(result).toHaveProperty("error");
-    expect(logAuditEvent).not.toHaveBeenCalled();
   });
 
-  it("updateSubsidyItem reports an error and skips the audit", async () => {
+  it("updateSubsidyItem reports an error when no row was updated", async () => {
     const result = await updateSubsidyItem(ITEM_ID, { name: "Renamed" });
 
     expect(result).toHaveProperty("error");
-    expect(logAuditEvent).not.toHaveBeenCalled();
   });
 
-  it("deleteSubsidyItem reports an error and skips the audit", async () => {
+  it("deleteSubsidyItem reports an error when the RPC returns no row", async () => {
     actor = "admin";
 
     const result = await deleteSubsidyItem(ITEM_ID);
 
     expect(result).toHaveProperty("error");
-    expect(logAuditEvent).not.toHaveBeenCalled();
   });
 });
 
@@ -161,13 +152,13 @@ describe("successful subsidy writes", () => {
     expect(eqValue(del, "status")).toBe("pending");
   });
 
-  it("audits a status update that changed one row", async () => {
+  it("reports success after a status update changes one row", async () => {
     writtenRows = [{ id: ITEM_ID }];
 
     const result = await updateSubsidyStatus(ITEM_ID, "approved");
 
     expect(result).toEqual({ success: true });
-    expect(logAuditEvent).toHaveBeenCalledTimes(1);
+    expect(writesTo(userDb.calls, "subsidy_items")).toHaveLength(1);
   });
 });
 
@@ -185,24 +176,21 @@ describe("updateSubsidyStatus to unexecuted", () => {
         expect.objectContaining({ op: "update", payload: { status: "unexecuted" } }),
       ]);
       expect(userDb.calls.filter((call) => call.table === "transactions")).toHaveLength(0);
-      expect(logAuditEvent).toHaveBeenCalledTimes(1);
     },
   );
 });
 
 describe("accounting soft delete", () => {
-  it("reports RPC failures without auditing", async () => {
+  it("reports RPC failures", async () => {
     userDb = createSupabaseMock(() => ({ error: { message: "db down" } }));
     expect(await deleteSubsidyItem(ITEM_ID)).toEqual({ error: "申請の削除に失敗しました" });
-    expect(logAuditEvent).not.toHaveBeenCalled();
   });
 
-  it.each(["accounting", "admin"] as const)("soft-deletes and audits as %s", async (role) => {
+  it.each(["accounting", "admin"] as const)("soft-deletes as %s", async (role) => {
     actor = role;
     writtenRows = [{ id: ITEM_ID }];
     expect(await deleteSubsidyItem(ITEM_ID)).toEqual({ success: true });
     expect(userDb.client.rpc).toHaveBeenCalledWith("soft_delete_subsidy_item", { p_id: ITEM_ID });
-    expect(logAuditEvent).toHaveBeenCalledTimes(1);
   });
 
   it("denies a member before writing", async () => {
@@ -211,8 +199,7 @@ describe("accounting soft delete", () => {
     expect(userDb.calls).toHaveLength(0);
   });
 
-  it("reports a zero-row accounting soft delete without auditing", async () => {
+  it("reports a zero-row accounting soft delete", async () => {
     expect(await deleteSubsidyItem(ITEM_ID)).toHaveProperty("error");
-    expect(logAuditEvent).not.toHaveBeenCalled();
   });
 });

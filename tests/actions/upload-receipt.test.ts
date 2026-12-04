@@ -140,7 +140,6 @@ vi.mock("@/lib/system-config", () => ({
   getAccountingUserId: async () => "accounting-user",
 }));
 
-vi.mock("@/lib/audit-log", () => ({ logAuditEvent: vi.fn(async () => {}) }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 

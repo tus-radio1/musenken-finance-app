@@ -95,12 +95,16 @@ let actor: Actor;
 let tx: TxRow;
 // Rows the UPDATE / DELETE on transactions reports back (RLS can filter to []).
 let writtenRows: Array<{ id: string }>;
+let transactionUpdateError: string | null;
 
 function resolveQuery(call: QueryCall): QueryResult {
   switch (call.table) {
     case "transactions":
       if (call.op === "select") return { data: tx };
       if (call.op === "update" || call.op === "delete") {
+        if (call.op === "update" && transactionUpdateError) {
+          return { error: { message: transactionUpdateError } };
+        }
         return { data: writtenRows };
       }
       return { error: null };
@@ -144,10 +148,6 @@ vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
   unstable_cache: (fn: unknown) => fn,
 }));
-vi.mock("@/lib/audit-log", () => ({
-  logAuditEvent: vi.fn(async () => undefined),
-  recordAuditEvent: vi.fn(async () => ({ ok: true })),
-}));
 vi.mock("@/lib/system-config", () => ({
   ACCOUNTING_USER_ID_FALLBACK: "00000000-0000-4000-8000-000000000000",
   getAccountingUserId: vi.fn(async () => "00000000-0000-4000-8000-000000000000"),
@@ -185,7 +185,6 @@ const {
   updateTransaction,
   deleteTransaction,
 } = await import("@/app/actions");
-const { logAuditEvent, recordAuditEvent } = await import("@/lib/audit-log");
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -214,10 +213,8 @@ function formValues(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
-  vi.mocked(logAuditEvent).mockClear();
-  vi.mocked(recordAuditEvent).mockClear();
-  vi.mocked(recordAuditEvent).mockResolvedValue({ ok: true });
   actor = "admin";
+  transactionUpdateError = null;
   tx = {
     accounting_group_id: G1,
     created_by: OTHER_USER_ID,
@@ -252,7 +249,6 @@ describe("updateTransactionStatus", () => {
       approval_status: "approved",
       approved_by: ACTOR_ID,
     });
-    expect(logAuditEvent).toHaveBeenCalledTimes(1);
   });
 
   // Bug (item 5, D1): leaders passed the server check and got a false success
@@ -265,19 +261,16 @@ describe("updateTransactionStatus", () => {
 
     expect(result).toHaveProperty("error");
     expect(txWrites("update")).toHaveLength(0);
-    expect(logAuditEvent).not.toHaveBeenCalled();
   });
 
-  // Bug (item 5/6): an UPDATE that touched 0 rows was reported as success and
-  // audited.
-  it("returns an error and skips the audit when no row was updated", async () => {
+  // Bug (item 5/6): an UPDATE that touched 0 rows was reported as success.
+  it("returns an error when no row was updated", async () => {
     writtenRows = [];
 
     const result = await updateTransactionStatus(TX_ID, "approved");
 
     expect(result).toHaveProperty("error");
     expect(result).not.toHaveProperty("success");
-    expect(logAuditEvent).not.toHaveBeenCalled();
   });
 
   it("rejects self-approval by an admin", async () => {
@@ -402,7 +395,6 @@ describe("updateTransaction", () => {
       approved_by: ACTOR_ID,
       rejected_reason: null,
     });
-    expect(recordAuditEvent).not.toHaveBeenCalled();
   });
 
   it("rejects 会計 changing the status of a past fiscal year's row", async () => {
@@ -418,7 +410,7 @@ describe("updateTransaction", () => {
     expect(txWrites("update")).toHaveLength(0);
   });
 
-  it("lets an admin correct the status of their own row and audits it (break-glass)", async () => {
+  it("lets an admin correct the status of their own row", async () => {
     tx = { ...tx, created_by: ACTOR_ID };
 
     const result = await updateTransaction(
@@ -427,60 +419,37 @@ describe("updateTransaction", () => {
     );
 
     expect(result).toEqual({ success: true });
-    expect(recordAuditEvent).toHaveBeenCalledTimes(1);
-    const intent = vi.mocked(recordAuditEvent).mock.calls[0][0];
-    expect(intent).toMatchObject({
-      tableName: "transactions",
-      recordId: TX_ID,
-      changedBy: ACTOR_ID,
-      oldData: { approval_status: "pending", approved_by: null },
-      newData: {
-        approval_status: "approved",
-        approved_by: ACTOR_ID,
-        break_glass: "admin_self_row_correction",
-        phase: "intent",
-      },
-    });
     expect(txWrites("update")).toHaveLength(1);
-    expect(vi.mocked(logAuditEvent).mock.calls[0][0].newData).toMatchObject({
-      break_glass: "admin_self_row_correction",
-    });
   });
 
-  it("aborts the admin self-row correction when the audit row cannot be written", async () => {
+  it("propagates a database error during an admin self-row correction", async () => {
     tx = { ...tx, created_by: ACTOR_ID };
-    vi.mocked(recordAuditEvent).mockResolvedValueOnce({ ok: false });
+    transactionUpdateError = "audit trigger rejected the write";
 
     const result = await updateTransaction(
       TX_ID,
       formValues({ approval_status: "approved" }),
     );
 
-    expect(result).toEqual({
-      error: "監査ログを記録できなかったため、変更を中止しました",
-    });
-    expect(txWrites("update")).toHaveLength(0);
-    expect(logAuditEvent).not.toHaveBeenCalled();
+    expect(result).toEqual({ error: "更新に失敗しました。しばらくしてから再試行してください。" });
+    expect(txWrites("update")).toHaveLength(1);
   });
 
-  it("does not require the break-glass audit for an admin editing another member's row", async () => {
+  it("lets an admin edit another member's row", async () => {
     const result = await updateTransaction(
       TX_ID,
       formValues({ approval_status: "rejected" }),
     );
 
     expect(result).toEqual({ success: true });
-    expect(recordAuditEvent).not.toHaveBeenCalled();
-    expect(logAuditEvent).toHaveBeenCalledTimes(1);
   });
 
-  it("returns an error and skips the audit when no row was updated", async () => {
+  it("returns an error when no row was updated", async () => {
     writtenRows = [];
 
     const result = await updateTransaction(TX_ID, formValues({ description: "x" }));
 
     expect(result).toHaveProperty("error");
-    expect(logAuditEvent).not.toHaveBeenCalled();
   });
 
   it("keeps a member's own non-pending transaction read-only", async () => {
@@ -697,21 +666,18 @@ describe("deleteTransaction", () => {
     tx = { ...tx, created_by: OTHER_USER_ID, approval_status: status };
     expect(await deleteTransaction(TX_ID)).toEqual({ success: true });
     expect(txWrites("delete")).toHaveLength(1);
-    // The DB DELETE trigger owns the atomic audit (covered by pgTAP).
-    expect(logAuditEvent).not.toHaveBeenCalled();
   });
 
   // Bug (item 6): a DELETE that removed 0 rows was reported as success.
-  it("returns an error and skips the audit when no row was deleted", async () => {
+  it("returns an error when no row was deleted", async () => {
     writtenRows = [];
 
     const result = await deleteTransaction(TX_ID);
 
     expect(result).toHaveProperty("error");
-    expect(logAuditEvent).not.toHaveBeenCalled();
   });
 
-  it("deletes an owner's pending transaction with DB-owned auditing", async () => {
+  it("deletes an owner's pending transaction", async () => {
     actor = "member";
     tx = { ...tx, created_by: ACTOR_ID };
 
@@ -719,8 +685,6 @@ describe("deleteTransaction", () => {
 
     expect(result).toEqual({ success: true });
     expect(txWrites("delete")).toHaveLength(1);
-    // The DB DELETE trigger owns the atomic audit (covered by pgTAP).
-    expect(logAuditEvent).not.toHaveBeenCalled();
   });
 });
 
@@ -752,7 +716,6 @@ describe.each(["chair", "viceChair"] as const)("club writes by %s", (clubActor) 
   it("rejects deletion of an own pending club row", async () => {
     expect(await deleteTransaction(TX_ID)).toHaveProperty("error");
     expect(txWrites("delete")).toHaveLength(0);
-    expect(logAuditEvent).not.toHaveBeenCalled();
   });
 
   it.each(["approved", "rejected"] as const)("rejects approval decision %s", async (status) => {
@@ -774,6 +737,5 @@ describe.each(["accounting", "admin"] as const)("individual transfer protection 
     expect(await updateTransactionStatus(TX_ID, "approved")).toHaveProperty("error");
     expect(writesTo(userDb.calls, "transactions")).toHaveLength(0);
     expect(writesTo(adminDb.calls, "transactions")).toHaveLength(0);
-    expect(logAuditEvent).not.toHaveBeenCalled();
   });
 });
