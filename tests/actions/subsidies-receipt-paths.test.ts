@@ -29,6 +29,22 @@ const events: string[] = [];
 
 function resolveQuery(call: QueryCall): QueryResult {
   if (call.table === "fiscal_years") return { data: { year: 2026 } };
+  if (call.table === "update_own_subsidy_item" && call.op === "rpc") {
+    if (failUpdate) return { data: null, error: { code: "23503", message: "update failed" } };
+    const patch = (call.payload as { p_patch: Record<string, unknown> }).p_patch;
+    events.push("update");
+    return {
+      data: {
+        id: ITEM_ID,
+        old_receipt_url: storedReceipt,
+        old_evidence_url: storedEvidence,
+        new_receipt_url: Object.hasOwn(patch, "receipt_url")
+          ? patch.receipt_url : storedReceipt,
+        new_evidence_url: Object.hasOwn(patch, "evidence_url")
+          ? patch.evidence_url : storedEvidence,
+      },
+    };
+  }
   if (call.table !== "subsidy_items") return { error: null };
   if (call.op === "select") {
     return {
@@ -172,6 +188,7 @@ describe("updateMySubsidyItem receipt / evidence paths", () => {
     const result = await updateMySubsidyItem(ITEM_ID, { evidence_url: FOREIGN_PATH });
 
     expect(result).toEqual({ error: PATH_ERROR });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
     expect(updatePayload(adminDb)).toBeUndefined();
     expect(removeReplacedReceipt).not.toHaveBeenCalled();
   });
@@ -182,6 +199,7 @@ describe("updateMySubsidyItem receipt / evidence paths", () => {
     const result = await updateMySubsidyItem(ITEM_ID, { receipt_url: FOREIGN_PATH });
 
     expect(result).toEqual({ error: PATH_ERROR });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
     expect(updatePayload(adminDb)).toBeUndefined();
   });
 

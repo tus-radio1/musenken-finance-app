@@ -1,6 +1,6 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(23);
+SELECT plan(27);
 
 SELECT ok(
   NOT EXISTS (
@@ -97,6 +97,62 @@ SELECT ok(
 SELECT ok(
   pg_catalog.to_regprocedure('public.set_current_fiscal_year(integer)') IS NULL,
   'the public fiscal-year RPC is absent'
+);
+SELECT ok(
+  (SELECT pg_catalog.bool_and(pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.prosecdef)
+   FROM pg_catalog.pg_proc AS p
+   WHERE p.oid IN (
+     'public.initialize_member(uuid,text,text,integer)'::regprocedure,
+     'public.update_member(uuid,text,text,integer,uuid[])'::regprocedure,
+     'public.retire_member(uuid)'::regprocedure,
+     'public.upsert_budget(uuid,integer,integer,integer)'::regprocedure,
+     'public.create_fiscal_year_budgets(integer,jsonb)'::regprocedure,
+     'public.toggle_accounting_group_active(uuid,boolean)'::regprocedure,
+     'public.delete_group_year_data(uuid,integer)'::regprocedure,
+     'public.create_accounting_group(text,text,integer,integer,integer)'::regprocedure,
+     'public.update_own_subsidy_item(uuid,public.subsidy_status,jsonb)'::regprocedure
+   )),
+  'all authenticated mutation RPCs are postgres-owned SECURITY DEFINER functions'
+);
+SELECT ok(
+  (SELECT pg_catalog.bool_and(p.proconfig = ARRAY['search_path=""']::text[])
+   FROM pg_catalog.pg_proc AS p
+   WHERE p.oid IN (
+     'public.initialize_member(uuid,text,text,integer)'::regprocedure,
+     'public.update_member(uuid,text,text,integer,uuid[])'::regprocedure,
+     'public.retire_member(uuid)'::regprocedure,
+     'public.upsert_budget(uuid,integer,integer,integer)'::regprocedure,
+     'public.create_fiscal_year_budgets(integer,jsonb)'::regprocedure,
+     'public.toggle_accounting_group_active(uuid,boolean)'::regprocedure,
+     'public.delete_group_year_data(uuid,integer)'::regprocedure,
+     'public.create_accounting_group(text,text,integer,integer,integer)'::regprocedure,
+     'public.update_own_subsidy_item(uuid,public.subsidy_status,jsonb)'::regprocedure
+   )),
+  'all authenticated mutation RPCs have an empty search_path'
+);
+SELECT ok(
+  (SELECT pg_catalog.bool_and(
+      has_function_privilege('authenticated', p.oid, 'EXECUTE')
+      AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
+      AND NOT has_function_privilege('service_role', p.oid, 'EXECUTE'))
+   FROM pg_catalog.pg_proc AS p
+   WHERE p.oid IN (
+     'public.initialize_member(uuid,text,text,integer)'::regprocedure,
+     'public.update_member(uuid,text,text,integer,uuid[])'::regprocedure,
+     'public.retire_member(uuid)'::regprocedure,
+     'public.upsert_budget(uuid,integer,integer,integer)'::regprocedure,
+     'public.create_fiscal_year_budgets(integer,jsonb)'::regprocedure,
+     'public.toggle_accounting_group_active(uuid,boolean)'::regprocedure,
+     'public.delete_group_year_data(uuid,integer)'::regprocedure,
+     'public.create_accounting_group(text,text,integer,integer,integer)'::regprocedure,
+     'public.update_own_subsidy_item(uuid,public.subsidy_status,jsonb)'::regprocedure
+   )),
+  'mutation RPC execute grants are limited to authenticated'
+);
+SELECT is(
+  (SELECT pg_catalog.pg_get_userbyid(c.relowner) FROM pg_catalog.pg_class AS c
+   WHERE c.oid = 'private.member_initializations'::regclass),
+  'postgres', 'private.member_initializations is owned by postgres'
 );
 SELECT is(
   (SELECT p.proconfig FROM pg_catalog.pg_proc AS p

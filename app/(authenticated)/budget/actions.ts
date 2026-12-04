@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath, updateTag } from "next/cache";
-import { createAdminClient } from "@/utils/supabase/server";
 import {
   upsertBudgetSchema,
   createFiscalYearBudgetsSchema,
@@ -81,46 +80,19 @@ export async function upsertBudget(
   if (!canEditBudget(access, { isCurrent: fy.is_current === true })) {
     return { error: "予算の編集権限がありません" };
   }
-  const fiscalYearId = fy.year;
-
-  // 既存レコード確認
-  const { data: existing, error: existingError } = await auth.supabase
-    .from("budgets")
-    .select("id")
-    .eq("accounting_group_id", accountingGroupId)
-    .eq("fiscal_year_id", fiscalYearId)
-    .limit(1)
-    .maybeSingle();
-
-  if (existingError) {
-    console.error("[upsertBudget] Budget fetch error:", existingError);
-    return { error: "予算の保存に失敗しました" };
-  }
-
-  // createAdminClient needed to bypass RLS for budget writes (no RLS write policy for budgets table)
-  const adminDb = createAdminClient();
-  const res = existing?.id
-    ? await adminDb
-        .from("budgets")
-        .update({ amount, carryover_amount: carryoverAmount ?? 0 })
-        .eq("id", existing.id)
-        .select("id")
-    : await adminDb
-        .from("budgets")
-        .insert({
-          accounting_group_id: accountingGroupId,
-          amount,
-          carryover_amount: carryoverAmount ?? 0,
-          fiscal_year_id: fiscalYearId,
-        })
-        .select("id");
-
-  if (res.error) {
-    console.error("[upsertBudget] DB error:", res.error);
-    return { error: "予算の保存に失敗しました" };
-  }
-  if (!res.data || res.data.length !== 1) {
-    console.error("[upsertBudget] Unexpected row count:", res.data?.length);
+  const { data: budgetId, error: rpcError } = await auth.supabase.rpc(
+    "upsert_budget",
+    {
+      p_group_id: accountingGroupId,
+      p_amount: amount,
+      p_fiscal_year: fy.year,
+      p_carryover_amount: carryoverAmount ?? 0,
+    },
+  );
+  if (rpcError || !budgetId) {
+    console.error("[upsertBudget] RPC error:", rpcError);
+    if (rpcError?.code === "P0002") return { error: "会計年度が未設定です" };
+    if (rpcError?.code === "42501") return { error: "予算の編集権限がありません" };
     return { error: "予算の保存に失敗しました" };
   }
 
@@ -150,48 +122,22 @@ export async function createFiscalYearBudgets(
     return { error: "新規年度を作成する権限がありません" };
   }
 
-  // 年度の重複チェック
-  const { data: existing } = await auth.supabase
-    .from("fiscal_years")
-    .select("year")
-    .eq("year", year)
-    .maybeSingle();
-
-  if (existing) {
-    return { error: `${year}年度は既に存在します` };
-  }
-
-  // 年度作成 - createAdminClient needed to bypass RLS for fiscal_years/budgets writes
-  const adminDb = createAdminClient();
-  const { error: fyError } = await adminDb.from("fiscal_years").insert({
-    year,
-    start_date: `${year}-04-01`,
-    end_date: `${year + 1}-03-31`,
-    is_current: false,
-  });
-
-  if (fyError) {
-    console.error(fyError);
-    return { error: "年度の作成に失敗しました" };
-  }
-
-  // Bulk insert budgets (only those with amount > 0 or carryover > 0)
-  const rows = budgets
-    .filter((b) => b.amount > 0 || (b.carryoverAmount ?? 0) > 0)
-    .map((b) => ({
-      accounting_group_id: b.groupId,
-      amount: b.amount,
-      carryover_amount: b.carryoverAmount ?? 0,
-      fiscal_year_id: year,
-    }));
-
-  if (rows.length > 0) {
-    const { error: budgetError } = await adminDb.from("budgets").insert(rows);
-
-    if (budgetError) {
-      console.error(budgetError);
-      return { error: "予算の保存に失敗しました" };
-    }
+  const { data: createdYear, error: rpcError } = await auth.supabase.rpc(
+    "create_fiscal_year_budgets",
+    {
+      p_year: year,
+      p_budgets: budgets.map((budget) => ({
+        groupId: budget.groupId,
+        amount: budget.amount,
+        carryoverAmount: budget.carryoverAmount ?? 0,
+      })),
+    },
+  );
+  if (rpcError || createdYear !== year) {
+    console.error("[createFiscalYearBudgets] RPC error:", rpcError);
+    if (rpcError?.code === "23505") return { error: `${year}年度は既に存在します` };
+    if (rpcError?.code === "42501") return { error: "新規年度を作成する権限がありません" };
+    return { error: "年度または予算の作成に失敗しました" };
   }
 
   revalidatePath("/budget");
@@ -219,19 +165,14 @@ export async function toggleAccountingGroupActive(
     return { error: "グループの有効/無効を切り替える権限がありません" };
   }
 
-  const adminDb = createAdminClient();
-  const { data: updatedGroups, error: dbError } = await adminDb
-    .from("accounting_groups")
-    .update({ is_active: isActive })
-    .eq("id", groupId)
-    .select("id");
-
-  if (dbError) {
-    console.error("[toggleAccountingGroupActive] DB error:", dbError);
+  const { data: updatedGroupId, error: rpcError } = await authResult.context.supabase.rpc(
+    "toggle_accounting_group_active",
+    { p_group_id: groupId, p_is_active: isActive },
+  );
+  if (rpcError || updatedGroupId !== groupId) {
+    console.error("[toggleAccountingGroupActive] RPC error:", rpcError);
+    if (rpcError?.code === "P0002") return { error: "対象の会計グループが見つかりません" };
     return { error: "グループの状態更新に失敗しました" };
-  }
-  if (!updatedGroups || updatedGroups.length !== 1) {
-    return { error: "対象の会計グループが見つかりません" };
   }
 
   updateTag("accounting_groups");
@@ -263,29 +204,14 @@ export async function deleteGroupYearData(
   const yearError = await checkGroupBudgetYear(authResult.context, access, fiscalYear);
   if (yearError) return { error: yearError };
 
-  const adminDb = createAdminClient();
-
-  // Delete transactions first (referential integrity)
-  const { error: txError } = await adminDb
-    .from("transactions")
-    .delete()
-    .eq("accounting_group_id", groupId)
-    .eq("fiscal_year_id", fiscalYear);
-
-  if (txError) {
-    console.error("[deleteGroupYearData] transactions delete error:", txError);
-    return { error: "出納帳データの削除に失敗しました" };
-  }
-
-  // Delete budget record
-  const { error: budgetError } = await adminDb
-    .from("budgets")
-    .delete()
-    .eq("accounting_group_id", groupId)
-    .eq("fiscal_year_id", fiscalYear);
-
-  if (budgetError) {
-    console.error("[deleteGroupYearData] budgets delete error:", budgetError);
+  const { error: rpcError } = await authResult.context.supabase.rpc(
+    "delete_group_year_data",
+    { p_group_id: groupId, p_fiscal_year: fiscalYear },
+  );
+  if (rpcError) {
+    console.error("[deleteGroupYearData] RPC error:", rpcError);
+    if (rpcError.code === "P0002") return { error: "会計年度が未設定です" };
+    if (rpcError.code === "42501") return { error: "データを削除する権限がありません" };
     return { error: "予算データの削除に失敗しました" };
   }
 
@@ -318,38 +244,27 @@ export async function createAccountingGroup(
     if (yearError) return { error: yearError };
   }
 
-  const adminDb = createAdminClient();
-
-  const { data: newGroup, error: groupError } = await adminDb
-    .from("accounting_groups")
-    .insert({ name, type, is_active: true })
-    .select("id")
-    .single();
-
-  if (groupError) {
-    console.error("[createAccountingGroup] DB error:", groupError);
-    if (groupError.code === "23505") {
+  const { data: groupId, error: rpcError } = await authResult.context.supabase.rpc(
+    "create_accounting_group",
+    {
+      p_name: name,
+      p_type: type,
+      ...(fiscalYear !== undefined ? { p_fiscal_year: fiscalYear } : {}),
+      p_amount: amount ?? 0,
+      p_carryover_amount: carryoverAmount ?? 0,
+    },
+  );
+  if (rpcError || !groupId) {
+    console.error("[createAccountingGroup] RPC error:", rpcError);
+    if (rpcError?.code === "23505") {
       return { error: `「${name}」は既に存在します` };
     }
+    if (rpcError?.code === "P0002") return { error: "会計年度が未設定です" };
+    if (rpcError?.code === "42501") return { error: "会計グループを作成する権限がありません" };
     return { error: "会計グループの作成に失敗しました" };
-  }
-
-  if (fiscalYear !== undefined && newGroup?.id) {
-    const { error: budgetError } = await adminDb.from("budgets").insert({
-      accounting_group_id: newGroup.id,
-      amount: amount ?? 0,
-      carryover_amount: carryoverAmount ?? 0,
-      fiscal_year_id: fiscalYear,
-    });
-    if (budgetError) {
-      console.error("[createAccountingGroup] budget insert error:", budgetError);
-      updateTag("accounting_groups");
-      revalidatePath("/budget");
-      return { success: true, groupId: newGroup.id, error: "グループは作成されましたが、予算の設定に失敗しました" };
-    }
   }
 
   updateTag("accounting_groups");
   revalidatePath("/budget");
-  return { success: true, groupId: newGroup?.id };
+  return { success: true, groupId };
 }

@@ -91,9 +91,17 @@ let assignments: Record<string, string[]>;
 let actor: Actor;
 // Rows a profiles UPDATE reports back (RLS can filter to []).
 let profileUpdateRows: Array<{ id: string }>;
+let updateRpcError: { code: string; message: string } | null;
+let retireRpcError: { code: string; message: string } | null;
 
 function resolveQuery(call: QueryCall): QueryResult {
   if (call.op === "rpc" && call.table === "soft_delete_member") return { data: TARGET_ID };
+  if (call.op === "rpc" && call.table === "update_member") {
+    return { data: updateRpcError ? null : TARGET_ID, error: updateRpcError };
+  }
+  if (call.op === "rpc" && call.table === "retire_member") {
+    return { data: retireRpcError ? null : TARGET_ID, error: retireRpcError };
+  }
   if (call.table === "user_roles" && call.op === "select") {
     const userId = eqValue(call, "user_id") as string;
     return { data: roleRowsFor(assignments[userId] ?? []) };
@@ -156,22 +164,6 @@ const { updateMember, deleteMember, retireMember } = await import(
 
 const BASE_DATA = { name: "Target", student_number: "4623045", grade: 2 };
 
-function insertedRoleIds(): string[] {
-  return writesTo(adminDb.calls, "user_roles")
-    .filter((c) => c.op === "insert")
-    .flatMap((c) =>
-      [c.payload as { role_id: string } | Array<{ role_id: string }>]
-        .flat()
-        .map((r) => r.role_id),
-    );
-}
-
-function deleteCalls(): QueryCall[] {
-  return [...adminDb.calls, ...userDb.calls].filter(
-    (c) => c.table === "user_roles" && c.op === "delete",
-  );
-}
-
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   actor = "manager";
@@ -180,6 +172,8 @@ beforeEach(() => {
     [TARGET_ID]: [PROVISIONAL_ROLE_ID],
   };
   profileUpdateRows = [{ id: TARGET_ID }];
+  updateRpcError = null;
+  retireRpcError = null;
   userDb = createSupabaseMock(resolveQuery);
   adminDb = createSupabaseMock(resolveQuery);
 });
@@ -196,9 +190,8 @@ describe("updateMember role assignment", () => {
     });
 
     expect(result).toEqual({ error: PROTECTED_ROLE_ERROR });
-    expect(insertedRoleIds()).not.toContain(ADMIN_ROLE_ID);
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
     expect(writesTo(adminDb.calls, "user_roles")).toHaveLength(0);
-    expect(writesTo(userDb.calls, "profiles")).toHaveLength(0);
     expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
   });
 
@@ -209,7 +202,7 @@ describe("updateMember role assignment", () => {
     });
 
     expect(result).toEqual({ error: PROTECTED_ROLE_ERROR });
-    expect(writesTo(adminDb.calls, "user_roles")).toHaveLength(0);
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
   });
 
   it("rejects a non-admin manager removing the admin role from an admin", async () => {
@@ -221,7 +214,7 @@ describe("updateMember role assignment", () => {
     });
 
     expect(result).toEqual({ error: PROTECTED_ROLE_ERROR });
-    expect(deleteCalls()).toHaveLength(0);
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
   });
 
   it("lets a non-admin manager edit an admin's other roles without touching the admin role", async () => {
@@ -233,13 +226,10 @@ describe("updateMember role assignment", () => {
     });
 
     expect(result).toEqual({ success: true });
-    const deletes = deleteCalls();
-    expect(deletes).toHaveLength(1);
-    expect(deletes[0].filters).toContainEqual({
-      method: "in",
-      args: ["role_id", [PROVISIONAL_ROLE_ID]],
-    });
-    expect(insertedRoleIds()).toEqual([ALUMNI_ROLE_ID]);
+    expect(userDb.client.rpc).toHaveBeenCalledWith("update_member", expect.objectContaining({
+      p_user_id: TARGET_ID,
+      p_role_ids: [ADMIN_ROLE_ID, ALUMNI_ROLE_ID],
+    }));
   });
 
   it("lets a non-admin manager swap non-admin roles with a diff-based sync", async () => {
@@ -249,14 +239,10 @@ describe("updateMember role assignment", () => {
     });
 
     expect(result).toEqual({ success: true });
-    const deletes = deleteCalls();
-    expect(deletes).toHaveLength(1);
-    expect(eqValue(deletes[0], "user_id")).toBe(TARGET_ID);
-    expect(deletes[0].filters).toContainEqual({
-      method: "in",
-      args: ["role_id", [PROVISIONAL_ROLE_ID]],
-    });
-    expect(insertedRoleIds()).toEqual([ALUMNI_ROLE_ID]);
+    expect(userDb.client.rpc).toHaveBeenCalledWith("update_member", expect.objectContaining({
+      p_user_id: TARGET_ID,
+      p_role_ids: [ALUMNI_ROLE_ID],
+    }));
   });
 
   it("lets a global admin grant the admin role", async () => {
@@ -269,7 +255,9 @@ describe("updateMember role assignment", () => {
     });
 
     expect(result).toEqual({ success: true });
-    expect(insertedRoleIds()).toEqual([ADMIN_ROLE_ID]);
+    expect(userDb.client.rpc).toHaveBeenCalledWith("update_member", expect.objectContaining({
+      p_role_ids: [PROVISIONAL_ROLE_ID, ADMIN_ROLE_ID],
+    }));
   });
 
   it("lets a global admin revoke the admin role", async () => {
@@ -283,10 +271,9 @@ describe("updateMember role assignment", () => {
     });
 
     expect(result).toEqual({ success: true });
-    expect(deleteCalls()[0].filters).toContainEqual({
-      method: "in",
-      args: ["role_id", [ADMIN_ROLE_ID]],
-    });
+    expect(userDb.client.rpc).toHaveBeenCalledWith("update_member", expect.objectContaining({
+      p_role_ids: [PROVISIONAL_ROLE_ID],
+    }));
   });
 
   it.each([
@@ -302,7 +289,7 @@ describe("updateMember role assignment", () => {
     });
 
     expect(result).toEqual({ error: PROTECTED_ROLE_ERROR });
-    expect(writesTo(adminDb.calls, "user_roles")).toHaveLength(0);
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
   });
 
   it("rejects a non-admin manager stripping 会計 from another member", async () => {
@@ -314,7 +301,7 @@ describe("updateMember role assignment", () => {
     });
 
     expect(result).toEqual({ error: PROTECTED_ROLE_ERROR });
-    expect(deleteCalls()).toHaveLength(0);
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
   });
 
   it("lets a global admin assign 会計 and group roles", async () => {
@@ -327,7 +314,9 @@ describe("updateMember role assignment", () => {
     });
 
     expect(result).toEqual({ success: true });
-    expect(insertedRoleIds()).toEqual([ACCOUNTING_ROLE_ID, GROUP_LEADER_ROLE_ID]);
+    expect(userDb.client.rpc).toHaveBeenCalledWith("update_member", expect.objectContaining({
+      p_role_ids: [PROVISIONAL_ROLE_ID, ACCOUNTING_ROLE_ID, GROUP_LEADER_ROLE_ID],
+    }));
   });
 
   it("rejects unknown role ids before writing anything", async () => {
@@ -337,8 +326,8 @@ describe("updateMember role assignment", () => {
     });
 
     expect(result).toEqual({ error: "入力データが不正です" });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
     expect(writesTo(adminDb.calls, "user_roles")).toHaveLength(0);
-    expect(writesTo(userDb.calls, "profiles")).toHaveLength(0);
   });
 
   it("rejects callers without member-management permission", async () => {
@@ -367,7 +356,7 @@ describe("deleteMember / retireMember on admin targets", () => {
 
     expect(result).toEqual({ error: PROTECTED_TARGET_ERROR });
     expect(adminDb.authAdmin.deleteUser).not.toHaveBeenCalled();
-    expect(deleteCalls()).toHaveLength(0);
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
   });
 
   it("blocks a non-admin manager from retiring an admin", async () => {
@@ -376,7 +365,7 @@ describe("deleteMember / retireMember on admin targets", () => {
     const result = await retireMember(TARGET_ID);
 
     expect(result).toEqual({ error: PROTECTED_TARGET_ERROR });
-    expect(deleteCalls()).toHaveLength(0);
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
     expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
   });
 
@@ -417,19 +406,43 @@ describe("deleteMember / retireMember on admin targets", () => {
 describe("member writes by a non-admin manager", () => {
   // Bug (item 6): profiles RLS only allows own row or admin, so the profile
   // update by 部長/副部長/会計 touched 0 rows while Auth and roles changed.
-  it("updateMember writes the profile with the service-role client", async () => {
+  it("updateMember writes profile and role changes through the operator JWT RPC", async () => {
     const result = await updateMember(TARGET_ID, {
       ...BASE_DATA,
       role_ids: [PROVISIONAL_ROLE_ID],
     });
 
     expect(result).toEqual({ success: true });
-    expect(writesTo(userDb.calls, "profiles")).toHaveLength(0);
-    expect(writesTo(adminDb.calls, "profiles")).toHaveLength(1);
+    expect(userDb.client.rpc).toHaveBeenCalledWith("update_member", expect.objectContaining({
+      p_user_id: TARGET_ID,
+      p_name: BASE_DATA.name,
+      p_student_number: BASE_DATA.student_number,
+      p_grade: BASE_DATA.grade,
+    }));
+    expect(writesTo(adminDb.calls, "profiles")).toHaveLength(0);
   });
 
-  it("updateMember stops before Auth and roles when no profile row was updated", async () => {
-    profileUpdateRows = [];
+  it("keeps committed database changes and asks to save again when Auth metadata sync fails", async () => {
+    adminDb.authAdmin.updateUserById.mockResolvedValueOnce({
+      data: {},
+      error: { message: "Auth unavailable" },
+    } as never);
+
+    const result = await updateMember(TARGET_ID, {
+      ...BASE_DATA,
+      role_ids: [PROVISIONAL_ROLE_ID],
+    });
+
+    expect(result).toEqual({
+      error: "部員情報は保存されましたが、Auth のユーザー情報同期に失敗しました。もう一度同じ内容を保存して同期してください",
+    });
+    expect(userDb.client.rpc).toHaveBeenCalledWith("update_member", expect.any(Object));
+    expect(writesTo(adminDb.calls, "profiles")).toHaveLength(0);
+    expect(writesTo(adminDb.calls, "user_roles")).toHaveLength(0);
+  });
+
+  it("updateMember stops before Auth when the RPC finds no live profile", async () => {
+    updateRpcError = { code: "P0002", message: "Member not found" };
 
     const result = await updateMember(TARGET_ID, {
       ...BASE_DATA,
@@ -441,14 +454,13 @@ describe("member writes by a non-admin manager", () => {
     expect(writesTo(adminDb.calls, "user_roles")).toHaveLength(0);
   });
 
-  // Bug (item 6): user_roles RLS is admin-only, so the role delete touched 0 rows.
-  it("retireMember replaces roles with the service-role client", async () => {
+  it("retireMember changes profile and roles through the operator JWT RPC", async () => {
     const result = await retireMember(TARGET_ID);
 
     expect(result).toEqual({ success: true });
-    expect(writesTo(userDb.calls, "user_roles")).toHaveLength(0);
-    expect(writesTo(userDb.calls, "profiles")).toHaveLength(0);
-    expect(insertedRoleIds()).toEqual([ALUMNI_ROLE_ID]);
+    expect(userDb.client.rpc).toHaveBeenCalledWith("retire_member", { p_user_id: TARGET_ID });
+    expect(writesTo(adminDb.calls, "user_roles")).toHaveLength(0);
+    expect(writesTo(adminDb.calls, "profiles")).toHaveLength(0);
   });
 
   it("retireMember does not re-grant OB・OG and removes only the other roles", async () => {
@@ -457,41 +469,19 @@ describe("member writes by a non-admin manager", () => {
     const result = await retireMember(TARGET_ID);
 
     expect(result).toEqual({ success: true });
-    expect(insertedRoleIds()).toEqual([]);
-    const [del] = deleteCalls();
-    expect(del.filters).toContainEqual({ method: "in", args: ["role_id", [PROVISIONAL_ROLE_ID]] });
+    expect(userDb.client.rpc).toHaveBeenCalledWith("retire_member", { p_user_id: TARGET_ID });
   });
 
-  // Review finding: roles were re-read after the S1 check, so a protected role
-  // granted in between was deleted with the service-role client.
-  it("retireMember never removes a role granted after the permission check", async () => {
-    let targetRoleReads = 0;
-    const grantAdminAfterFirstRead = (call: QueryCall): QueryResult => {
-      const result = resolveQuery(call);
-      const isTargetRoleRead =
-        call.table === "user_roles" &&
-        call.op === "select" &&
-        eqValue(call, "user_id") === TARGET_ID;
-      if (isTargetRoleRead && ++targetRoleReads === 1) {
-        assignments[TARGET_ID] = [...assignments[TARGET_ID], ADMIN_ROLE_ID];
-      }
-      return result;
-    };
-    userDb = createSupabaseMock(grantAdminAfterFirstRead);
-    adminDb = createSupabaseMock(grantAdminAfterFirstRead);
-
+  it("retireMember relies on the RPC locked permission check after a concurrent role change", async () => {
+    retireRpcError = { code: "42501", message: "Protected member requires admin" };
     const result = await retireMember(TARGET_ID);
-
-    expect(result).toEqual({ success: true });
-    const removed = deleteCalls().flatMap(
-      (c) => c.filters.find((f) => f.method === "in")?.args[1] as string[],
-    );
-    expect(removed).toEqual([PROVISIONAL_ROLE_ID]);
-    expect(removed).not.toContain(ADMIN_ROLE_ID);
+    expect(result).toEqual({ error: PROTECTED_ROLE_ERROR });
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+    expect(userDb.client.rpc).toHaveBeenCalledWith("retire_member", { p_user_id: TARGET_ID });
   });
 
-  it("retireMember stops before any write when no profile row was updated", async () => {
-    profileUpdateRows = [];
+  it("retireMember stops before Auth when the RPC finds no live profile", async () => {
+    retireRpcError = { code: "P0002", message: "Member not found" };
 
     const result = await retireMember(TARGET_ID);
 
