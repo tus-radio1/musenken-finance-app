@@ -122,7 +122,10 @@ describe("per-render auth snapshots", () => {
 
 
 describe("server sidebar data", () => {
-  function sidebarClient(failingTable?: string) {
+  function sidebarClient(
+    failingTable?: string,
+    appMetadata: Record<string, unknown> = {},
+  ) {
     const mock = createSupabaseMock((call) => {
       if (call.table === failingTable) return { error: new Error("lookup failed") };
       if (call.table === "profiles") return { data: { name: "Member" } };
@@ -131,7 +134,9 @@ describe("server sidebar data", () => {
       ] };
       return { data: [{ id: "pending-id", name: "Pending", status: "pending" }] };
     });
-    const getUser = vi.fn().mockResolvedValue({ data: { user: { id: "user-a", user_metadata: {} } } });
+    const getUser = vi.fn().mockResolvedValue({
+      data: { user: { id: "user-a", user_metadata: {}, app_metadata: appMetadata } },
+    });
     vi.mocked(createClient).mockResolvedValue({
       ...mock.client, auth: { ...mock.client.auth, getUser },
     } as unknown as Awaited<ReturnType<typeof createClient>>);
@@ -155,5 +160,19 @@ describe("server sidebar data", () => {
   it.each(["profiles", "subsidy_items"])("propagates %s errors", async (table) => {
     sidebarClient(table);
     await expect(getSidebarData()).rejects.toThrow("lookup failed");
+  });
+
+  it("does not read profile, roles, or subsidies for a password-change user", async () => {
+    const { calls } = sidebarClient(undefined, {
+      must_change_password: true,
+      temp_password_expires_at: "2999-01-01T00:00:00.000Z",
+    });
+
+    const [data, profile] = await Promise.all([getSidebarData(), getCurrentProfile()]);
+
+    expect(data.pendingSubsidies).toEqual([]);
+    expect(data.userProfile?.full_name).toBe("");
+    expect(profile).toBeNull();
+    expect(calls).toEqual([]);
   });
 });

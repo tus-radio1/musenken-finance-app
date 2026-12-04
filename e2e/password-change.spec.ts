@@ -1,6 +1,6 @@
 import { randomBytes, randomInt } from "node:crypto";
 import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
-import { authPath, localAdmin, uniqueDescription } from "./support";
+import { authPath, localAdmin, localAnon, setupMetadata, uniqueDescription } from "./support";
 
 const EXPIRED_MESSAGE =
   "初期パスワードの有効期限が切れています。部員管理の権限者にパスワードの再発行を依頼してください。";
@@ -64,6 +64,24 @@ test("a flagged member is confined to /settings until the password is changed", 
     await login(page, member.studentNumber, member.password);
     await expect(page).toHaveURL("/settings");
     await expect(page.getByText("パスワードの変更が必要です", { exact: true })).toBeVisible();
+
+    // Use an independent anon-key client to prove the issued JWT cannot read
+    // protected tables or bypass the gate through a SECURITY DEFINER RPC.
+    const direct = localAnon();
+    const { error: directSignInError } = await direct.auth.signInWithPassword({
+      email: `${member.studentNumber}@ed.tus.ac.jp`,
+      password: member.password,
+    });
+    if (directSignInError) throw directSignInError;
+    const profileResult = await direct.from("profiles").select("id").eq("id", member.userId);
+    expect(profileResult.error).toBeNull();
+    expect(profileResult.data).toEqual([]);
+    const metadata = await setupMetadata();
+    const budgetUsage = await direct.rpc("get_budget_usage", {
+      p_fiscal_year_id: metadata.fiscalYear,
+    });
+    expect(budgetUsage.error?.code).toBe("42501");
+    expect(budgetUsage.error?.message).toBe("Password change required");
 
     await page.goto("/applications");
     await expect(page).toHaveURL("/settings");

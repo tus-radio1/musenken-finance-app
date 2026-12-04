@@ -50,6 +50,14 @@ export async function loginAction(studentNumber: string, password: string) {
   });
 
   if (error) {
+    if (
+      // The custom access token hook rejects expired temporary passwords with
+      // this message; GoTrue's error code for hook errors is not stable.
+      error.status === 403 &&
+      error.message === "temp_password_expired"
+    ) {
+      return { error: TEMP_PASSWORD_EXPIRED_ERROR };
+    }
     return { error: "学籍番号またはパスワードが正しくありません" };
   }
 

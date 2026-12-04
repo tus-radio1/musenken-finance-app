@@ -82,9 +82,18 @@ export function SettingsClient({
     setIsUpdating(false);
 
     if (result.success) {
-      toast.success("パスワードを更新しました");
+      toast.success(
+        result.requiresLogin
+          ? "パスワードを更新しました。新しいパスワードでログインし直してください。"
+          : "パスワードを更新しました",
+      );
       setPassword("");
       setConfirmPassword("");
+      if (result.requiresLogin) {
+        router.push("/login");
+        router.refresh();
+        return;
+      }
       // 変更強制が解除されたので、他の画面へ移動できるようにする
       if (passwordChangeRequired) {
         router.push("/");
