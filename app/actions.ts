@@ -44,10 +44,12 @@ import {
   canFileTransactionInGroup,
   canReassignTransactionPeople,
   canSetApprovalFieldsDirectly,
+  canChangeTransactionWallet,
   checkTransactionApproval,
   isAdmin,
   isAdminOrAccounting,
   isTier7,
+  canSelectTransactionWallet,
   isClubGroup,
   type ApprovalDenialReason,
 } from "@/lib/roles/permissions";
@@ -140,6 +142,41 @@ async function checkExistingClubWrite(
     return { ok: false, error: "部全体取引を変更する権限がありません" };
   }
   return { ok: true };
+}
+
+async function getDefaultCashWalletId(
+  supabase: SupabaseServerClient,
+): Promise<{ id: string | null; error: boolean }> {
+  const { data, error } = await supabase
+    .from("financial_accounts")
+    .select("id")
+    .eq("type", "cash")
+    .eq("is_active", true)
+    .order("display_order", { ascending: true })
+    .order("id", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    console.error("[getDefaultCashWalletId] Fetch error:", error);
+    return { id: null, error: true };
+  }
+  return { id: data?.id ?? null, error: false };
+}
+
+async function isActiveWallet(
+  supabase: SupabaseServerClient,
+  walletId: string,
+): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("financial_accounts")
+    .select("id, is_active")
+    .eq("id", walletId)
+    .maybeSingle();
+  if (error) {
+    console.error("[isActiveWallet] Fetch error:", error);
+    return false;
+  }
+  return data?.is_active === true;
 }
 
 export async function signOut() {
@@ -275,28 +312,43 @@ async function persistTransaction(
     return { error: "会計年度の取得に失敗しました" };
   }
 
-  // Resolve financial account. The expense application screen (経費申請) has no
-  // wallet selector, so financial_account_id arrives empty. Fall back to the
-  // default cash account (金庫), matching the backfill convention.
-  let financialAccountId = parsedValues.financial_account_id;
-  if (!financialAccountId) {
-    const { data: defaultAccount, error: accountError } = await auth.supabase
-      .from("financial_accounts")
-      .select("id")
-      .eq("type", "cash")
-      .eq("is_active", true)
-      .order("display_order", { ascending: true })
-      .limit(1)
-      .maybeSingle();
+  const requestedWalletId = parsedValues.financial_account_id || undefined;
+  const maySelectWallet = canSelectTransactionWallet(authResult.access);
+  const needsDefaultWallet =
+    !requestedWalletId || !maySelectWallet || !isAdmin(authResult.access);
+  const defaultWallet = needsDefaultWallet
+    ? await getDefaultCashWalletId(auth.supabase)
+    : { id: null, error: false };
+  if (
+    (defaultWallet.error && !isAdmin(authResult.access)) ||
+    ((!requestedWalletId || !maySelectWallet) && !defaultWallet.id)
+  ) {
+    return { error: "財布の取得に失敗しました" };
+  }
+  if (
+    !maySelectWallet &&
+    requestedWalletId &&
+    requestedWalletId !== defaultWallet.id
+  ) {
+    return { error: "財布を選択する権限がありません" };
+  }
 
-    if (accountError || !defaultAccount) {
-      console.error(
-        "[createTransaction] Default financial account fetch error:",
-        accountError,
-      );
-      return { error: "財布の取得に失敗しました" };
+  const financialAccountId = requestedWalletId ?? defaultWallet.id;
+  if (!financialAccountId) return { error: "財布の取得に失敗しました" };
+  if (!(await isActiveWallet(auth.supabase, financialAccountId))) {
+    return { error: "有効な財布を選択してください" };
+  }
+
+  if (
+    requestedWalletId &&
+    requestedWalletId !== defaultWallet.id &&
+    !isAdmin(authResult.access)
+  ) {
+    if (!fy?.year) return { error: "会計年度を確認できないため財布を変更できません" };
+    const isCurrent = await isCurrentFiscalYear(auth.supabase, fy.year);
+    if (isCurrent !== true) {
+      return { error: "過年度の財布を選択できるのは管理者のみです" };
     }
-    financialAccountId = defaultAccount.id;
   }
 
   const finalAmount =
@@ -382,12 +434,14 @@ export async function updateTransactionStatus(
   transactionId: string,
   status: "approved" | "rejected",
   reason?: string,
+  financialAccountId?: string,
 ) {
   // Validate inputs
   const validation = updateTransactionStatusSchema.safeParse({
     transactionId,
     status,
     reason,
+    financialAccountId,
   });
   if (!validation.success) {
     return { error: "入力データが不正です" };
@@ -402,7 +456,7 @@ export async function updateTransactionStatus(
   const { data: transaction, error: txFetchError } = await auth.supabase
     .from("transactions")
     .select(
-      "transaction_kind, accounting_group_id, created_by, approval_status, approved_by, approved_at, rejected_reason, fiscal_year_id",
+      "transaction_kind, accounting_group_id, created_by, approval_status, approved_by, approved_at, rejected_reason, fiscal_year_id, financial_account_id",
     )
     .eq("id", transactionId)
     .is("deleted_at", null)
@@ -431,12 +485,30 @@ export async function updateTransactionStatus(
     return { error: APPROVAL_DENIED_ERRORS[approval.reason] };
   }
 
-  const newStatusData = approvalFieldsForDecision(
+  if (validation.data.status === "rejected" && validation.data.financialAccountId) {
+    return { error: "却下時に財布は変更できません" };
+  }
+
+  const targetWalletId =
+    validation.data.financialAccountId ?? transaction.financial_account_id;
+  if (
+    validation.data.status === "approved" &&
+    (!targetWalletId || !(await isActiveWallet(auth.supabase, targetWalletId)))
+  ) {
+    return { error: "有効な財布を選択してから承認してください" };
+  }
+
+  const newStatusData: TablesUpdate<"transactions"> = {
+    ...approvalFieldsForDecision(
     validation.data.status,
     auth.profileId,
     new Date().toISOString(),
     validation.data.reason,
-  );
+    ),
+    ...(validation.data.status === "approved" && {
+      financial_account_id: targetWalletId,
+    }),
+  };
 
   // Conditional write: only a still-pending row with the creator and fiscal
   // year read above is decided. A concurrent decision (or RLS) leaves 0 rows.
@@ -454,6 +526,10 @@ export async function updateTransactionStatus(
     transaction.fiscal_year_id === null
       ? updateQuery.is("fiscal_year_id", null)
       : updateQuery.eq("fiscal_year_id", transaction.fiscal_year_id);
+  updateQuery =
+    transaction.financial_account_id === null
+      ? updateQuery.is("financial_account_id", null)
+      : updateQuery.eq("financial_account_id", transaction.financial_account_id);
 
   const { data: updatedRows, error: updateError } =
     await updateQuery.select("id");
@@ -467,6 +543,7 @@ export async function updateTransactionStatus(
   }
 
   revalidatePath("/ledger");
+  revalidatePath("/applications");
   return { success: true };
 }
 
@@ -500,7 +577,7 @@ export async function updateTransaction(
   const { data: transaction, error: txFetchError } = await auth.supabase
     .from("transactions")
     .select(
-      "transaction_kind, accounting_group_id, created_by, approval_status, approved_by, approved_at, rejected_reason, amount, receipt_url, fiscal_year_id",
+      "transaction_kind, accounting_group_id, created_by, approval_status, approved_by, approved_at, rejected_reason, amount, receipt_url, fiscal_year_id, financial_account_id",
     )
     .eq("id", id)
     .is("deleted_at", null)
@@ -509,6 +586,15 @@ export async function updateTransaction(
   if (txFetchError || !transaction) {
     console.error("[updateTransaction] Fetch error:", txFetchError);
     return { error: "対象のデータが見つかりません" };
+  }
+
+  const requestedWalletId = values.financial_account_id || undefined;
+  const walletChanged =
+    requestedWalletId !== undefined &&
+    requestedWalletId !== transaction.financial_account_id;
+  const maySelectWallet = canSelectTransactionWallet(access);
+  if (!maySelectWallet && walletChanged) {
+    return { error: "財布を変更する権限がありません" };
   }
 
   const clubWrite = await checkExistingClubWrite(
@@ -554,7 +640,7 @@ export async function updateTransaction(
   }
 
   const updateDate = formatDateForDatabase(values.date);
-  const { data: fy } = await auth.supabase
+  const { data: fy, error: fyError } = await auth.supabase
     .from("fiscal_years")
     .select("year")
     .lte("start_date", updateDate)
@@ -582,6 +668,24 @@ export async function updateTransaction(
     }
   }
 
+  if (walletChanged) {
+    if (fyError || fy?.year === undefined) {
+      return { error: "会計年度を確認できないため財布を変更できません" };
+    }
+    const fiscalYears = {
+      storedIsCurrent:
+        (await isCurrentFiscalYear(auth.supabase, transaction.fiscal_year_id)) ===
+        true,
+      newIsCurrent: (await isCurrentFiscalYear(auth.supabase, fy.year)) === true,
+    };
+    if (!canChangeTransactionWallet(access, fiscalYears)) {
+      return { error: "過年度の財布を変更できるのは管理者のみです" };
+    }
+    if (!(await isActiveWallet(auth.supabase, requestedWalletId))) {
+      return { error: "有効な財布を選択してください" };
+    }
+  }
+
   const effectiveType = values.type;
   const finalAmount =
     effectiveType === "expense"
@@ -594,7 +698,6 @@ export async function updateTransaction(
     fiscal_year_id: newFiscalYearId,
     date: formatDateForDatabase(values.date),
     accounting_group_id: values.accounting_group_id,
-    financial_account_id: values.financial_account_id,
     transaction_kind: effectiveType === "expense" ? "expense" : "income",
     ...(values.receipt_url !== undefined && { receipt_url: values.receipt_url }),
     ...(values.remarks !== undefined && { remarks: values.remarks }),
@@ -664,8 +767,28 @@ export async function updateTransaction(
     };
   }
 
+  if (
+    isStatusChanged &&
+    requestedStatus === "rejected" &&
+    walletChanged
+  ) {
+    return { error: "却下時に財布は変更できません" };
+  }
+
+  if (isStatusChanged && requestedStatus === "approved") {
+    const effectiveWalletId = walletChanged
+      ? requestedWalletId
+      : transaction.financial_account_id;
+    if (!effectiveWalletId || !(await isActiveWallet(auth.supabase, effectiveWalletId))) {
+      return { error: "有効な財布を選択してから承認してください" };
+    }
+  }
+
   const updates: TablesUpdate<"transactions"> = {
     ...contentUpdates,
+    ...(walletChanged && requestedWalletId && {
+      financial_account_id: requestedWalletId,
+    }),
     ...(canReassign &&
       newCreatedBy !== transaction.created_by && { created_by: newCreatedBy }),
     ...approvalUpdates,
@@ -701,6 +824,10 @@ export async function updateTransaction(
     transaction.fiscal_year_id === null
       ? updateQuery.is("fiscal_year_id", null)
       : updateQuery.eq("fiscal_year_id", transaction.fiscal_year_id);
+  updateQuery =
+    transaction.financial_account_id === null
+      ? updateQuery.is("financial_account_id", null)
+      : updateQuery.eq("financial_account_id", transaction.financial_account_id);
 
   const { data: updatedRows, error: updateError } =
     await updateQuery.select("id");

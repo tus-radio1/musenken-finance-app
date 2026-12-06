@@ -24,6 +24,7 @@ export const updateTransactionStatusSchema = z.object({
   transactionId: uuidSchema,
   status: z.enum(["approved", "rejected"]),
   reason: z.string().optional(),
+  financialAccountId: uuidSchema.optional(),
 });
 
 /** deleteTransaction */
@@ -35,7 +36,7 @@ export const deleteTransactionSchema = z.object({
 export const updateTransactionReferencesSchema = z.object({
   id: uuidSchema,
   accountingGroupId: uuidSchema,
-  financialAccountId: uuidSchema,
+  financialAccountId: z.union([uuidSchema, z.literal("")]).optional(),
 });
 
 /** setGlobalAdmin */

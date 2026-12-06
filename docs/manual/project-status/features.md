@@ -59,7 +59,8 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 支援金申請 一覧・新規・編集・削除 | `app/(authenticated)/subsidies/page.tsx`、`components/subsidy-form.tsx`、`components/subsidy-items-table.tsx`、`components/subsidy/items-edit-dialog.tsx`、`app/(authenticated)/subsidies/actions.ts` | 一部 | 新規申請時は「根拠書類」（見積書等）のアップロードが必須。仕様 C3 の「領収書（必須）」とは異なり、領収書は承認後に提出する流れ（`subsidies/actions.ts:9`）。実装が新しく、仕様書が古い可能性が高い |
 | 支援金管理（ステータス変更・詳細編集・削除） | `app/(authenticated)/subsidies/manage/*` | 完了 | admin / 会計のみ（`subsidies/manage/actions.ts:21`）。過年度は admin 以外は読み取り専用（`subsidies/manage/page.tsx:53`） |
 | 出納帳（班別） | `app/(authenticated)/ledger/page.tsx`、`app/(authenticated)/ledger/actions.ts`、`components/ledger-view.tsx`、`components/ledger/*`、`lib/ledger.ts` | 完了 | 支援金を仮想行として統合。グループ閲覧制限はサーバー側で判定（`ledger/actions.ts:64-76`）。Realtime 購読あり（`components/ledger-view.tsx:212-227`） |
-| 部全体会計・財布別残高 | `supabase/migrations/20260612120000_add_club_wide_ledger.sql`、`components/ledger/club-ledger-summary.tsx`、`lib/auth/permissions.ts`（`canViewClubLedger`） | 一部 | 閲覧・集計・財布フィルタは実装済み。財布マスタ（`financial_accounts`）の管理 UI はユーザー判断で延期（2026-10-25） |
+| 部全体会計・財布別残高 | `supabase/migrations/20260612120000_add_club_wide_ledger.sql`、`components/ledger/club-ledger-summary.tsx`、`lib/auth/permissions.ts`（`canViewClubLedger`） | 一部 | 閲覧・既存の集計・財布フィルタは実装済み。残高の対象範囲・定義は Issue #67 で検討中（累積残高とは未確定）。財布マスタ（`financial_accounts`）の管理 UI は Issue #81 の対象 |
+| 取引財布の選択・訂正（#94） | `app/actions.ts`、`components/transaction-form.tsx`、`components/approval-actions.tsx`、`supabase/migrations/20261206140000_issue94_wallet_selection.sql` | 完了 | 会計・管理者が登録・編集・承認時に有効な財布を選択。申請者編集では既存値を保持し、無効財布は新規割当・承認に使えない。残高定義（#67）と財布マスタ UI（#81）は別 Issue |
 | 資金移動（金庫 ⇔ 銀行） | `components/transfer-form.tsx`、`components/ledger-view.tsx`、RPC `create_transfer` | 完了 | 2026-10-25：部全体出納帳に会計・admin のみ表示。両行を作成時に承認し、承認者・承認日時・登録履歴を一括保存。片側の編集・削除は不可 |
 | 部員情報 | `app/(authenticated)/members/page.tsx`、`components/members-table.tsx` | 完了 | |
 | 部員管理（追加・編集・退部・削除・PW リセット） | `app/(authenticated)/members/manage/*` | 完了 | 会計・部長・副部長・admin。追加時に「仮部員」ロールを自動付与（`members/manage/actions.ts:111`） |
@@ -126,6 +127,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 2026-06-23 | #34 | 部員追加でメール重複時のエラーメッセージ改善 |
 | 2026-06-15 | #33 | 経費申請で財布未選択時にデフォルト財布を補完 |
 | 2026-06-14 | #32 | 部全体会計・財布別記録機能の追加 |
+| 2026-12-06 | #94 | 登録・編集・承認時の取引財布選択と DB 保護 |
 | 2026-06-11 | #31 | 大規模リファクタリング（認可の共通化、部品分割など） |
 | 2026-05 | #26〜#30 | 会計管理画面の機能追加、役職フィルター、ユーザー名の Unicode 対応、ロール同期の修正 |
 | 2026-04 | #24, #25 | 支援金申請の編集項目追加、使用時期、繰入金・収入対応 |

@@ -1,6 +1,10 @@
 "use client";
 
-import { canEditTransaction, canDeleteTransaction } from "@/lib/roles/permissions";
+import {
+  canEditTransaction,
+  canDeleteTransaction,
+  canSelectTransactionWallet,
+} from "@/lib/roles/permissions";
 import type { RoleAccessContext } from "@/lib/roles/types";
 
 import { useState, useMemo } from "react";
@@ -51,6 +55,8 @@ type Transaction = {
   transaction_kind?: string | null;
   accounting_group_id?: string;
   financial_account_id: string;
+  financial_account_name?: string | null;
+  financial_account_is_active?: boolean | null;
   accounting_group_name: string;
   receipt_url: string | null;
   receipt_public_url: string | null;
@@ -66,11 +72,17 @@ export function ApplicationsTable({
   accountingGroups = [],
   access,
   actorId,
+  financialAccounts,
+  defaultFinancialAccountId,
+  financialAccountLoadError = false,
 }: {
   transactions: Transaction[];
   accountingGroups?: { id: string; name: string }[];
   access: RoleAccessContext;
   actorId: string;
+  financialAccounts?: { id: string; name: string; type: string; is_active: boolean | null; display_order: number | null }[];
+  defaultFinancialAccountId?: string;
+  financialAccountLoadError?: boolean;
 }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -79,6 +91,7 @@ export function ApplicationsTable({
   const [sortKey, setSortKey] = useState<SortKey>("date");
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
   const [openCards, setOpenCards] = useState<Set<string>>(new Set());
+  const canSelectWallet = canSelectTransactionWallet(access);
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -327,6 +340,10 @@ export function ApplicationsTable({
                               categories={accountingGroups}
                               canEdit={canEdit}
                               canDelete={canDelete}
+                              financialAccounts={financialAccounts}
+                              defaultFinancialAccountId={defaultFinancialAccountId}
+                              canSelectFinancialAccount={canSelectWallet}
+                              financialAccountLoadError={financialAccountLoadError}
                             />
                           )}
                         </TableCell>
@@ -456,6 +473,10 @@ export function ApplicationsTable({
                             categories={accountingGroups}
                             canEdit={canEdit}
                             canDelete={canDelete}
+                            financialAccounts={financialAccounts}
+                            defaultFinancialAccountId={defaultFinancialAccountId}
+                            canSelectFinancialAccount={canSelectWallet}
+                            financialAccountLoadError={financialAccountLoadError}
                           />
                         </div>
                       )}

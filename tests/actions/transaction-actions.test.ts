@@ -16,6 +16,9 @@ const ACTOR_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_USER_ID = "22222222-2222-4222-8222-222222222222";
 const TX_ID = "33333333-3333-4333-8333-333333333333";
 const FINANCIAL_ACCOUNT_ID = "44444444-4444-4444-8444-444444444444";
+const BANK_ACCOUNT_ID = "55555555-5555-4555-8555-555555555555";
+const INACTIVE_ACCOUNT_ID = "66666666-6666-4666-8666-666666666666";
+const UNKNOWN_ACCOUNT_ID = "77777777-7777-4777-8777-777777777777";
 
 // G1 / G2 are restricted (type "leader") groups, OPEN is visible to everyone,
 // CLUB is the club-wide ledger.
@@ -92,6 +95,7 @@ type TxRow = {
   receipt_url: string | null;
   description: string;
   fiscal_year_id: number | null;
+  financial_account_id: string;
 };
 
 let actor: Actor;
@@ -131,8 +135,17 @@ function resolveQuery(call: QueryCall): QueryResult {
       }
       return { data: { year: CURRENT_FY, is_current: true } };
     }
-    case "financial_accounts":
+    case "financial_accounts": {
+      const id = eqValue(call, "id") as string | undefined;
+      if (id) {
+        if (id === INACTIVE_ACCOUNT_ID) return { data: { id, is_active: false } };
+        if (id === FINANCIAL_ACCOUNT_ID || id === BANK_ACCOUNT_ID) {
+          return { data: { id, is_active: true } };
+        }
+        return { data: null };
+      }
       return { data: { id: FINANCIAL_ACCOUNT_ID } };
+    }
     default:
       return { error: null };
   }
@@ -232,6 +245,7 @@ beforeEach(() => {
     receipt_url: null,
     description: "Original",
     fiscal_year_id: CURRENT_FY,
+    financial_account_id: FINANCIAL_ACCOUNT_ID,
   };
   writtenRows = [{ id: TX_ID }];
   userDb = createSupabaseMock(resolveQuery);
@@ -332,6 +346,44 @@ describe("updateTransactionStatus", () => {
     });
   });
 
+  it("saves an approved wallet correction in the same update as status", async () => {
+    const result = await updateTransactionStatus(TX_ID, "approved", undefined, BANK_ACCOUNT_ID);
+
+    expect(result).toEqual({ success: true });
+    expect(txWrites("update")).toHaveLength(1);
+    expect(txWrites("update")[0].payload).toMatchObject({
+      approval_status: "approved",
+      financial_account_id: BANK_ACCOUNT_ID,
+    });
+    expect(eqValue(txWrites("update")[0], "financial_account_id")).toBe(FINANCIAL_ACCOUNT_ID);
+  });
+
+  it("legacy approval retains the active stored wallet", async () => {
+    expect(await updateTransactionStatus(TX_ID, "approved")).toEqual({ success: true });
+    expect(txWrites("update")[0].payload).toMatchObject({
+      approval_status: "approved",
+      financial_account_id: FINANCIAL_ACCOUNT_ID,
+    });
+  });
+
+  it("requires replacing an inactive wallet before approval", async () => {
+    tx = { ...tx, financial_account_id: INACTIVE_ACCOUNT_ID };
+    expect(await updateTransactionStatus(TX_ID, "approved")).toHaveProperty("error");
+    expect(txWrites("update")).toHaveLength(0);
+  });
+
+  it("rejects wallet changes bundled with a rejection", async () => {
+    expect(await updateTransactionStatus(TX_ID, "rejected", undefined, BANK_ACCOUNT_ID))
+      .toEqual({ error: "却下時に財布は変更できません" });
+    expect(txWrites("update")).toHaveLength(0);
+  });
+
+  it("leaves a pending transaction unchanged when the selected wallet is inactive", async () => {
+    expect(await updateTransactionStatus(TX_ID, "approved", undefined, INACTIVE_ACCOUNT_ID))
+      .toHaveProperty("error");
+    expect(txWrites("update")).toHaveLength(0);
+  });
+
   // Bug (item 5): the current status was not required to be pending.
   it("does not decide a transaction that is no longer pending", async () => {
     tx = { ...tx, approval_status: "approved", approved_by: OTHER_USER_ID };
@@ -371,6 +423,37 @@ describe("updateTransaction", () => {
     );
 
     expect(result).toHaveProperty("error");
+    expect(txWrites("update")).toHaveLength(0);
+  });
+
+  it("does not let the edit form approve an unchanged inactive wallet", async () => {
+    actor = "accounting";
+    tx = { ...tx, financial_account_id: INACTIVE_ACCOUNT_ID };
+
+    const result = await updateTransaction(
+      TX_ID,
+      formValues({
+        approval_status: "approved",
+        financial_account_id: INACTIVE_ACCOUNT_ID,
+      }),
+    );
+
+    expect(result).toEqual({ error: "有効な財布を選択してから承認してください" });
+    expect(txWrites("update")).toHaveLength(0);
+  });
+
+  it("rejects combining an edit-form rejection with a wallet change", async () => {
+    actor = "accounting";
+
+    const result = await updateTransaction(
+      TX_ID,
+      formValues({
+        approval_status: "rejected",
+        financial_account_id: BANK_ACCOUNT_ID,
+      }),
+    );
+
+    expect(result).toEqual({ error: "却下時に財布は変更できません" });
     expect(txWrites("update")).toHaveLength(0);
   });
 
@@ -481,6 +564,79 @@ describe("updateTransaction", () => {
     const [update] = txWrites("update");
     expect(update.payload).not.toHaveProperty("approval_status");
     expect(eqValue(update, "approval_status")).toBe("pending");
+  });
+
+  it("preserves the accountant-selected wallet during an applicant edit", async () => {
+    actor = "member";
+    tx = { ...tx, created_by: ACTOR_ID, financial_account_id: BANK_ACCOUNT_ID };
+
+    const result = await updateTransaction(TX_ID, formValues({ financial_account_id: "" }));
+
+    expect(result).toEqual({ success: true });
+    expect(txWrites("update")[0].payload).not.toHaveProperty("financial_account_id");
+  });
+
+  it("rejects a crafted applicant wallet change before saving any edit", async () => {
+    actor = "member";
+    tx = { ...tx, created_by: ACTOR_ID };
+
+    const result = await updateTransaction(TX_ID, formValues({ financial_account_id: BANK_ACCOUNT_ID }));
+
+    expect(result).toEqual({ error: "財布を変更する権限がありません" });
+    expect(txWrites("update")).toHaveLength(0);
+  });
+
+  it("preserves the wallet when the update wallet is omitted", async () => {
+    actor = "member";
+    tx = { ...tx, created_by: ACTOR_ID, financial_account_id: BANK_ACCOUNT_ID };
+
+    const { financial_account_id, ...values } = formValues();
+    expect(financial_account_id).toBe(FINANCIAL_ACCOUNT_ID);
+    const result = await updateTransaction(TX_ID, values);
+
+    expect(result).toEqual({ success: true });
+    expect(txWrites("update")[0].payload).not.toHaveProperty("financial_account_id");
+  });
+
+  it("allows content edits that keep an inactive saved wallet", async () => {
+    actor = "member";
+    tx = { ...tx, created_by: ACTOR_ID, financial_account_id: INACTIVE_ACCOUNT_ID };
+
+    expect(await updateTransaction(TX_ID, formValues({
+      description: "Edited",
+      financial_account_id: INACTIVE_ACCOUNT_ID,
+    })))
+      .toEqual({ success: true });
+    expect(txWrites("update")[0].payload).not.toHaveProperty("financial_account_id");
+  });
+
+  it("limits past-year wallet correction to admins", async () => {
+    actor = "accounting";
+    tx = { ...tx, fiscal_year_id: PAST_FY };
+    const denied = await updateTransaction(TX_ID, formValues({
+      date: PAST_FY_DATE,
+      financial_account_id: BANK_ACCOUNT_ID,
+    }));
+    expect(denied).toHaveProperty("error");
+    expect(txWrites("update")).toHaveLength(0);
+
+    actor = "admin";
+    const allowed = await updateTransaction(TX_ID, formValues({
+      date: PAST_FY_DATE,
+      financial_account_id: BANK_ACCOUNT_ID,
+    }));
+    expect(allowed).toEqual({ success: true });
+    expect(txWrites("update")[0].payload).toMatchObject({ financial_account_id: BANK_ACCOUNT_ID });
+  });
+
+  it("returns a stale error if the wallet changed after it was read", async () => {
+    actor = "accounting";
+    writtenRows = [];
+
+    const result = await updateTransaction(TX_ID, formValues({ financial_account_id: BANK_ACCOUNT_ID }));
+
+    expect(result).toHaveProperty("error");
+    expect(hasFilter(txWrites("update")[0], "eq", "financial_account_id")).toBe(true);
   });
 
   // Review finding: 会計 moved a past-FY row into the current year with a
@@ -665,6 +821,53 @@ describe("createTransaction", () => {
     expect(
       await createTransaction(formValues({ accounting_group_id: CLUB }), null, TX_ID),
     ).toEqual({ error: "部全体取引の作成には会計担当または管理者権限が必要です" });
+  });
+
+  it("lets accounting create a bank-wallet transaction", async () => {
+    actor = "accounting";
+    expect(await createTransaction(formValues({ financial_account_id: BANK_ACCOUNT_ID }), null, TX_ID))
+      .toEqual({ success: true });
+    expect(txWrites("insert")[0].payload).toMatchObject({ financial_account_id: BANK_ACCOUNT_ID });
+  });
+
+  it("does not let applicants choose a non-default wallet", async () => {
+    actor = "member";
+    expect(await createTransaction(formValues({ financial_account_id: BANK_ACCOUNT_ID }), null, TX_ID))
+      .toHaveProperty("error");
+    expect(txWrites("insert")).toHaveLength(0);
+  });
+
+  it("rejects a missing default cash wallet", async () => {
+    userDb = createSupabaseMock((call) =>
+      call.table === "financial_accounts" && hasFilter(call, "eq", "type")
+        ? { data: null }
+        : resolveQuery(call),
+    );
+    expect(await createTransaction(formValues({ financial_account_id: "" }), null, TX_ID))
+      .toEqual({ error: "財布の取得に失敗しました" });
+    expect(txWrites("insert")).toHaveLength(0);
+  });
+
+  it("rejects inactive and unknown wallets", async () => {
+    actor = "accounting";
+    expect(await createTransaction(formValues({ financial_account_id: INACTIVE_ACCOUNT_ID }), null, TX_ID))
+      .toHaveProperty("error");
+    expect(await createTransaction(formValues({ financial_account_id: UNKNOWN_ACCOUNT_ID }), null, TX_ID))
+      .toHaveProperty("error");
+    expect(await createTransaction(formValues({ financial_account_id: BANK_ACCOUNT_ID }), null, TX_ID))
+      .toEqual({ success: true });
+  });
+
+  it("fails closed when wallet correction fiscal years are unavailable", async () => {
+    actor = "accounting";
+    userDb = createSupabaseMock((call) =>
+      call.table === "fiscal_years" ? { data: null } : resolveQuery(call),
+    );
+
+    const result = await updateTransaction(TX_ID, formValues({ financial_account_id: BANK_ACCOUNT_ID }));
+
+    expect(result).toHaveProperty("error");
+    expect(txWrites("update")).toHaveLength(0);
   });
 
   it("denies filing when the group lookup fails", async () => {

@@ -7,7 +7,7 @@
 // intentionally not used here because OS-level font rendering differs between
 // developer machines and CI runners, which makes baselines flaky.
 import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
-import { authPath, type UserRole } from "./support";
+import { authPath, groups, openLedger, seedExpense, type UserRole, uniqueDescription } from "./support";
 
 // Tailwind `md`: at or above this width the sidebar is shown, below it the
 // hamburger menu and bottom navigation take over.
@@ -136,4 +136,48 @@ test.describe("admin", () => {
 test.describe("member", () => {
   test.use({ storageState: authPath("memberA") });
   defineScreenTests("memberA", memberScreens, commonNavLinks);
+});
+
+test.describe("applicant wallet selector visibility", () => {
+  test.use({ storageState: authPath("memberA") });
+
+  test("applicant new transaction form has no wallet selector", async ({ page }) => {
+    await page.goto("/applications");
+    await page.getByRole("button", { name: "＋ 新規申請", exact: true }).filter({ visible: true }).click();
+    const dialog = page.getByRole("dialog", { name: "新規取引の登録" });
+    await expect(dialog.getByRole("combobox", { name: "財布", exact: true })).toHaveCount(0);
+  });
+});
+
+test.describe("mobile wallet selector", () => {
+  test.use({ storageState: authPath("accounting") });
+
+  test("wallet selector works in the mobile new-transaction FAB", async ({ page }) => {
+    if ((page.viewportSize()?.width ?? MD_BREAKPOINT_PX) >= MD_BREAKPOINT_PX) test.skip();
+    await page.goto("/");
+    await page.getByRole("button", { name: "新規申請", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "新規取引の登録" });
+    const wallet = dialog.getByRole("combobox", { name: "財布", exact: true });
+    await expect(wallet).toBeVisible();
+    await wallet.click();
+    await page.getByRole("option", { name: "銀行口座", exact: true }).click();
+    await expect(wallet).toContainText("銀行口座");
+  });
+
+  test("mobile approval can choose a wallet", async ({ page }) => {
+    if ((page.viewportSize()?.width ?? MD_BREAKPOINT_PX) >= MD_BREAKPOINT_PX) test.skip();
+    const description = uniqueDescription("responsive mobile approval wallet");
+    await seedExpense("memberA", description, groups.team.id);
+    await openLedger(page, groups.team.name);
+    const card = page.locator("div.border.rounded-lg").filter({ hasText: description }).first();
+    await expect(card).toBeVisible();
+    await card.getByRole("button", { name: "承認する", exact: true }).click();
+    const dialog = page.getByRole("alertdialog");
+    const wallet = dialog.getByRole("combobox", { name: "財布", exact: true });
+    await expect(wallet).toBeVisible();
+    await wallet.click();
+    await page.getByRole("option", { name: "銀行口座", exact: true }).click();
+    await expect(wallet).toContainText("銀行口座");
+    await dialog.getByRole("button", { name: "キャンセル", exact: true }).click();
+  });
 });
