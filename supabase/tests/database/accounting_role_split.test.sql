@@ -73,8 +73,8 @@ INSERT INTO public.fiscal_years (year, start_date, end_date, is_current) VALUES
   (2094, '2094-04-01', '2095-03-31', false);
 INSERT INTO public.budgets (accounting_group_id, fiscal_year_id, amount) VALUES
   ('a9200000-0000-4000-8000-000000000001', 2094, 12345);
-INSERT INTO public.financial_accounts (id, name, type) VALUES
-  ('a9400000-0000-4000-8000-000000000001', 'split wallet', 'cash');
+INSERT INTO public.financial_accounts (id, name, type, display_order) VALUES
+  ('a9400000-0000-4000-8000-000000000001', 'split wallet', 'cash', 90);
 INSERT INTO public.transactions (
   id, date, amount, description, accounting_group_id, fiscal_year_id,
   approval_status, created_by, financial_account_id, transaction_kind
@@ -114,7 +114,7 @@ SELECT lives_ok($$INSERT INTO public.transactions (
 ) VALUES ('2094-05-01', -1, 'split global-only non-club insert',
   'a9200000-0000-4000-8000-000000000001', 2094,
   'a9100000-0000-4000-8000-000000000001',
-  'a9400000-0000-4000-8000-000000000001', 'expense')$$,
+  (SELECT id FROM public.financial_accounts WHERE name = '金庫' LIMIT 1), 'expense')$$,
   'global-only accounting can file into non-club groups after PR-B');
 SELECT is((SELECT count(*) FROM public.transactions
   WHERE description = 'split global-only non-club insert'), 1::bigint,
