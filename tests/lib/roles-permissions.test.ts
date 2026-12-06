@@ -12,6 +12,8 @@ import {
   canManageGroups,
   canManageSubsidies,
   canSetApprovalFieldsDirectly,
+  canSelectTransactionWallet,
+  canChangeTransactionWallet,
   canViewBudgetPage,
   canViewClubLedger,
   canViewGroup,
@@ -154,6 +156,8 @@ describe("canViewGroup / canFileTransactionInGroup", () => {
       expect(permissions.canViewAuditLogs(result)).toBe(false);
       expect(permissions.canCreateClubTransaction(result)).toBe(false);
       expect(permissions.canManageFinancialAccounts(result)).toBe(false);
+      expect(canSelectTransactionWallet(result)).toBe(false);
+      expect(canChangeTransactionWallet(result, { storedIsCurrent: true, newIsCurrent: true })).toBe(false);
     }
   });
 });
@@ -218,6 +222,23 @@ describe("canEditTransaction", () => {
   it("does not let a leader edit another member's transaction (D6)", () => {
     expect(canEditTransaction(access(ROLES.leaderG1), pendingOf(OTHER_ID), ACTOR_ID))
       .toBe(false);
+  });
+});
+
+describe("transaction wallet permissions", () => {
+  it("allows wallet choice only for admin and accounting", () => {
+    expect(canSelectTransactionWallet(access(ROLES.admin))).toBe(true);
+    expect(canSelectTransactionWallet(access(ROLES.accounting))).toBe(true);
+    for (const r of [ROLES.chair, ROLES.viceChair, ROLES.leaderG1, ROLES.memberG1, ROLES.provisional]) {
+      expect(canSelectTransactionWallet(access(r))).toBe(false);
+    }
+  });
+
+  it("limits accounting corrections to two known current fiscal years", () => {
+    expect(canChangeTransactionWallet(access(ROLES.accounting), { storedIsCurrent: true, newIsCurrent: true })).toBe(true);
+    expect(canChangeTransactionWallet(access(ROLES.accounting), { storedIsCurrent: false, newIsCurrent: true })).toBe(false);
+    expect(canChangeTransactionWallet(access(ROLES.accounting), { storedIsCurrent: true, newIsCurrent: false })).toBe(false);
+    expect(canChangeTransactionWallet(access(ROLES.admin), { storedIsCurrent: false, newIsCurrent: false })).toBe(true);
   });
 });
 

@@ -279,6 +279,26 @@ export function canCreateClubTransaction(access: RoleAccessContext): boolean {
   return isAdminOrAccounting(access);
 }
 
+/** Wallet selection is available to accountants and admins, never Tier 7. */
+export function canSelectTransactionWallet(access: RoleAccessContext): boolean {
+  return isAdminOrAccounting(access);
+}
+
+/** A wallet correction by accounting is limited to rows whose old and new
+ * fiscal years are both known current years. Admins may correct any year. */
+export function canChangeTransactionWallet(
+  access: RoleAccessContext,
+  fiscalYears: { storedIsCurrent: boolean; newIsCurrent: boolean },
+): boolean {
+  if (isTier7(access)) return false;
+  if (isAdmin(access)) return true;
+  return (
+    isAccounting(access) &&
+    fiscalYears.storedIsCurrent &&
+    fiscalYears.newIsCurrent
+  );
+}
+
 /** 財布マスタの管理: 管理者のみ。 */
 export function canManageFinancialAccounts(access: RoleAccessContext): boolean {
   return !isTier7(access) && access.isAdmin;

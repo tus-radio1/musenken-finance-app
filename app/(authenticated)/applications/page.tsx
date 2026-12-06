@@ -9,6 +9,7 @@ import { getAccountingGroups } from "@/lib/cache";
 import {
   canCreateClubTransaction,
   canFileTransactionInGroup,
+  canSelectTransactionWallet,
 } from "@/lib/roles/permissions";
 import { Button } from "@/components/ui/button";
 import { getReceiptViewUrl } from "@/lib/receipt-url";
@@ -31,17 +32,26 @@ export default async function ApplicationsPage({
   const page = Math.max(0, parseInt(params.page ?? "0", 10) || 0);
   const offset = page * PAGE_SIZE;
 
-  const [access, allGroups, { data: transactions, count }] = await Promise.all([
+  const [access, allGroups, { data: transactions, count }, walletResult] = await Promise.all([
     getCurrentRoles(),
     getAccountingGroups(supabase),
     supabase.from("transactions")
       .select(
-        "id, date, amount, description, transaction_kind, approval_status, accounting_group_id, accounting_groups(name, type), financial_account_id, receipt_url, remarks, created_by",
+        "id, date, amount, description, transaction_kind, approval_status, accounting_group_id, accounting_groups(name, type), financial_account_id, financial_accounts(name, is_active), receipt_url, remarks, created_by",
         { count: "exact" },
       )
       .eq("created_by", user.id).order("date", { ascending: false })
       .range(offset, offset + PAGE_SIZE - 1),
+    supabase.from("financial_accounts")
+      .select("id, name, type, is_active, display_order")
+      .order("display_order", { ascending: true })
+      .order("id", { ascending: true }),
   ]);
+  const walletAccounts = walletResult.data ?? [];
+  const canSelectWallet = canSelectTransactionWallet(access);
+  const defaultCashWalletId = walletAccounts.find(
+    (wallet) => wallet.type === "cash" && wallet.is_active,
+  )?.id;
   const accountingGroups = selectVisibleTeams(access, allGroups);
   const writableGroups = accountingGroups.filter((group) =>
     canFileTransactionInGroup(access, group),
@@ -64,6 +74,8 @@ export default async function ApplicationsPage({
     approval_status: tx.approval_status,
     accounting_group_id: tx.accounting_group_id || undefined,
     financial_account_id: tx.financial_account_id,
+    financial_account_name: tx.financial_accounts?.name ?? null,
+    financial_account_is_active: tx.financial_accounts?.is_active ?? null,
     accounting_group_name: tx.accounting_groups?.name || "-",
     receipt_url: tx.receipt_url || null,
     receipt_public_url: getReceiptViewUrl(tx.receipt_url),
@@ -76,7 +88,13 @@ export default async function ApplicationsPage({
       <PageHeader
         title="経費申請"
         description="無線研での活動費を経費として申請できます。"
-        actions={!access.isTier7 && <div className="hidden md:block"><TransactionForm categories={writableGroups} /></div>}
+        actions={!access.isTier7 && <div className="hidden md:block"><TransactionForm
+          categories={writableGroups}
+          financialAccounts={canSelectWallet ? walletAccounts : undefined}
+          defaultFinancialAccountId={defaultCashWalletId}
+          canSelectFinancialAccount={canSelectWallet}
+          financialAccountLoadError={canSelectWallet && !!walletResult.error}
+        /></div>}
       />
 
         <Card>
@@ -84,7 +102,15 @@ export default async function ApplicationsPage({
             <CardTitle>あなたの申請一覧</CardTitle>
           </CardHeader>
           <CardContent>
-            <ApplicationsTable transactions={tableData} accountingGroups={accountingGroups || []} access={access} actorId={user.id} />
+            <ApplicationsTable
+              transactions={tableData}
+              accountingGroups={accountingGroups || []}
+              access={access}
+              actorId={user.id}
+              financialAccounts={canSelectWallet ? walletAccounts : undefined}
+              defaultFinancialAccountId={defaultCashWalletId}
+              financialAccountLoadError={canSelectWallet && !!walletResult.error}
+            />
           </CardContent>
         </Card>
 
@@ -120,7 +146,13 @@ export default async function ApplicationsPage({
           </div>
         )}
 
-        {!access.isTier7 && <div className="md:hidden"><TransactionForm categories={writableGroups} /></div>}
+        {!access.isTier7 && <div className="md:hidden"><TransactionForm
+          categories={writableGroups}
+          financialAccounts={canSelectWallet ? walletAccounts : undefined}
+          defaultFinancialAccountId={defaultCashWalletId}
+          canSelectFinancialAccount={canSelectWallet}
+          financialAccountLoadError={canSelectWallet && !!walletResult.error}
+        /></div>}
     </PageShell>
   );
 }

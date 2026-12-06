@@ -21,10 +21,7 @@ export const formSchema = z.object({
     error: (issue) =>
       issue.input === undefined ? "会計グループを選択してください" : undefined,
   }),
-  financial_account_id: z.string({
-    error: (issue) =>
-      issue.input === undefined ? "財布を選択してください" : undefined,
-  }),
+  financial_account_id: z.string().uuid().or(z.literal("")).optional(),
   description: z.string().min(1, "摘要を入力してください"),
   // 領収書URL（任意）
   receipt_url: z.string().nullable().optional(),

@@ -29,6 +29,7 @@ import type { RoleAccessContext } from "@/lib/roles/types";
 import {
   getTransactionRowPermissions,
   isAdminOrAccounting,
+  canSelectTransactionWallet,
 } from "@/lib/roles/permissions";
 import { TRANSACTION_KIND_LABELS } from "./types";
 
@@ -44,6 +45,8 @@ type Props = {
   users?: { id: string; name: string }[];
   accountingUserId?: string;
   showExtendedColumns?: boolean;
+  walletSelectionAccounts: Array<{ id: string; name: string; is_active: boolean | null }>;
+  walletSelectionError: boolean;
 };
 
 export function LedgerMobileCards({
@@ -57,6 +60,8 @@ export function LedgerMobileCards({
   users,
   accountingUserId,
   showExtendedColumns = false,
+  walletSelectionAccounts,
+  walletSelectionError,
 }: Props) {
   const [openCards, setOpenCards] = useState<Set<string>>(new Set());
 
@@ -142,6 +147,10 @@ export function LedgerMobileCards({
                         canApprove={canApprove}
                         isMyTransaction={isOwner}
                         amount={Number(r.amount)}
+                        currentFinancialAccountId={r.financial_account_id}
+                        currentFinancialAccountName={r.financial_account_name}
+                        walletAccounts={walletSelectionAccounts}
+                        walletLoadError={walletSelectionError}
                       />
                     )}
                   </div>
@@ -248,6 +257,9 @@ export function LedgerMobileCards({
                         userRole={userRoleStr}
                         users={users}
                         accountingUserId={accountingUserId}
+                        financialAccounts={walletSelectionAccounts}
+                        canSelectFinancialAccount={canSelectTransactionWallet(access)}
+                        financialAccountLoadError={walletSelectionError}
                       />
                     )}
                   </div>

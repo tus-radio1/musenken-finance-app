@@ -4,13 +4,31 @@ import { Plus } from "lucide-react";
 import { TransactionForm } from "@/components/transaction-form";
 import { useState } from "react";
 
-export function MobileNewTransactionFab({ categories }: { categories: { id: string; name: string }[] }) {
+type Props = {
+  categories: { id: string; name: string }[];
+  financialAccounts?: { id: string; name: string; type: string; is_active: boolean | null; display_order: number | null }[];
+  defaultFinancialAccountId?: string;
+  canSelectFinancialAccount?: boolean;
+  financialAccountLoadError?: boolean;
+};
+
+export function MobileNewTransactionFab({
+  categories,
+  financialAccounts,
+  defaultFinancialAccountId,
+  canSelectFinancialAccount,
+  financialAccountLoadError,
+}: Props) {
   const [open, setOpen] = useState(false);
 
   return (
     <div className="fixed bottom-20 right-5 md:bottom-5 md:hidden z-40">
       <TransactionForm
         categories={categories}
+        financialAccounts={financialAccounts}
+        defaultFinancialAccountId={defaultFinancialAccountId}
+        canSelectFinancialAccount={canSelectFinancialAccount}
+        financialAccountLoadError={financialAccountLoadError}
         open={open}
         onOpenChange={setOpen}
         triggerButton={

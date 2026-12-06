@@ -38,6 +38,8 @@ type LedgerTransaction = {
   remarks?: string | null;
   accounting_group_id?: string | null;
   financial_account_id?: string | null;
+  financial_account_name?: string | null;
+  financial_account_is_active?: boolean | null;
   receipt_url?: string | null;
   approved_by?: string | null;
   is_subsidy?: boolean;
@@ -59,6 +61,10 @@ type Props = {
   userRole?: "admin" | "accounting" | "general" | null;
   users?: { id: string; name: string }[];
   accountingUserId?: string;
+  financialAccounts?: { id: string; name: string; is_active?: boolean | null }[];
+  defaultFinancialAccountId?: string;
+  canSelectFinancialAccount?: boolean;
+  financialAccountLoadError?: boolean;
 };
 
 export function TransactionRowActions({
@@ -70,6 +76,10 @@ export function TransactionRowActions({
   userRole,
   users,
   accountingUserId,
+  financialAccounts,
+  defaultFinancialAccountId,
+  canSelectFinancialAccount = false,
+  financialAccountLoadError = false,
 }: Props) {
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
@@ -144,6 +154,10 @@ export function TransactionRowActions({
           userRole={userRole}
           users={users}
           accountingUserId={accountingUserId}
+          financialAccounts={financialAccounts}
+          defaultFinancialAccountId={defaultFinancialAccountId}
+          canSelectFinancialAccount={canSelectFinancialAccount}
+          financialAccountLoadError={financialAccountLoadError}
           canChangeApprovalStatus={canChangeApprovalStatus}
         />
       )}

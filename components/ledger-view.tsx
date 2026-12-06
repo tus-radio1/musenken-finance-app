@@ -68,6 +68,8 @@ type Props = {
   /** サーバー側で取得済みの初期データ。最初のグループ分のみ。 */
   initialData?: LedgerInitialData | null;
   financialAccounts: FinancialAccountInfo[];
+  walletSelectionAccounts?: Array<{ id: string; name: string; is_active: boolean | null }>;
+  walletSelectionError?: boolean;
 };
 
 // ---------------------------------------------------------------------------
@@ -86,6 +88,8 @@ export default function LedgerView({
   isReadOnly = false,
   initialData,
   financialAccounts,
+  walletSelectionAccounts = [],
+  walletSelectionError = false,
 }: Props) {
   // --- 会計グループ選択 ---
   const [selectedGroup, setSelectedGroup] = useState<string | undefined>(
@@ -425,6 +429,8 @@ export default function LedgerView({
             users={users}
             accountingUserId={accountingUserId}
             showExtendedColumns={isClubWideGroup}
+            walletSelectionAccounts={walletSelectionAccounts}
+            walletSelectionError={walletSelectionError}
           />
 
           {/* デスクトップ表示 */}
@@ -442,6 +448,8 @@ export default function LedgerView({
             users={users}
             accountingUserId={accountingUserId}
             showExtendedColumns={isClubWideGroup}
+            walletSelectionAccounts={walletSelectionAccounts}
+            walletSelectionError={walletSelectionError}
           />
             </>
           )}

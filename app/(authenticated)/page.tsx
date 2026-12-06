@@ -6,7 +6,11 @@ import { MobileNewTransactionFab } from "@/components/mobile-new-transaction-fab
 import { getSortableDateValue } from "@/lib/date";
 import { selectVisibleTeams } from "@/lib/teams";
 import { getAccountingGroups } from "@/lib/cache";
-import { canFileTransactionInGroup, isTier7 } from "@/lib/roles/permissions";
+import {
+  canFileTransactionInGroup,
+  canSelectTransactionWallet,
+  isTier7,
+} from "@/lib/roles/permissions";
 import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/feedback/error-state";
@@ -17,7 +21,7 @@ export default async function Home() {
   const { supabase, profileId } = auth;
 
   // 会計年度の決定 + チーム情報を並列取得
-  const [{ data: fyCurrent }, access, allGroups] = await Promise.all([
+  const [{ data: fyCurrent }, access, allGroups, walletResult] = await Promise.all([
     supabase
       .from("fiscal_years")
       .select("year")
@@ -25,6 +29,10 @@ export default async function Home() {
       .single(),
     getCurrentRoles(),
     getAccountingGroups(supabase),
+    supabase.from("financial_accounts")
+      .select("id, name, type, is_active, display_order")
+      .order("display_order", { ascending: true })
+      .order("id", { ascending: true }),
   ]);
 
   let fyYear: number | undefined = fyCurrent?.year ?? undefined;
@@ -41,6 +49,11 @@ export default async function Home() {
   const categories = selectVisibleTeams(access, allGroups).filter((group) =>
     canFileTransactionInGroup(access, group),
   );
+  const canSelectWallet = canSelectTransactionWallet(access);
+  const walletAccounts = walletResult.data ?? [];
+  const defaultCashWalletId = walletAccounts.find(
+    (wallet) => wallet.type === "cash" && wallet.is_active,
+  )?.id;
 
   // 経費取引・支援金申請を並列取得
   let myTxQuery = supabase
@@ -159,7 +172,15 @@ export default async function Home() {
           totalAmountThisYear={totalAmountThisYear}
         />
       </div>
-      {!isTier7(access) && <MobileNewTransactionFab categories={categories} />}
+      {!isTier7(access) && (
+        <MobileNewTransactionFab
+          categories={categories}
+          financialAccounts={canSelectWallet ? walletAccounts : undefined}
+          defaultFinancialAccountId={defaultCashWalletId}
+          canSelectFinancialAccount={canSelectWallet}
+          financialAccountLoadError={canSelectWallet && !!walletResult.error}
+        />
+      )}
     </PageShell>
   );
 }

@@ -191,6 +191,7 @@ function defaultUserHandler(overrides: { updateError?: unknown } = {}) {
           approved_at: null,
           rejected_reason: null,
           fiscal_year_id: 2026,
+          financial_account_id: ACCOUNT_ID,
           amount: -1000,
           receipt_url: OLD_PATH,
         },
@@ -203,6 +204,12 @@ function defaultUserHandler(overrides: { updateError?: unknown } = {}) {
         : { data: [{ id: TX_ID }] };
     }
     if (call.table === "fiscal_years") return { data: { year: 2026 } };
+    if (call.table === "financial_accounts") {
+      const idFilter = call.filters.find(([column]) => column === "id")?.[1];
+      return idFilter
+        ? { data: { id: ACCOUNT_ID, is_active: true } }
+        : { data: { id: ACCOUNT_ID } };
+    }
     // An open group, so the group rule (item 4) never blocks these receipt tests.
     if (call.table === "accounting_groups") {
       return { data: { id: GROUP_ID, type: "general" } };
@@ -373,6 +380,7 @@ describe("updateTransaction receipt replacement", () => {
               approved_at: null,
               rejected_reason: null,
               fiscal_year_id: 2026,
+              financial_account_id: ACCOUNT_ID,
               amount: -1000,
               receipt_url: stored,
             },
@@ -401,6 +409,7 @@ describe("updateTransaction receipt replacement", () => {
               approved_at: null,
               rejected_reason: null,
               fiscal_year_id: 2026,
+              financial_account_id: ACCOUNT_ID,
               amount: -1000,
               receipt_url: "legacy_receipt.webp",
             },
@@ -442,6 +451,8 @@ describe("createTransaction receipt ownership", () => {
         ? { data: { year: 2026 } }
         : call.table === "accounting_groups"
           ? { data: { id: GROUP_ID, type: "general" } }
+          : call.table === "financial_accounts"
+            ? defaultUserHandler()(call)
           : {},
     );
 

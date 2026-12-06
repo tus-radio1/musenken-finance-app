@@ -31,6 +31,7 @@ import type { RoleAccessContext } from "@/lib/roles/types";
 import {
   getTransactionRowPermissions,
   isAdminOrAccounting,
+  canSelectTransactionWallet,
 } from "@/lib/roles/permissions";
 import { TRANSACTION_KIND_LABELS } from "./types";
 
@@ -94,6 +95,8 @@ type Props = {
   accountingUserId?: string;
   /** Show financial account and transaction kind columns */
   showExtendedColumns?: boolean;
+  walletSelectionAccounts: Array<{ id: string; name: string; is_active: boolean | null }>;
+  walletSelectionError: boolean;
 };
 
 export function LedgerDesktopTable({
@@ -110,6 +113,8 @@ export function LedgerDesktopTable({
   users,
   accountingUserId,
   showExtendedColumns = false,
+  walletSelectionAccounts,
+  walletSelectionError,
 }: Props) {
   return (
     <div className="hidden xl:block">
@@ -315,6 +320,10 @@ export function LedgerDesktopTable({
                       canApprove={canApprove}
                       isMyTransaction={isOwner}
                       amount={Number(r.amount)}
+                      currentFinancialAccountId={r.financial_account_id}
+                      currentFinancialAccountName={r.financial_account_name}
+                      walletAccounts={walletSelectionAccounts}
+                      walletLoadError={walletSelectionError}
                     />
                   )}
                 </TableCell>
@@ -332,6 +341,9 @@ export function LedgerDesktopTable({
                       userRole={userRoleStr}
                       users={users}
                       accountingUserId={accountingUserId}
+                      financialAccounts={walletSelectionAccounts}
+                      canSelectFinancialAccount={canSelectTransactionWallet(access)}
+                      financialAccountLoadError={walletSelectionError}
                     />
                   )}
                 </TableCell>

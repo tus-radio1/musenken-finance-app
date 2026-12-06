@@ -82,6 +82,8 @@ type TransactionData = {
   description: string | null;
   accounting_group_id?: string | null;
   financial_account_id?: string | null;
+  financial_account_name?: string | null;
+  financial_account_is_active?: boolean | null;
   approval_status?: string | null;
   receipt_url?: string | null;
   remarks?: string | null;
@@ -92,6 +94,7 @@ type TransactionData = {
 type FinancialAccount = {
   id: string;
   name: string;
+  is_active?: boolean | null;
 };
 
 type Props = {
@@ -106,6 +109,8 @@ type Props = {
   financialAccounts?: FinancialAccount[];
   /** Default financial_account_id to pre-select */
   defaultFinancialAccountId?: string;
+  canSelectFinancialAccount?: boolean;
+  financialAccountLoadError?: boolean;
   /** Whether the approval status field is shown (edit form only). */
   canChangeApprovalStatus?: boolean;
 };
@@ -126,6 +131,8 @@ function TransactionFormInner({
   onClose,
   financialAccounts,
   defaultFinancialAccountId,
+  canSelectFinancialAccount = false,
+  financialAccountLoadError = false,
   canChangeApprovalStatus,
 }: {
   categories: Category[];
@@ -136,6 +143,8 @@ function TransactionFormInner({
   onClose: () => void;
   financialAccounts?: FinancialAccount[];
   defaultFinancialAccountId?: string;
+  canSelectFinancialAccount?: boolean;
+  financialAccountLoadError?: boolean;
   canChangeApprovalStatus?: boolean;
 }) {
   const { file, setFile, upload, withSubmission, isUploading, error: uploadError } = useReceiptUpload();
@@ -154,7 +163,6 @@ function TransactionFormInner({
             financial_account_id:
               initialData.financial_account_id ??
               defaultFinancialAccountId ??
-              financialAccounts?.[0]?.id ??
               "",
             description: initialData.description ?? "",
             remarks: initialData.remarks || "",
@@ -169,18 +177,33 @@ function TransactionFormInner({
             accounting_group_id: "",
             financial_account_id:
               defaultFinancialAccountId ??
-              financialAccounts?.[0]?.id ??
               "",
             description: "",
             remarks: "",
           },
-    [initialData, financialAccounts, defaultFinancialAccountId],
+    [initialData, defaultFinancialAccountId],
   );
 
   const form = useForm<FormValues, unknown, FormOutputValues>({
     resolver: zodResolver(formSchema),
     defaultValues,
   });
+
+  const walletOptions = useMemo(() => {
+    const active = (financialAccounts ?? []).filter((account) => account.is_active === true);
+    const currentId = initialData?.financial_account_id;
+    if (currentId && !active.some((account) => account.id === currentId)) {
+      active.push({
+        id: currentId,
+        name: `${initialData.financial_account_name ?? "現在の財布"}（無効）`,
+        is_active: false,
+      });
+    }
+    return active;
+  }, [financialAccounts, initialData]);
+  const walletSelectionUnavailable =
+    canSelectFinancialAccount &&
+    (financialAccountLoadError || !(financialAccounts ?? []).some((account) => account.is_active === true));
 
   async function onSubmit(values: FormOutputValues) {
     await withSubmission(async () => {
@@ -205,6 +228,9 @@ function TransactionFormInner({
         if (initialData) {
           result = await updateTransaction(initialData.id, {
             ...values,
+            financial_account_id: canSelectFinancialAccount
+              ? values.financial_account_id
+              : undefined,
             receipt_url: receiptPath,
           });
         } else {
@@ -313,16 +339,25 @@ function TransactionFormInner({
           />
 
           {/* 財布 (Financial Account) */}
-          {financialAccounts && financialAccounts.length > 0 && (
+          {canSelectFinancialAccount && (
             <FormField
               control={form.control}
               name="financial_account_id"
               render={({ field }) => (
                 <FormItem>
                   <FormLabel>財布</FormLabel>
+                  {walletSelectionUnavailable ? (
+                    <div className="rounded-md border border-warning/50 bg-warning px-3 py-2 text-sm text-warning-foreground">
+                      財布一覧を取得できません。再読み込みしてください。
+                      <Button type="button" variant="ghost" size="sm" onClick={() => router.refresh()}>
+                        再読み込み
+                      </Button>
+                    </div>
+                  ) : null}
                   <Select
                     onValueChange={field.onChange}
                     defaultValue={field.value}
+                    disabled={walletSelectionUnavailable}
                   >
                     <FormControl>
                       <SelectTrigger>
@@ -330,8 +365,8 @@ function TransactionFormInner({
                       </SelectTrigger>
                     </FormControl>
                     <SelectContent>
-                      {financialAccounts.map((fa) => (
-                        <SelectItem key={fa.id} value={fa.id}>
+                      {walletOptions.map((fa) => (
+                        <SelectItem key={fa.id} value={fa.id} disabled={fa.is_active === false}>
                           {fa.name}
                         </SelectItem>
                       ))}
@@ -479,7 +514,7 @@ function TransactionFormInner({
             file={file}
             onFileChange={setFile}
             existingUrl={initialData?.receipt_url}
-            disabled={form.formState.isSubmitting || isUploading}
+            disabled={form.formState.isSubmitting || isUploading || walletSelectionUnavailable}
             error={uploadError}
             className="h-full lg:min-h-[24rem]"
             dropzoneClassName="lg:flex-1"
@@ -490,7 +525,7 @@ function TransactionFormInner({
           <Button
             type="submit"
             className="w-full md:w-auto"
-            disabled={form.formState.isSubmitting || isUploading}
+            disabled={form.formState.isSubmitting || isUploading || walletSelectionUnavailable}
           >
             {(form.formState.isSubmitting || isUploading) && (
               <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
@@ -518,6 +553,8 @@ export function TransactionForm({
   accountingUserId = ACCOUNTING_USER_ID_FALLBACK,
   financialAccounts,
   defaultFinancialAccountId,
+  canSelectFinancialAccount,
+  financialAccountLoadError,
   canChangeApprovalStatus,
 }: Props) {
   const [internalOpen, setInternalOpen] = useState(false);
@@ -562,6 +599,8 @@ export function TransactionForm({
             onClose={() => setOpen(false)}
             financialAccounts={financialAccounts}
             defaultFinancialAccountId={defaultFinancialAccountId}
+            canSelectFinancialAccount={canSelectFinancialAccount}
+            financialAccountLoadError={financialAccountLoadError}
             canChangeApprovalStatus={canChangeApprovalStatus}
           />
         )}

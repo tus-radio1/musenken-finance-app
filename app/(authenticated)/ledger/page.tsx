@@ -25,7 +25,7 @@ export default async function LedgerPage({
   const params = await searchParams;
 
   // Roles, metadata, profiles and financial accounts are independent — run in parallel
-  const [allGroups, accountingUserId, fiscalYears, { data: profiles }, { data: financialAccounts }] =
+  const [allGroups, accountingUserId, fiscalYears, { data: profiles }, { data: financialAccounts, error: financialAccountsError }] =
     await Promise.all([
       getAccountingGroups(supabase),
       getAccountingUserId(),
@@ -114,6 +114,8 @@ export default async function LedgerPage({
           isReadOnly={isReadOnly}
           initialData={initialData}
           financialAccounts={(financialAccounts ?? []).filter((fa) => fa.is_active === true)}
+          walletSelectionAccounts={financialAccounts ?? []}
+          walletSelectionError={!!financialAccountsError}
         />
     </PageShell>
   );
