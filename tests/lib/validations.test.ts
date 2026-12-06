@@ -50,14 +50,20 @@ describe("updateTransactionReferencesSchema", () => {
     expect(result.success).toBe(true);
   });
 
-  it("rejects an empty financial account ID", () => {
+  it("accepts an empty financial account ID for compatibility preservation", () => {
     const result = updateTransactionReferencesSchema.safeParse({
       id: validUUID,
       accountingGroupId: validUUID,
       financialAccountId: "",
     });
 
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
+  });
+
+  it("allows omitted wallet ID but rejects null and malformed IDs", () => {
+    expect(updateTransactionReferencesSchema.safeParse({ id: validUUID, accountingGroupId: validUUID }).success).toBe(true);
+    expect(updateTransactionReferencesSchema.safeParse({ id: validUUID, accountingGroupId: validUUID, financialAccountId: null }).success).toBe(false);
+    expect(updateTransactionReferencesSchema.safeParse({ id: validUUID, accountingGroupId: validUUID, financialAccountId: "not-uuid" }).success).toBe(false);
   });
 });
 
@@ -114,6 +120,19 @@ describe("updateTransactionStatusSchema", () => {
       reason: "Insufficient documentation",
     });
     expect(result.success).toBe(true);
+  });
+
+  it("validates the optional wallet UUID", () => {
+    expect(updateTransactionStatusSchema.safeParse({
+      transactionId: validUUID,
+      status: "approved",
+      financialAccountId: validUUID,
+    }).success).toBe(true);
+    expect(updateTransactionStatusSchema.safeParse({
+      transactionId: validUUID,
+      status: "approved",
+      financialAccountId: "bank",
+    }).success).toBe(false);
   });
 
   it("rejects invalid status value", () => {

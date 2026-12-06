@@ -12,6 +12,7 @@
  */
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Check, X, Loader2 } from "lucide-react";
 import { updateTransactionStatus } from "@/app/actions";
@@ -24,6 +25,22 @@ import {
 } from "@/components/ui/tooltip";
 import { StatusBadge } from "@/components/status-badge";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 
 type Props = {
   transactionId: string;
@@ -32,6 +49,10 @@ type Props = {
   isMyTransaction: boolean;
   /** 将来の承認条件分岐用（金額閾値による承認フロー等） */
   amount?: number;
+  currentFinancialAccountId?: string | null;
+  currentFinancialAccountName?: string | null;
+  walletAccounts?: Array<{ id: string; name: string; is_active: boolean | null }>;
+  walletLoadError?: boolean;
 };
 
 export function ApprovalActions({
@@ -41,9 +62,19 @@ export function ApprovalActions({
   isMyTransaction,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   amount: _amount,
+  currentFinancialAccountId,
+  currentFinancialAccountName,
+  walletAccounts = [],
+  walletLoadError = false,
 }: Props) {
+  const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [confirmationStatus, setConfirmationStatus] = useState<"approved" | "rejected" | null>(null);
+  const [approvalOpen, setApprovalOpen] = useState(false);
+  const [selectedWalletId, setSelectedWalletId] = useState("");
+  const activeWallets = walletAccounts.filter((wallet) => wallet.is_active === true);
+  const currentWalletActive = activeWallets.some((wallet) => wallet.id === currentFinancialAccountId);
+  const selectedWalletActive = activeWallets.some((wallet) => wallet.id === selectedWalletId);
 
   // 将来拡張(部全体会計): transaction_kind = "transfer" の場合、
   // ペアとなる2行を同時に承認/却下する追加ロジックが必要。
@@ -56,6 +87,36 @@ export function ApprovalActions({
         toast.error(res.error);
       } else {
         toast.success(newStatus === "approved" ? "承認しました" : "却下しました");
+        window.dispatchEvent(new Event("ledger-refresh"));
+        setConfirmationStatus(null);
+      }
+    } catch {
+      toast.error("処理に失敗しました");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const openApprovalDialog = () => {
+    setSelectedWalletId(currentFinancialAccountId ?? "");
+    setApprovalOpen(true);
+  };
+
+  const approve = async () => {
+    if (loading || walletLoadError || !selectedWalletActive) return;
+    setLoading(true);
+    try {
+      const result = await updateTransactionStatus(
+        transactionId,
+        "approved",
+        undefined,
+        selectedWalletId,
+      );
+      if ("error" in result) {
+        toast.error(result.error);
+      } else {
+        toast.success("承認しました");
+        setApprovalOpen(false);
         window.dispatchEvent(new Event("ledger-refresh"));
       }
     } catch {
@@ -79,7 +140,7 @@ export function ApprovalActions({
               variant="outline"
               className="h-11 w-11 text-success-foreground hover:bg-success hover:text-success-foreground"
               aria-label="承認する"
-              onClick={() => setConfirmationStatus("approved")}
+              onClick={openApprovalDialog}
               disabled={loading}
             >
               {loading ? (
@@ -115,17 +176,57 @@ export function ApprovalActions({
         </Tooltip>
       </TooltipProvider>
       <ConfirmDialog
-        open={confirmationStatus !== null}
+        open={confirmationStatus === "rejected"}
         onOpenChange={(open) => !open && setConfirmationStatus(null)}
-        title={confirmationStatus === "approved" ? "申請を承認しますか？" : "申請を却下しますか？"}
-        description={confirmationStatus === "approved" ? "この申請を承認します。" : "この申請を却下します。"}
-        confirmLabel={confirmationStatus === "approved" ? "承認する" : "却下する"}
-        destructive={confirmationStatus === "rejected"}
+        title="申請を却下しますか？"
+        description="この申請を却下します。"
+        confirmLabel="却下する"
+        destructive
         pending={loading}
-        onConfirm={() => {
-          if (confirmationStatus) return handleAction(confirmationStatus);
-        }}
+        onConfirm={() => handleAction("rejected")}
       />
+      <AlertDialog open={approvalOpen} onOpenChange={(open) => !loading && setApprovalOpen(open)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>申請を承認しますか？</AlertDialogTitle>
+            <AlertDialogDescription>承認する財布を確認してください。</AlertDialogDescription>
+          </AlertDialogHeader>
+          {walletLoadError || activeWallets.length === 0 ? (
+            <div role="alert" className="rounded-md border border-warning/50 bg-warning px-3 py-2 text-sm text-warning-foreground">
+              財布候補を取得できません。再読み込みしてください。
+              <Button type="button" variant="ghost" size="sm" onClick={() => router.refresh()}>
+                再読み込み
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              <label htmlFor={`approval-wallet-${transactionId}`} className="text-sm font-medium">財布</label>
+              <Select value={selectedWalletId} onValueChange={setSelectedWalletId}>
+                <SelectTrigger id={`approval-wallet-${transactionId}`}>
+                  <SelectValue placeholder="財布を選択してください" />
+                </SelectTrigger>
+                <SelectContent>
+                  {currentFinancialAccountId && !currentWalletActive && (
+                    <SelectItem value={currentFinancialAccountId} disabled>
+                      {currentFinancialAccountName ?? "現在の財布"}（無効）
+                    </SelectItem>
+                  )}
+                  {activeWallets.map((wallet) => (
+                    <SelectItem key={wallet.id} value={wallet.id}>{wallet.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={loading}>キャンセル</AlertDialogCancel>
+            <Button type="button" onClick={approve} disabled={loading || walletLoadError || !selectedWalletActive}>
+              {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+              承認する
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
