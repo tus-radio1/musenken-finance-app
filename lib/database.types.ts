@@ -332,7 +332,7 @@ isOneToOne: false
           Views: {
             "v_ledger_transactions": {
                   Row: {
-                    "accounting_group_id": string,"amount": number,"approval_status": Database["public"]['Enums']["approval_status"],"approved_by": string | null,"approved_by_name": string | null,"created_by": string | null,"created_by_name": string | null,"date": string,"description": string,"financial_account_id": string,"financial_account_name": string | null,"fiscal_year_id": number | null,"id": string,"receipt_url": string | null,"rejected_reason": string | null,"remarks": string | null,"subsidy_item_id": string | null,"transaction_kind": string,"transfer_id": string | null
+                    "accounting_group_id": string | null,"amount": number | null,"approval_status": Database["public"]['Enums']["approval_status"] | null,"approved_by": string | null,"approved_by_name": string | null,"created_by": string | null,"created_by_name": string | null,"date": string | null,"description": string | null,"financial_account_id": string | null,"financial_account_name": string | null,"fiscal_year_id": number | null,"id": string | null,"receipt_url": string | null,"rejected_reason": string | null,"remarks": string | null,"subsidy_item_id": string | null,"transaction_kind": string | null,"transfer_id": string | null
                   }
                   ComputedFields: never
                   Relationships: [
