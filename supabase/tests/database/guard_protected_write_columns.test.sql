@@ -224,10 +224,11 @@ SELECT set_config(
   true
 );
 
-SELECT lives_ok(
+SELECT throws_ok(
   $$UPDATE public.subsidy_items SET status = 'approved', approved_amount = 1000
     WHERE id = '50000000-0000-4000-8000-000000000005'$$,
-  '会計 can approve a subsidy item'
+  '42501', 'subsidy_status_rpc_required',
+  '会計 cannot approve a subsidy item through a direct Data API update'
 );
 SELECT lives_ok(
   $$UPDATE public.transactions
@@ -257,8 +258,8 @@ RESET ROLE;
 SELECT is(
   (SELECT status::text FROM public.subsidy_items
     WHERE id = '50000000-0000-4000-8000-000000000005'),
-  'approved',
-  'only the 会計 update changed the subsidy status'
+  'pending',
+  'direct Data API status attempts leave the subsidy item unchanged'
 );
 SELECT is(
   (SELECT approval_status::text FROM public.transactions
