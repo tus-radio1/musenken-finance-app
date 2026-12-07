@@ -258,3 +258,18 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 - Status (2026-12-07): implemented (Opus: DB guard migration `20261207100000_issue84_subsidy_rejected_transition.sql` + pgTAP; Sonnet: status descriptions/guide/summaries/docs). Main fixed flows.md gap table (8 resolved / 2 remain → #90). Verified by main: lint, typecheck, vitest 781, db reset, db lint, pgTAP 1097, build, E2E 86 passed / 4 skipped. Committed; PR to develop opened. Release: migration is compatible with current code (action already enforces the rule) → ships together.
 - Routing (user, 2026-12-07): Claude subagents; Sonnet for simple work.
 - Closes: #84.
+
+## Current Work: Issue #90 subsidy ↔ ledger, PR4 link foundation (Codex handoff)
+
+<!-- Maintained by the Claude main agent. Last updated: 2026-12-07. -->
+
+- Branch: `feat/subsidy-pr4-link-foundation` (from develop 7d6d3f4). Design: `.claude/docs/plans/subsidy-ledger-design.md` (§0 decisions, §12 PR breakdown). PR1 (#122) and PR3 (#94) done; #84 added a DB guard for 却下 (no `set_subsidy_status` RPC yet).
+- User decisions (2026-12-07): (1) no interim minimal fix — proceed with the full Option A from PR4 onward; #90 stays open until the series lands. (2) Legacy virtual items in 未執行 count as an expense only when `actual_amount > 0` (no fallback to requested_amount). (3) That rule applies to ALL fiscal years (no cutoff year).
+- Tape-measure double count RESOLVED (2026-12-07, user ran it in prod SQL Editor, verified read-only by main): subsidy item 637dcf86-… (巻き尺, 未執行) `actual_amount` 2198 → 0; the club-fee transaction 07bbf27d-… (-2,198, refunded) stays. FY2026 未執行 with actual > 0 is now 10 items, 43,837 yen.
+- Prod read-only counts (2026-12-07): 未執行 FY2025 4 (all actual 0, no receipt); FY2026 27 (11 with actual, sum 46,035; 2 have a receipt file but actual 0 → 会計 should enter actual amounts). Only 4 transactions have `subsidy_item_id` (all FY2025 paid items).
+- Routing (user, 2026-12-07): Claude subagents; Sonnet for simple work, Opus for data-integrity work.
+- Status (2026-12-07): user approved implementation. spec done: `.claude/docs/plans/subsidy-pr4-spec.md` (Opus). Implementation by Opus in progress: commit 4a (schema migration + types), commit 4b (get_budget_usage migration + app + tests + docs). Release 4a before 4b.
+- Spec decisions (user, 2026-12-07): Q2 = A (PR2 next, parallel with PR5; flag on only after PR2+PR5+PR6+PR7). Q1 = A (`[未執行] 品名`, 備考「支援金の対象外（未執行）。購入額を班の支出として計上」, badge 「支援金対象外（未執行）」). Legacy 未執行 rows are display-only (no 5-stage approval); future reimbursement via PR5 link + PR8 conversion; interim cases use the tape-measure procedure.
+- RELEASE GATE for 4b: user must confirm whether any of the 10 FY2026 legacy 未執行 items (mostly かわロボ班) were already reimbursed by club fees as separate transactions (double-count risk). Unconfirmed as of 2026-12-07.
+- Data cleanup DONE (user ran it, main verified read-only 2026-12-07): 2 FY2026 未執行 items (9357c228-…, 31a76e70-…) receipt_url NULL, both objects deleted from bucket `receipts`, evidence_url kept. Tape-measure receipt file stays.
+- Note: Supabase MCP on prod is read-only (UPDATE rejected); prod data writes must be run by the user.
