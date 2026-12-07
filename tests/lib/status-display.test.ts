@@ -2,9 +2,14 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  SUBSIDY_ACTIVE_STATUSES,
   SUBSIDY_STATUS_DISPLAY,
+  SUBSIDY_TERMINAL_STATUSES,
   TRANSACTION_STATUS_DISPLAY,
   getStatusDisplay,
+  getStatusOptions,
+  isActiveSubsidyStatus,
+  isTerminalSubsidyStatus,
 } from "@/lib/status-display";
 import { Constants } from "@/lib/database.types";
 import { updateSubsidyStatusSchema } from "@/lib/validations";
@@ -19,18 +24,21 @@ const EXPECTED_TRANSACTION_STATUSES = [
   "received",
 ];
 
-const EXPECTED_SUBSIDY_STATUSES = [
+// Flow order from docs/manual/business-flows/flows.md.
+const SUBSIDY_STATUSES_IN_FLOW_ORDER = [
   "pending",
   "accounting_received",
-  "approved",
   "rejected",
   "application_in_progress",
   "application_rejected",
-  "receipt_submitted",
+  "approved",
   "receipt_received",
-  "paid",
+  "receipt_submitted",
   "unexecuted",
+  "paid",
 ];
+
+const EXPECTED_SUBSIDY_STATUSES = SUBSIDY_STATUSES_IN_FLOW_ORDER;
 
 const SEMANTIC_VARIANTS = new Set([
   "success",
@@ -69,7 +77,7 @@ describe("status display registry", () => {
       EXPECTED_TRANSACTION_STATUSES.sort(),
     );
     expect(Object.keys(SUBSIDY_STATUS_DISPLAY).sort()).toEqual(
-      EXPECTED_SUBSIDY_STATUSES.sort(),
+      [...EXPECTED_SUBSIDY_STATUSES].sort(),
     );
 
     for (const display of [
@@ -79,6 +87,53 @@ describe("status display registry", () => {
       expect(display.label.length).toBeGreaterThan(0);
       expect(SEMANTIC_VARIANTS.has(display.variant)).toBe(true);
     }
+  });
+
+  it("lists subsidy statuses in flow order for dropdown options", () => {
+    expect(Object.keys(SUBSIDY_STATUS_DISPLAY)).toEqual(
+      SUBSIDY_STATUSES_IN_FLOW_ORDER,
+    );
+    expect(getStatusOptions("subsidy").map(({ value }) => value)).toEqual(
+      SUBSIDY_STATUSES_IN_FLOW_ORDER,
+    );
+  });
+
+  it("describes each subsidy status per the spec and marks terminal ones", () => {
+    for (const display of Object.values(SUBSIDY_STATUS_DISPLAY)) {
+      expect(display.description.length).toBeGreaterThan(0);
+    }
+    expect(SUBSIDY_STATUS_DISPLAY.rejected.description).toContain("会計");
+    expect(SUBSIDY_STATUS_DISPLAY.application_rejected.description).toContain(
+      "支援課",
+    );
+    expect(SUBSIDY_STATUS_DISPLAY.application_in_progress.description).toContain(
+      "支援課へ申請",
+    );
+    expect(SUBSIDY_STATUS_DISPLAY.unexecuted.description).toContain("出納帳");
+
+    for (const status of ["rejected", "application_rejected", "unexecuted"]) {
+      expect(
+        SUBSIDY_STATUS_DISPLAY[status as keyof typeof SUBSIDY_STATUS_DISPLAY]
+          .description,
+      ).toContain("終了");
+    }
+  });
+
+  it("puts every subsidy status in exactly one of the active and terminal buckets", () => {
+    expect([...SUBSIDY_TERMINAL_STATUSES].sort()).toEqual(
+      ["application_rejected", "paid", "rejected", "unexecuted"],
+    );
+    expect(SUBSIDY_ACTIVE_STATUSES).toHaveLength(6);
+
+    for (const status of SUBSIDY_STATUSES_IN_FLOW_ORDER) {
+      const buckets = [
+        isActiveSubsidyStatus(status),
+        isTerminalSubsidyStatus(status),
+      ].filter(Boolean);
+      expect(buckets, status).toHaveLength(1);
+    }
+    expect(isActiveSubsidyStatus("unknown")).toBe(false);
+    expect(isTerminalSubsidyStatus("unknown")).toBe(false);
   });
 
   it("keeps subsidy approval distinct from transaction approval", () => {

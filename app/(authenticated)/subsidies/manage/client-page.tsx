@@ -22,6 +22,7 @@ import { ManageEditDialog } from "./_components/manage-edit-dialog";
 import type { SubsidyItem, SortKey, SortOrder, EditFormState } from "./_components/types";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
 import { getStatusDisplay } from "@/lib/status-display";
+import { SubsidyStatusGuide } from "@/components/subsidy/subsidy-status-guide";
 
 export function SubsidiesManageClientPage({
   initialData,
@@ -372,6 +373,8 @@ export function SubsidiesManageClientPage({
         confirmLabel="変更する"
         onConfirm={handleConfirmStatusChange}
       />
+
+      <SubsidyStatusGuide />
 
       {/* フィルタバー */}
       <ManageFilterBar

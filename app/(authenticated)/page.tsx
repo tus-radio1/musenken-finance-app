@@ -14,6 +14,10 @@ import {
 import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/feedback/error-state";
+import {
+  isActiveSubsidyStatus,
+  isTerminalSubsidyStatus,
+} from "@/lib/status-display";
 
 export default async function Home() {
   const auth = await getCurrentUser();
@@ -116,25 +120,21 @@ export default async function Home() {
   // --- 今年度の集計（経費+支援金）---
   const totalCountThisYear = txList.length + subList.length;
 
-  // 申請中: 経費の「受付中」「受付済」+ 支援金の「受付中」「申請中(paid)」
+  // 申請中: 経費の「受付中」「受付済」+ 支援金の進行中ステータス（終了していないもの全部）
   const pendingCountThisYear =
     txList.filter((tx) =>
       ["pending", "accepted"].includes(tx.approval_status as string),
     ).length +
-    subList.filter((s) =>
-      ["pending", "paid"].includes(s.status as string),
-    ).length;
+    subList.filter((s) => isActiveSubsidyStatus(s.status as string)).length;
 
-  // 完了分: 経費と支援金の完了ステータスを合算
+  // 完了分: 経費の完了ステータス + 支援金の終了ステータス（受領済・却下・申請拒否・未執行）
   const approvedCountThisYear =
     txList.filter((tx) =>
       ["approved", "receipt_received", "refunded"].includes(
         tx.approval_status as string,
       ),
     ).length +
-    subList.filter((s) =>
-      ["receipt_submitted", "receipt_received"].includes(s.status as string),
-    ).length;
+    subList.filter((s) => isTerminalSubsidyStatus(s.status as string)).length;
 
   // 今年度の申請金額（経費の支出=負の金額の絶対値 + 支援金の申請額）
   const totalAmountThisYear =

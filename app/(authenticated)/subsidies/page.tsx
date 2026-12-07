@@ -10,6 +10,7 @@ import { getReceiptViewUrl } from "@/lib/receipt-url";
 import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/feedback/error-state";
+import { SubsidyStatusGuide } from "@/components/subsidy/subsidy-status-guide";
 
 const PAGE_SIZE = 50;
 
@@ -112,7 +113,7 @@ export default async function SubsidiesPage({
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           <Card>
             <CardContent className="pt-4 pb-3 px-4">
-              <div className="text-xs text-muted-foreground">申請中</div>
+              <div className="text-xs text-muted-foreground">受付中</div>
               <div className="text-2xl font-bold text-warning-foreground">
                 {pendingCount}件
               </div>
@@ -150,6 +151,8 @@ export default async function SubsidiesPage({
             </CardContent>
           </Card>
         </div>
+
+        <SubsidyStatusGuide />
 
         <Card>
           <CardHeader>
