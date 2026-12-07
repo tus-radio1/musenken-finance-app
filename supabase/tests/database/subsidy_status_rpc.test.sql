@@ -284,14 +284,36 @@ SELECT is(
   0::bigint, 'linked items allow only no-op, keep invalid rejection forbidden and consult otherwise'
 );
 
--- The old application uses this direct UPDATE during the PR2a compatibility
--- window. It remains valid and gets a database-computed version.
+-- Keep this test valid at both rollout boundaries: old direct writes work at
+-- PR2a, then PR2c closes them while RPC writes keep the same fixture state.
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"b2000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
-SELECT lives_ok(
-  $$UPDATE public.subsidy_items SET status = 'accounting_received'
-    WHERE id = 'b2500000-0000-4000-8000-000000000001'$$,
-  'old app direct status UPDATE still works after PR2a'
+SELECT CASE WHEN EXISTS (
+  SELECT 1 FROM pg_catalog.pg_trigger
+  WHERE tgrelid = 'public.subsidy_items'::regclass
+    AND tgname = 'a_guard_subsidy_items_status_write'
+) THEN
+  throws_ok(
+    $$UPDATE public.subsidy_items SET status = 'accounting_received'
+      WHERE id = 'b2500000-0000-4000-8000-000000000001'$$,
+    '42501', 'subsidy_status_rpc_required',
+    'PR2c direct API status update is denied'
+  )
+ELSE
+  lives_ok(
+    $$UPDATE public.subsidy_items SET status = 'accounting_received'
+      WHERE id = 'b2500000-0000-4000-8000-000000000001'$$,
+    'old app direct status UPDATE still works after PR2a'
+  )
+END;
+RESET ROLE;
+UPDATE public.subsidy_items SET status = 'accounting_received'
+WHERE id = 'b2500000-0000-4000-8000-000000000001'
+  AND status = 'pending';
+SET LOCAL ROLE authenticated;
+SELECT is(
+  (SELECT status::text FROM public.subsidy_items WHERE id = 'b2500000-0000-4000-8000-000000000001'),
+  'accounting_received', 'fixture is at the same status in the PR2a and PR2c schemas'
 );
 SELECT is(
   (SELECT version FROM public.subsidy_items WHERE id = 'b2500000-0000-4000-8000-000000000001'),
@@ -446,10 +468,12 @@ SELECT throws_ok(
 
 -- An accounting user may manage their own subsidy item; status RPC is not
 -- transaction reimbursement approval and has no self-approval prohibition.
-SELECT lives_ok(
-  $$UPDATE public.subsidy_items SET status = 'application_in_progress'
-    WHERE id = 'b2500000-0000-4000-8000-000000000006'$$,
-  'accounting user can use the legacy direct path during PR2a'
+SELECT is(
+  (public.set_subsidy_status(
+    'b2500000-0000-4000-8000-000000000006', 'pending', 1,
+    'application_in_progress', 'accounting self status transition', NULL, false
+  ) ->> 'applied'),
+  'true', 'accounting user may use the RPC for their own item'
 );
 SELECT is(
   (public.set_subsidy_status(

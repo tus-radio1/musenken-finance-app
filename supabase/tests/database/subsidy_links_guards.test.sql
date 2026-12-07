@@ -212,7 +212,7 @@ SELECT throws_ok($$UPDATE public.subsidy_items SET ledger_mode = 'linked' WHERE 
 SELECT throws_ok($$UPDATE public.subsidy_items SET filing_locked = true WHERE id = 'f9040400-0000-4000-8000-000000000024'$$,
   '42501', 'subsidy_items: ledger mode and filing lock are managed by RPCs', 'S3: 会計 cannot change filing_locked');
 SELECT throws_ok($$UPDATE public.subsidy_items SET status = 'receipt_submitted' WHERE id = 'f9040400-0000-4000-8000-000000000023'$$,
-  '42501', 'subsidy_items: linked item must be changed through its RPC', 'S4: 会計 cannot change a linked item status');
+  '42501', 'subsidy_status_rpc_required', 'PR2c: 会計 cannot change a linked item status through the Data API');
 SELECT throws_ok($$UPDATE public.subsidy_items SET approved_amount = 1400 WHERE id = 'f9040400-0000-4000-8000-000000000023'$$,
   '42501', 'subsidy_items: linked item must be changed through its RPC', 'S4: 会計 cannot change a linked item approved_amount');
 SELECT throws_ok($$UPDATE public.subsidy_items SET actual_amount = 200 WHERE id = 'f9040400-0000-4000-8000-000000000023'$$,
@@ -226,16 +226,17 @@ SELECT lives_ok(
     WHERE id = 'f9040400-0000-4000-8000-000000000023'$$,
   'S4: 会計 may resend unchanged values and edit remarks on a linked item'
 );
-SELECT lives_ok(
+SELECT throws_ok(
   $$UPDATE public.subsidy_items
     SET status = 'receipt_submitted', approved_amount = 1400, actual_amount = 200, receipt_url = 'pr4/receipt.pdf'
     WHERE id = 'f9040400-0000-4000-8000-000000000024'$$,
-  'S4: the same changes on a legacy item stay allowed for 会計 (manage page regression)'
+  '42501', 'subsidy_status_rpc_required',
+  'PR2c: legacy status changes also use the status RPC'
 );
 SELECT is(
   (SELECT status::text || '/' || approved_amount || '/' || actual_amount FROM public.subsidy_items WHERE id = 'f9040400-0000-4000-8000-000000000024'),
-  'receipt_submitted/1400/200',
-  'S4: legacy item changes are persisted'
+  'approved/1500/100',
+  'PR2c: denied legacy status change leaves all values unchanged'
 );
 
 SELECT set_config('request.jwt.claims', '{"sub":"f9040000-0000-4000-8000-000000000003","role":"authenticated"}', true);
@@ -244,7 +245,7 @@ SELECT throws_ok($$UPDATE public.subsidy_items SET ledger_mode = 'linked' WHERE 
 SELECT throws_ok($$UPDATE public.subsidy_items SET filing_locked = true WHERE id = 'f9040400-0000-4000-8000-000000000022'$$,
   '42501', 'subsidy_items: ledger mode and filing lock are managed by RPCs', 'S3: admin cannot change filing_locked');
 SELECT throws_ok($$UPDATE public.subsidy_items SET status = 'receipt_submitted' WHERE id = 'f9040400-0000-4000-8000-000000000023'$$,
-  '42501', 'subsidy_items: linked item must be changed through its RPC', 'S4: admin cannot change a linked item status');
+  '42501', 'subsidy_status_rpc_required', 'PR2c: admin cannot change a linked item status through the Data API');
 SELECT throws_ok($$UPDATE public.subsidy_items SET approved_amount = 1400 WHERE id = 'f9040400-0000-4000-8000-000000000023'$$,
   '42501', 'subsidy_items: linked item must be changed through its RPC', 'S4: admin cannot change a linked item approved_amount');
 SELECT throws_ok($$UPDATE public.subsidy_items SET actual_amount = 200 WHERE id = 'f9040400-0000-4000-8000-000000000023'$$,
@@ -256,9 +257,10 @@ SELECT lives_ok(
     WHERE id = 'f9040400-0000-4000-8000-000000000023'$$,
   'S4: admin may resend an unchanged status on a linked item'
 );
-SELECT lives_ok(
+SELECT throws_ok(
   $$UPDATE public.subsidy_items SET status = 'paid' WHERE id = 'f9040400-0000-4000-8000-000000000024'$$,
-  'S4: admin status change on a legacy item stays allowed'
+  '42501', 'subsidy_status_rpc_required',
+  'PR2c: admin must also use the status RPC for a legacy item'
 );
 RESET ROLE;
 

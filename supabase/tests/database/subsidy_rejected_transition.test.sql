@@ -61,35 +61,37 @@ SELECT set_config(
   '{"sub":"f8400000-0000-4000-8000-000000000002","role":"authenticated"}',
   true
 );
-SELECT lives_ok(
+SELECT throws_ok(
   $$UPDATE public.subsidy_items SET status = 'rejected'
     WHERE id = 'f8450000-0000-4000-8000-000000000001'$$,
-  'accounting can move accounting_received to rejected'
+  '42501', 'subsidy_status_rpc_required',
+  'accounting must use the status RPC even for accounting_received to rejected'
 );
 SELECT is(
   (SELECT status::text FROM public.subsidy_items WHERE id = 'f8450000-0000-4000-8000-000000000001'),
-  'rejected', 'accounting accounting_received to rejected is persisted'
+  'accounting_received', 'direct accounting rejection leaves the item unchanged'
 );
 SELECT throws_ok(
   $$UPDATE public.subsidy_items SET status = 'rejected'
     WHERE id = 'f8450000-0000-4000-8000-000000000002'$$,
-  '42501', 'subsidy_items: rejected is only reachable from accounting_received',
-  'accounting cannot move pending to rejected'
+  '42501', 'subsidy_status_rpc_required',
+  'accounting cannot move pending to rejected through the Data API'
 );
 SELECT throws_ok(
   $$UPDATE public.subsidy_items SET status = 'rejected'
     WHERE id = 'f8450000-0000-4000-8000-000000000003'$$,
-  '42501', 'subsidy_items: rejected is only reachable from accounting_received',
-  'accounting cannot move application_in_progress to rejected'
+  '42501', 'subsidy_status_rpc_required',
+  'accounting cannot move application_in_progress to rejected through the Data API'
 );
-SELECT lives_ok(
+SELECT throws_ok(
   $$UPDATE public.subsidy_items SET status = 'pending'
     WHERE id = 'f8450000-0000-4000-8000-000000000004'$$,
-  'accounting can move approved back to pending'
+  '42501', 'subsidy_status_rpc_required',
+  'accounting cannot move approved back to pending through the Data API'
 );
 SELECT is(
   (SELECT status::text FROM public.subsidy_items WHERE id = 'f8450000-0000-4000-8000-000000000004'),
-  'pending', 'accounting approved to pending is persisted'
+  'approved', 'direct accounting reopen leaves the item unchanged'
 );
 SELECT lives_ok(
   $$UPDATE public.subsidy_items SET remarks = 'reviewed'
@@ -100,14 +102,15 @@ SELECT is(
   (SELECT remarks FROM public.subsidy_items WHERE id = 'f8450000-0000-4000-8000-000000000005'),
   'reviewed', 'accounting remarks edit on a rejected item is persisted'
 );
-SELECT lives_ok(
+SELECT throws_ok(
   $$UPDATE public.subsidy_items SET status = 'accounting_received'
     WHERE id = 'f8450000-0000-4000-8000-000000000006'$$,
-  'accounting can move rejected back to accounting_received'
+  '42501', 'subsidy_status_rpc_required',
+  'accounting cannot move rejected back through the Data API'
 );
 SELECT is(
   (SELECT status::text FROM public.subsidy_items WHERE id = 'f8450000-0000-4000-8000-000000000006'),
-  'accounting_received', 'accounting rejected to accounting_received is persisted'
+  'rejected', 'direct accounting reopen from rejected leaves the item unchanged'
 );
 SELECT throws_ok(
   $$INSERT INTO public.subsidy_items (
@@ -117,8 +120,8 @@ SELECT throws_ok(
       'activity', 1, 'equipment', 'f8430000-0000-4000-8000-000000000001', 'f8400000-0000-4000-8000-000000000002',
       2097, 'accounting inserted rejected', 1000, 'reason', 'rejected'
     )$$,
-  '42501', 'subsidy_items: rejected is only reachable from accounting_received',
-  'accounting cannot insert an item that is already rejected'
+  '42501', 'subsidy_status_rpc_required',
+  'accounting cannot insert a nonpending item through the Data API'
 );
 RESET ROLE;
 
@@ -129,35 +132,37 @@ SELECT set_config(
   '{"sub":"f8400000-0000-4000-8000-000000000003","role":"authenticated"}',
   true
 );
-SELECT lives_ok(
+SELECT throws_ok(
   $$UPDATE public.subsidy_items SET status = 'rejected'
     WHERE id = 'f8450000-0000-4000-8000-000000000011'$$,
-  'admin can move accounting_received to rejected'
+  '42501', 'subsidy_status_rpc_required',
+  'admin must use the status RPC even for accounting_received to rejected'
 );
 SELECT is(
   (SELECT status::text FROM public.subsidy_items WHERE id = 'f8450000-0000-4000-8000-000000000011'),
-  'rejected', 'admin accounting_received to rejected is persisted'
+  'accounting_received', 'direct admin rejection leaves the item unchanged'
 );
 SELECT throws_ok(
   $$UPDATE public.subsidy_items SET status = 'rejected'
     WHERE id = 'f8450000-0000-4000-8000-000000000012'$$,
-  '42501', 'subsidy_items: rejected is only reachable from accounting_received',
-  'admin cannot move pending to rejected'
+  '42501', 'subsidy_status_rpc_required',
+  'admin cannot move pending to rejected through the Data API'
 );
 SELECT throws_ok(
   $$UPDATE public.subsidy_items SET status = 'rejected'
     WHERE id = 'f8450000-0000-4000-8000-000000000013'$$,
-  '42501', 'subsidy_items: rejected is only reachable from accounting_received',
-  'admin cannot move application_in_progress to rejected'
+  '42501', 'subsidy_status_rpc_required',
+  'admin cannot move application_in_progress to rejected through the Data API'
 );
-SELECT lives_ok(
+SELECT throws_ok(
   $$UPDATE public.subsidy_items SET status = 'pending'
     WHERE id = 'f8450000-0000-4000-8000-000000000014'$$,
-  'admin can move approved back to pending'
+  '42501', 'subsidy_status_rpc_required',
+  'admin cannot move approved back to pending through the Data API'
 );
 SELECT is(
   (SELECT status::text FROM public.subsidy_items WHERE id = 'f8450000-0000-4000-8000-000000000014'),
-  'pending', 'admin approved to pending is persisted'
+  'approved', 'direct admin reopen leaves the item unchanged'
 );
 SELECT lives_ok(
   $$UPDATE public.subsidy_items SET remarks = 'reviewed'
@@ -168,14 +173,15 @@ SELECT is(
   (SELECT remarks FROM public.subsidy_items WHERE id = 'f8450000-0000-4000-8000-000000000015'),
   'reviewed', 'admin remarks edit on a rejected item is persisted'
 );
-SELECT lives_ok(
+SELECT throws_ok(
   $$UPDATE public.subsidy_items SET status = 'accounting_received'
     WHERE id = 'f8450000-0000-4000-8000-000000000016'$$,
-  'admin can move rejected back to accounting_received'
+  '42501', 'subsidy_status_rpc_required',
+  'admin cannot move rejected back through the Data API'
 );
 SELECT is(
   (SELECT status::text FROM public.subsidy_items WHERE id = 'f8450000-0000-4000-8000-000000000016'),
-  'accounting_received', 'admin rejected to accounting_received is persisted'
+  'rejected', 'direct admin reopen from rejected leaves the item unchanged'
 );
 SELECT throws_ok(
   $$INSERT INTO public.subsidy_items (
@@ -185,8 +191,8 @@ SELECT throws_ok(
       'activity', 1, 'equipment', 'f8430000-0000-4000-8000-000000000001', 'f8400000-0000-4000-8000-000000000003',
       2097, 'admin inserted rejected', 1000, 'reason', 'rejected'
     )$$,
-  '42501', 'subsidy_items: rejected is only reachable from accounting_received',
-  'admin cannot insert an item that is already rejected'
+  '42501', 'subsidy_status_rpc_required',
+  'admin cannot insert a nonpending item through the Data API'
 );
 RESET ROLE;
 
@@ -225,8 +231,8 @@ SELECT set_config(
 SELECT throws_ok(
   $$UPDATE public.subsidy_items SET status = 'rejected'
     WHERE id = 'f8450000-0000-4000-8000-000000000031'$$,
-  '42501', NULL,
-  'applicant cannot move their pending item to rejected'
+  '42501', 'subsidy_status_rpc_required',
+  'applicant cannot move their pending item through the Data API'
 );
 SELECT throws_ok(
   $$INSERT INTO public.subsidy_items (
@@ -236,8 +242,8 @@ SELECT throws_ok(
       'activity', 1, 'equipment', 'f8430000-0000-4000-8000-000000000001', 'f8400000-0000-4000-8000-000000000001',
       2097, 'applicant inserted rejected', 1000, 'reason', 'rejected'
     )$$,
-  '42501', NULL,
-  'applicant cannot insert an item that is already rejected'
+  '42501', 'subsidy_status_rpc_required',
+  'applicant cannot insert a nonpending item through the Data API'
 );
 RESET ROLE;
 SELECT is(
