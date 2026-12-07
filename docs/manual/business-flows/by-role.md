@@ -194,7 +194,7 @@
 - 財布の変更は保存済み・変更後の年度がともに現年度の場合のみ。過年度・年度不明の財布訂正は管理者のみ。
 - 取引の申請者・承認者の付け替え（`lib/roles/permissions.ts:181-183`）。
 - 支援金の申請者・申請日時・受領日・経費種別・申請理由・根拠書類の編集（`app/(authenticated)/subsidies/manage/_components/manage-edit-dialog.tsx:86-186`）。
-- 出納帳に関連取引がある支援金を「未執行」にすること（`app/(authenticated)/subsidies/manage/actions.ts:77-81`）。
+- 支援金と紐づけた取引（購入・入金）の金額・日付・班・年度・領収書の直接編集と削除。DB のガードが会計・管理者を含む全員の直接操作を拒否します（`supabase/migrations/20261208100000_subsidy_pr4_link_foundation.sql`、#90・PR4）。現在は紐づけた取引自体がありません。
 - 財布マスタ（金庫・銀行口座）の管理（画面自体が未実装。権限上も管理者のみ）。
 - パスワードリセット、保護された役職の付け替え。
 
