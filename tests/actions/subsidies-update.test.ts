@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { revalidatePath } from "next/cache";
 import {
   createSupabaseMock,
   eqValue,
@@ -31,8 +32,38 @@ let isAccounting: boolean;
 // Status seen by the write; differs from itemStatus to simulate a concurrent change.
 let statusAtWrite: string | null;
 let applicantMutationError: { code: string; message: string } | null;
+let malformedStatusRpcResult: boolean;
 
 function resolveQuery(call: QueryCall): QueryResult {
+  if (call.table === "set_subsidy_status" && call.op === "rpc") {
+    if (malformedStatusRpcResult) return { data: { applied: true } };
+    const args = call.payload as { p_expected_from: string; p_expected_version: number; p_to: string; p_dry_run: boolean };
+    if (args.p_to === "rejected" && args.p_expected_from !== "accounting_received") {
+      return { error: { code: "42501", message: "subsidy_rejected_from_invalid" } };
+    }
+    return { data: {
+      schema_version: 1,
+      id: ITEM_ID,
+      ledger_mode: "legacy_virtual",
+      from: args.p_expected_from,
+      to: args.p_to,
+      version: args.p_expected_version,
+      result_version: args.p_expected_version + (args.p_dry_run ? 1 : 1),
+      class: "warn",
+      can_execute: true,
+      dry_run: args.p_dry_run,
+      applied: !args.p_dry_run,
+      idempotent: false,
+      reason_required: true,
+      effective_approved_amount: 0,
+      effects: {
+        transactions: "unchanged", amount_fields: "preserved", receipt_fields: "preserved",
+        filing_locked_before: false, filing_locked_after: false, legacy_ledger_may_change: true,
+      },
+      warnings: ["legacy_ledger_recalculated", "transactions_preserved"],
+      blockers: [],
+    } };
+  }
   if (call.table === "update_own_subsidy_item" && call.op === "rpc") {
     if (applicantMutationError) return { data: null, error: applicantMutationError };
     if (statusAtWrite && statusAtWrite !== itemStatus) {
@@ -56,7 +87,7 @@ function resolveQuery(call: QueryCall): QueryResult {
     const statusFilter = eqValue(call, "status");
     const matches =
       statusFilter === undefined || statusFilter === (statusAtWrite ?? itemStatus);
-    return { data: matches ? [{ id: ITEM_ID }] : [] };
+    return { data: matches ? [{ id: ITEM_ID, version: 4 }] : [] };
   }
   return { error: null };
 }
@@ -136,12 +167,14 @@ type MyUpdateValues = Parameters<typeof updateMySubsidyItem>[1];
 type ManageUpdates = Parameters<typeof updateSubsidyItem>[1];
 
 beforeEach(() => {
+  vi.mocked(revalidatePath).mockClear();
   vi.spyOn(console, "error").mockImplementation(() => {});
   itemStatus = "pending";
   itemOwner = APPLICANT_ID;
   isAccounting = true;
   statusAtWrite = null;
   applicantMutationError = null;
+  malformedStatusRpcResult = false;
   userDb = createSupabaseMock(resolveQuery);
   adminDb = createSupabaseMock(resolveQuery);
 });
@@ -268,7 +301,7 @@ describe("updateSubsidyItem (manage)", () => {
 
     const result = await updateSubsidyItem(ITEM_ID, updates);
 
-    expect(result).toEqual({ success: true });
+    expect(result).toEqual({ success: true, version: 4 });
     expect(updatePayloads(userDb)).toEqual([
       { approved_amount: 5000, remarks: "ok" },
     ]);
@@ -285,34 +318,78 @@ describe("updateSubsidyItem (manage)", () => {
 });
 
 describe("updateSubsidyStatus (manage)", () => {
-  it("changes unexecuted status without deleting linked transactions", async () => {
-    const result = await updateSubsidyStatus(ITEM_ID, "unexecuted");
+  const statusInput = { id: ITEM_ID, expectedFrom: "pending", expectedVersion: 3, to: "unexecuted", reason: "支援金を受け取れないため", dryRun: false } as const;
 
-    expect(result).toEqual({ success: true });
-    expect(updatePayloads(userDb)).toEqual([{ status: "unexecuted" }]);
+  it("routes status changes through the audited RPC and does not touch transactions", async () => {
+    const result = await updateSubsidyStatus(statusInput);
+
+    expect(result).toMatchObject({ success: true, result: { applied: true, dry_run: false, version: 3 } });
+    expect(userDb.client.rpc).toHaveBeenCalledWith("set_subsidy_status", {
+      p_id: ITEM_ID, p_expected_from: "pending", p_expected_version: 3, p_to: "unexecuted",
+      p_reason: "支援金を受け取れないため", p_approved_amount: undefined, p_dry_run: false,
+    });
+    expect(updatePayloads(userDb)).toHaveLength(0);
     expect(writesTo(userDb.calls, "transactions")).toHaveLength(0);
   });
 
   it("rejects a move to rejected from any status other than accounting_received", async () => {
-    itemStatus = "pending";
-
-    const result = await updateSubsidyStatus(ITEM_ID, "rejected");
+    const result = await updateSubsidyStatus({ id: ITEM_ID, expectedFrom: "pending", expectedVersion: 3, to: "rejected", reason: "申請内容が要件外", dryRun: false });
 
     expect(result).toEqual({
       error: "却下にできるのは受付済の申請のみです",
+      errorKey: "subsidy_rejected_from_invalid",
     });
     expect(updatePayloads(userDb)).toHaveLength(0);
   });
 
-  it("allows rejected from accounting_received and guards the write by current status", async () => {
-    itemStatus = "accounting_received";
+  it("passes current status, version, and a zero amount through dry-run", async () => {
+    const result = await updateSubsidyStatus({
+      id: ITEM_ID, expectedFrom: "accounting_received", expectedVersion: 9,
+      to: "approved", approvedAmount: 0, dryRun: true,
+    });
 
-    const result = await updateSubsidyStatus(ITEM_ID, "rejected");
+    expect(result).toMatchObject({ success: true, result: { dry_run: true, applied: false } });
+    expect(userDb.client.rpc).toHaveBeenCalledWith("set_subsidy_status", expect.objectContaining({
+      p_expected_from: "accounting_received", p_expected_version: 9, p_to: "approved",
+      p_approved_amount: 0, p_dry_run: true,
+    }));
+    expect(writesTo(userDb.calls, "subsidy_items")).toHaveLength(0);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
 
-    expect(result).toEqual({ success: true });
-    const [update] = writesTo(userDb.calls, "subsidy_items").filter(
-      (call) => call.op === "update",
-    );
-    expect(eqValue(update, "status")).toBe("accounting_received");
+  it("revalidates the dependent views only after a real RPC mutation", async () => {
+    const result = await updateSubsidyStatus(statusInput);
+
+    expect(result).toMatchObject({ success: true, result: { applied: true } });
+    expect(revalidatePath).toHaveBeenCalledWith("/subsidies");
+    expect(revalidatePath).toHaveBeenCalledWith("/subsidies/manage");
+    expect(revalidatePath).toHaveBeenCalledWith("/");
+    expect(revalidatePath).toHaveBeenCalledWith("/ledger");
+    expect(revalidatePath).toHaveBeenCalledWith("/budget");
+  });
+
+  it("rejects invalid input before calling the RPC", async () => {
+    const result = await updateSubsidyStatus({
+      id: ITEM_ID, expectedFrom: "pending", expectedVersion: 0, to: "approved", dryRun: true,
+    });
+
+    expect(result).toEqual({ error: "入力データが不正です" });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-manager before calling the RPC", async () => {
+    isAccounting = false;
+    const result = await updateSubsidyStatus(statusInput);
+
+    expect(result).toEqual({ error: "権限がありません" });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when the RPC response does not match its runtime schema", async () => {
+    malformedStatusRpcResult = true;
+    const result = await updateSubsidyStatus(statusInput);
+
+    expect(result).toMatchObject({ error: "ステータスの更新に失敗しました", errorKey: "unknown" });
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 });

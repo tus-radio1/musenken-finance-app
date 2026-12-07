@@ -57,7 +57,8 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 経費の承認 / 却下 | `components/approval-actions.tsx`、`app/actions.ts:293`（`updateTransactionStatus`） | 完了 | 通常取引の承認者は admin と会計。班長は承認できず、本人の申請も承認不可 |
 | 領収書アップロード（経費） | `components/transaction/receipt-upload.tsx`、`lib/image.ts`、`app/actions.ts:73` | 一部 | 詳細は後述。ボタンでファイルを選ぶ方式のみで、D&D はない |
 | 支援金申請 一覧・新規・編集・削除 | `app/(authenticated)/subsidies/page.tsx`、`components/subsidy-form.tsx`、`components/subsidy-items-table.tsx`、`components/subsidy/items-edit-dialog.tsx`、`app/(authenticated)/subsidies/actions.ts` | 一部 | 新規申請時は「根拠書類」（見積書等）のアップロードが必須。仕様 C3 の「領収書（必須）」とは異なり、領収書は承認後に提出する流れ（`subsidies/actions.ts:9`）。実装が新しく、仕様書が古い可能性が高い |
-| 支援金管理（ステータス変更・詳細編集・削除） | `app/(authenticated)/subsidies/manage/*` | 完了 | admin / 会計のみ（`subsidies/manage/actions.ts:21`）。過年度は admin 以外は読み取り専用（`subsidies/manage/page.tsx:53`） |
+| 支援金状態変更 RPC（#90・PR2） | `set_subsidy_status`、`app/(authenticated)/subsidies/manage/*`、`lib/subsidy-status.ts` | 完了 | dry-run・確認・理由・版数による競合検出・二重監査ログを実装。会計は現年度のみ、admin は過年度も理由付きで変更可能。PR2c は Data API からの直接状態更新・pending 以外での新規登録を拒否。linked 項目は同状態の no-op 以外は不可。取引は変更・削除しない。機能フラグ `subsidy_linked_ledger_enabled` は `false` のまま。購入・入金連携は PR5〜PR7 の対象 |
+| 支援金管理（申請・詳細編集・論理削除） | `app/(authenticated)/subsidies/manage/*` | 完了 | admin / 会計のみ（`subsidies/manage/actions.ts`）。会計は過年度を読み取り専用。算定額・実経費額の既存編集は継続（PR2 Q4） |
 | 出納帳（班別） | `app/(authenticated)/ledger/page.tsx`、`app/(authenticated)/ledger/actions.ts`、`components/ledger-view.tsx`、`components/ledger/*`、`lib/ledger.ts` | 完了 | 支援金を仮想行として統合。PR4（#90）から従来方式（仮想行）と紐づけ方式の両方に対応し、紐づけた取引には「支援金: 品名」のバッジを付ける（機能フラグはオフで、現在は従来方式だけ）。「未執行」の申請項目は実経費額が 0 より大きいときだけ班の支出として 1 行計上する（`lib/ledger-subsidy.ts`）。グループ閲覧制限はサーバー側で判定（`ledger/actions.ts:64-76`）。Realtime 購読あり（`components/ledger-view.tsx:212-227`） |
 | 部全体会計・財布別残高 | `supabase/migrations/20260612120000_add_club_wide_ledger.sql`、`components/ledger/club-ledger-summary.tsx`、`lib/auth/permissions.ts`（`canViewClubLedger`） | 一部 | 閲覧・既存の集計・財布フィルタは実装済み。残高の対象範囲・定義は Issue #67 で検討中（累積残高とは未確定）。財布マスタ（`financial_accounts`）の管理 UI は Issue #81 の対象 |
 | 取引財布の選択・訂正（#94） | `app/actions.ts`、`components/transaction-form.tsx`、`components/approval-actions.tsx`、`supabase/migrations/20261206140000_issue94_wallet_selection.sql` | 完了 | 会計・管理者が登録・編集・承認時に有効な財布を選択。申請者編集では既存値を保持し、無効財布は新規割当・承認に使えない。残高定義（#67）と財布マスタ UI（#81）は別 Issue |
@@ -67,7 +68,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 予算管理（年度予算・グループ追加・有効/無効・年度データ削除） | `app/(authenticated)/budget/*` | 完了 | 繰入金・収入（carryover）にも対応（`20260426130000_add_carryover_and_income.sql`） |
 | 会計年度の自動切替 | `private.rollover_fiscal_year()` | 完了 | `pg_cron` から SQL を直接実行。対象年度がなければ cron 実行が失敗するため、年度を事前作成する |
 | 設定（パスワード変更・テーマ） | `app/(authenticated)/settings/*` | 完了 | |
-| 監査ログ | `lib/audit-log.ts`、`app/(authenticated)/audit-logs/page.tsx` | 完了 | 2026-10-25：会計・admin 向け変更履歴。対象・操作・変更者・期間フィルター、50件単位のページ送り、変更項目の差分表示。RLS の SELECT ポリシーを会計向けに追加 |
+| 監査ログ | `lib/audit-log.ts`、`lib/audit-log-display.ts`、`app/(authenticated)/audit-logs/page.tsx` | 完了 | 会計・admin 向け。支援金 RPC 操作は状態遷移・理由・区分を表示し、内部 `_rpc` メタデータを重複した差分項目として表示しない |
 | 旧 admin 画面 | `app/(authenticated)/admin/users/page.tsx`、`admin/actions.ts`、`admin/create-user.ts` | 廃止 | ページは `notFound()`。`setGlobalAdmin` などの Server Action は `lib/validations.ts` 以外から参照されておらず、デッドコード |
 | Tier 7（仮部員・OB/OG）のアクセス制限 | `lib/roles/permissions.ts`、`supabase/migrations/20261204180000_enforce_read_visibility.sql` | 完了 | `仮部員`・`OB`・`OG`・`OB・OG` は他ロールより優先。共有台帳・部員情報・他人の申請は閲覧不可。自分の既存申請と領収書は閲覧のみで、新規申請や編集は不可。詳細は[閲覧方針](../security/visibility-policy.md) |
 
@@ -80,7 +81,8 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 - テーブル: `profiles`、`roles`、`user_roles`、`accounting_groups`、`fiscal_years`、`budgets`、`transactions`、`subsidy_items`、`subsidy_item_links`（支援金と取引の紐づけ、#90・PR4）、`audit_logs`、`system_config`、`financial_accounts`
 - ビュー: `v_ledger_transactions`（`20260327130000_add_ledger_view.sql`、部全体会計マイグレーションで再定義）
 - ENUM: `approval_status`（`pending` / `accepted` / `approved` / `rejected` / `receipt_received` / `refunded` / `received`）、`subsidy_status`（初期 6 値に `application_rejected` / `unexecuted` / `accounting_received` / `application_in_progress` などを追加）、`subsidy_category`、`subsidy_expense_type`、`income_type`
-- 関数: `is_admin()`、`has_role()`、`is_accounting_or_admin()`、`is_club_group()`、`get_budget_usage()`、`create_transfer()`。`get_budget_usage()` は従来方式の申請項目を仮想行（「未執行」は実経費額が 0 より大きいときの支出だけ）として、紐づけ方式の申請項目は実際の取引として 1 回ずつ数えます。紐づけた入金は「受領済み」（`received`）になるまで収入に含めません（`20261208110000_subsidy_pr4_budget_usage_dual_mode.sql`）
+- 関数: `is_admin()`、`has_role()`、`is_accounting_or_admin()`、`is_club_group()`、`get_budget_usage()`、`create_transfer()`、`set_subsidy_status()`。`set_subsidy_status()` は状態・版数を照合し、変更の dry-run、権限・年度・遷移検証、操作監査を一つの DB 処理で行います。`get_budget_usage()` は従来方式の申請項目を仮想行（「未執行」は実経費額が 0 より大きいときの支出だけ）として、紐づけ方式の申請項目は実際の取引として 1 回ずつ数えます。紐づけた入金は「受領済み」（`received`）になるまで収入に含めません（`20261208110000_subsidy_pr4_budget_usage_dual_mode.sql`）
+- `subsidy_items.version` は実質的な行更新ごとに DB が 1 増やします。状態遷移はこの版数と現在状態の両方が一致するときだけ実行されます。
 - 論理削除: `transactions` / `subsidy_items` などに `deleted_at`（`20260320100000_add_soft_delete_columns.sql`）
 - 型定義: `lib/database.types.ts`（`npm run db:types` で生成）
 

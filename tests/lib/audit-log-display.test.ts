@@ -58,6 +58,12 @@ describe("audit diffs", () => {
     expect(auditValueText(null)).toBe("null");
     expect(auditValueText({ nested: [false, 0] })).toBe('{"nested":[false,0]}');
   });
+  it("does not duplicate private RPC metadata in the visible field diff", () => {
+    expect(auditChangedFields(
+      { status: "pending" },
+      { status: "approved", _rpc: { name: "set_subsidy_status", reason: "確認済み" } },
+    )).toEqual([{ key: "status", before: "pending", after: "approved" }]);
+  });
 });
 
 describe("audit summaries", () => {
@@ -77,6 +83,12 @@ describe("audit summaries", () => {
     expect(auditRecordSummary("profiles", null, { name: "部員", student_number: "1234567" }, "id")).toBe("部員");
     expect(auditRecordSummary("subsidy_items", { name: "支援金" }, null, "id")).toBe("支援金");
     expect(auditRecordSummary("transactions", null, null, "id")).toBe("id");
+  });
+  it("shows subsidy status RPC transitions with reason and class", () => {
+    expect(auditRecordSummary("subsidy_items", { status: "approved" }, {
+      name: "合宿費", status: "unexecuted",
+      _rpc: { name: "set_subsidy_status", transition_class: "warn", reason: "領収書が間に合わない", warning_keys: [] },
+    }, "id")).toBe("合宿費 / 審査通過 → 未執行 / 確認付き / 理由: 領収書が間に合わない");
   });
   it("summarizes the exact password reset request marker with its target ID", () => {
     const targetId = "22222222-2222-4222-8222-222222222222";

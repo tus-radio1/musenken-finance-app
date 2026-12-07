@@ -357,7 +357,7 @@ Use stable lowercase message keys in PostgreSQL `MESSAGE`; the app maps `(code,m
 | `42501` | `subsidy_group_filing_denied` | この会計グループでは操作できません |
 | `42501` | `subsidy_past_year_denied` | 過去年度の変更には管理者権限が必要です |
 | `P0002` | `subsidy_item_not_found` | 対象の申請が見つかりません。再読み込みしてください |
-| `40001` | `subsidy_status_conflict` | 申請が更新されています。再読み込みして確認し直してください |
+| `55000` | `subsidy_status_conflict` | 申請が更新されています。再読み込みして確認し直してください |
 | `22023` | `subsidy_invalid_input` | 入力データが不正です |
 | `22023` | `subsidy_approved_amount_required` | 審査通過にするには算定額を入力してください |
 | `22023` | `subsidy_reason_required` | 変更理由を入力してください |
@@ -369,6 +369,8 @@ Use stable lowercase message keys in PostgreSQL `MESSAGE`; the app maps `(code,m
 | `42501` | `subsidy_status_rpc_required` | 画面を再読み込みして、状況変更から操作してください |
 | `42501` | `subsidy_version_managed_by_database` | 申請の更新情報が不正です。再読み込みしてください |
 | `40P01` / `55P03` | Any | 他の操作と競合しました。再読み込みして確認し直してください |
+
+Never raise class-40 SQLSTATEs (`40001`, `40P01`) from RPC code: PostgREST treats them as retryable and, in PostgREST 14, retries without end (local hang observed 2026-12-07). The conflict error therefore uses `55000`.
 
 Unrecognized errors map to 「ステータスの更新に失敗しました」 and are logged server-side with code/key, without exposing raw SQL details. No automatic mutation retry.
 

@@ -106,10 +106,15 @@ export const updateUserPasswordSchema = z.object({
     ),
 });
 
-/** updateSubsidyStatus */
+/** setSubsidyStatus */
 export const updateSubsidyStatusSchema = z.object({
   id: uuidSchema,
-  status: z.enum(Constants.public.Enums.subsidy_status),
+  expectedFrom: z.enum(Constants.public.Enums.subsidy_status),
+  expectedVersion: z.number().int().positive(),
+  to: z.enum(Constants.public.Enums.subsidy_status),
+  reason: z.string().max(1000).optional(),
+  approvedAmount: z.number().int().min(0).max(2_147_483_647).optional(),
+  dryRun: z.boolean(),
 });
 
 // DB enum values, taken from the generated types so validated input keeps its
