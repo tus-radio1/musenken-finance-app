@@ -23,6 +23,7 @@ import {
 } from "@/lib/constants/subsidy";
 import { getReceiptViewUrl } from "@/lib/receipt-url";
 import { getStatusOptions } from "@/lib/status-display";
+import { getSubsidyStatusTargetRestriction } from "@/lib/subsidy-status";
 import { EmptyState } from "@/components/feedback/empty-state";
 import type { SubsidyItem, SortKey, SortOrder } from "./types";
 
@@ -30,7 +31,7 @@ type ManageDesktopTableProps = {
   filteredItems: SubsidyItem[];
   openDetailRows: Set<string>;
   onToggleDetailRow: (id: string) => void;
-  onStatusChange: (id: string, newStatus: string) => void;
+  onStatusChange: (id: string, newStatus: SubsidyItem["status"]) => void;
   onEditClick: (item: SubsidyItem) => void;
   onSortToggle: (key: SortKey) => void;
   sortKey: SortKey;
@@ -149,28 +150,28 @@ export function ManageDesktopTable({
                 </td>
 
                 <td className="p-3">
-                  <Select
-                    value={item.status}
-                    onValueChange={(val) => onStatusChange(item.id, val)}
-                    disabled={isReadOnly}
-                  >
-                    <SelectTrigger className="w-[120px] h-8 relative shrink-0">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {getStatusOptions("subsidy")
-                        .filter(({ value }) =>
-                          value !== "rejected" ||
-                          item.status === "accounting_received" ||
-                          item.status === "rejected",
-                        )
-                        .map(({ value, label }) => (
-                        <SelectItem key={value} value={value}>
-                          {label}
-                        </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
+                  <div className="space-y-1">
+                    <Select
+                      value={item.status}
+                      onValueChange={(val) => onStatusChange(item.id, val as SubsidyItem["status"])}
+                      disabled={isReadOnly}
+                    >
+                      <SelectTrigger className="w-[145px] h-8 relative shrink-0">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {getStatusOptions("subsidy").map(({ value, label }) => {
+                          const restriction = getSubsidyStatusTargetRestriction(item.status, value as SubsidyItem["status"], item.ledger_mode);
+                          return <SelectItem key={value} value={value} disabled={isReadOnly || restriction !== null}>
+                            {label}{restriction === "consult" ? "（会計確認）" : restriction === "forbidden" ? "（変更不可）" : ""}
+                          </SelectItem>;
+                        })}
+                      </SelectContent>
+                    </Select>
+                    {item.ledger_mode === "linked" && <p className="max-w-[150px] text-[10px] text-muted-foreground">購入連携のある申請は、PR2では状況変更できません。</p>}
+                    {item.status === "paid" && <p className="max-w-[150px] text-[10px] text-muted-foreground">受領済からの変更は、会計処理の確認が必要です。</p>}
+                    {item.status !== "receipt_submitted" && item.status !== "paid" && <p className="max-w-[150px] text-[10px] text-muted-foreground">受領済にできるのは領収書提出済からのみです。</p>}
+                  </div>
                 </td>
 
                 <td className="p-3 text-right">

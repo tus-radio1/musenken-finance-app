@@ -41,7 +41,22 @@ function accessFor(actor: Actor) {
 let actor: Actor;
 // Rows the subsidy_items write reports back (RLS can filter to []).
 let writtenRows: Array<{ id: string }>;
+let statusRpcError: { code: string; message: string } | null;
 function resolveQuery(call: QueryCall): QueryResult {
+  if (call.table === "set_subsidy_status" && call.op === "rpc") {
+    if (statusRpcError) return { error: statusRpcError };
+    const args = call.payload as { p_expected_from: string; p_expected_version: number; p_to: string; p_dry_run: boolean };
+    return { data: {
+      schema_version: 1, id: ITEM_ID, ledger_mode: "legacy_virtual",
+      from: args.p_expected_from, to: args.p_to, version: args.p_expected_version,
+      result_version: args.p_expected_version + (args.p_dry_run ? 1 : 1),
+      class: "allow", can_execute: true, dry_run: args.p_dry_run,
+      applied: !args.p_dry_run, idempotent: false, reason_required: false,
+      effective_approved_amount: null,
+      effects: { transactions: "unchanged", amount_fields: "preserved", receipt_fields: "preserved", filing_locked_before: false, filing_locked_after: false, legacy_ledger_may_change: true },
+      warnings: ["legacy_ledger_recalculated"], blockers: [],
+    } };
+  }
   if (call.table === "subsidy_items" && call.op === "select") {
     return {
       data: {
@@ -107,6 +122,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   actor = "accounting";
   writtenRows = [];
+  statusRpcError = null;
   userDb = createSupabaseMock(resolveQuery);
   adminDb = createSupabaseMock(resolveQuery);
 });
@@ -133,10 +149,13 @@ describe("0-row subsidy writes", () => {
     expect(result).toHaveProperty("error");
   });
 
-  it("updateSubsidyStatus reports an error when no row was updated", async () => {
-    const result = await updateSubsidyStatus(ITEM_ID, "approved");
+  it("updateSubsidyStatus reports an RPC failure without attempting a direct write", async () => {
+    statusRpcError = { code: "55000", message: "subsidy_status_conflict" };
+    const result = await updateSubsidyStatus({ id: ITEM_ID, expectedFrom: "pending", expectedVersion: 2, to: "approved", dryRun: false });
 
-    expect(result).toHaveProperty("error");
+    expect(result).toMatchObject({ error: "申請が更新されています。再読み込みして確認し直してください", errorKey: "subsidy_status_conflict" });
+    expect(userDb.client.rpc).toHaveBeenCalledWith("set_subsidy_status", expect.any(Object));
+    expect(writesTo(userDb.calls, "subsidy_items")).toHaveLength(0);
   });
 
   it("updateSubsidyItem reports an error when no row was updated", async () => {
@@ -168,13 +187,14 @@ describe("successful subsidy writes", () => {
     expect(eqValue(del, "status")).toBe("pending");
   });
 
-  it("reports success after a status update changes one row", async () => {
+  it("reports success after the status RPC applies a change", async () => {
     writtenRows = [{ id: ITEM_ID }];
 
-    const result = await updateSubsidyStatus(ITEM_ID, "approved");
+    const result = await updateSubsidyStatus({ id: ITEM_ID, expectedFrom: "pending", expectedVersion: 2, to: "approved", dryRun: false });
 
-    expect(result).toEqual({ success: true });
-    expect(writesTo(userDb.calls, "subsidy_items")).toHaveLength(1);
+    expect(result).toMatchObject({ success: true, result: { applied: true } });
+    expect(userDb.client.rpc).toHaveBeenCalledWith("set_subsidy_status", expect.any(Object));
+    expect(writesTo(userDb.calls, "subsidy_items")).toHaveLength(0);
   });
 });
 
@@ -185,12 +205,11 @@ describe("updateSubsidyStatus to unexecuted", () => {
       actor = role;
       writtenRows = [{ id: ITEM_ID }];
 
-      const result = await updateSubsidyStatus(ITEM_ID, "unexecuted");
+      const result = await updateSubsidyStatus({ id: ITEM_ID, expectedFrom: "pending", expectedVersion: 2, to: "unexecuted", reason: "利用しません", dryRun: false });
 
-      expect(result).toEqual({ success: true });
-      expect(writesTo(userDb.calls, "subsidy_items")).toEqual([
-        expect.objectContaining({ op: "update", payload: { status: "unexecuted" } }),
-      ]);
+      expect(result).toMatchObject({ success: true, result: { applied: true } });
+      expect(userDb.client.rpc).toHaveBeenCalledWith("set_subsidy_status", expect.objectContaining({ p_to: "unexecuted", p_reason: "利用しません" }));
+      expect(writesTo(userDb.calls, "subsidy_items")).toHaveLength(0);
       expect(userDb.calls.filter((call) => call.table === "transactions")).toHaveLength(0);
     },
   );

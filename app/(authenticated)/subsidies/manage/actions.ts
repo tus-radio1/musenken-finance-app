@@ -19,6 +19,11 @@ import {
   checkReceiptPathUpdates,
 } from "@/lib/receipt-upload";
 import { removeReplacedReceipt } from "@/lib/receipt-storage";
+import {
+  decodeSubsidyStatusResult,
+  getSubsidyStatusErrorKey,
+  mapSubsidyStatusError,
+} from "@/lib/subsidy-status";
 
 export async function fetchAllSubsidies(year?: number) {
   const authResult = await resolveAuthWithRoles();
@@ -38,18 +43,29 @@ export async function fetchProfilesList() {
   return readProfilesList(authResult.context);
 }
 
-const SUBSIDY_NOT_UPDATED_ERROR =
-  "対象の申請を更新できませんでした。再読み込みしてください";
+const SUBSIDY_NOT_UPDATED_ERROR = "対象の申請を更新できませんでした。再読み込みしてください";
+const SUBSIDY_REVALIDATE_PATHS = [
+  "/subsidies",
+  "/subsidies/manage",
+  "/",
+  "/ledger",
+  "/budget",
+] as const;
 
-export async function updateSubsidyStatus(id: string, status: string) {
-  const inputValidation = validateInput(updateSubsidyStatusSchema, {
-    id,
-    status,
-  });
+export async function updateSubsidyStatus(input: {
+  id: string;
+  expectedFrom: string;
+  expectedVersion: number;
+  to: string;
+  reason?: string;
+  approvedAmount?: number;
+  dryRun: boolean;
+}) {
+  const inputValidation = validateInput(updateSubsidyStatusSchema, input);
   if (!inputValidation.success) {
     return { error: "入力データが不正です" };
   }
-  const validatedStatus = inputValidation.data.status;
+  const statusInput = inputValidation.data;
 
   const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error };
@@ -60,47 +76,35 @@ export async function updateSubsidyStatus(id: string, status: string) {
     return { error: "権限がありません" };
   }
 
-  let currentStatus: string | null = null;
-  if (validatedStatus === "rejected") {
-    const { data: currentItem, error: currentStatusError } = await auth.supabase
-      .from("subsidy_items")
-      .select("status")
-      .eq("id", id)
-      .is("deleted_at", null)
-      .single();
-    if (currentStatusError || !currentItem) {
-      console.error("updateSubsidyStatus current status error:", currentStatusError);
-      return { error: SUBSIDY_NOT_UPDATED_ERROR };
-    }
-    currentStatus = currentItem.status;
-    if (currentStatus !== "accounting_received") {
-      return { error: "却下にできるのは受付済の申請のみです" };
-    }
-  }
-
-  // Uses createClient() with RLS - authorization is enforced by RLS policies
-  let updateQuery = auth.supabase
-    .from("subsidy_items")
-    .update({ status: validatedStatus })
-    .eq("id", id)
-    .is("deleted_at", null);
-  if (currentStatus !== null) {
-    updateQuery = updateQuery.eq("status", currentStatus);
-  }
-  const { data: updatedRows, error } = await updateQuery.select("id");
+  const { data, error } = await auth.supabase.rpc("set_subsidy_status", {
+    p_id: statusInput.id,
+    p_expected_from: statusInput.expectedFrom,
+    p_expected_version: statusInput.expectedVersion,
+    p_to: statusInput.to,
+    p_reason: statusInput.reason || undefined,
+    p_approved_amount: statusInput.approvedAmount,
+    p_dry_run: statusInput.dryRun,
+  });
 
   if (error) {
-    console.error("updateSubsidyStatus error:", JSON.stringify(error, null, 2));
-    return { error: "ステータスの更新に失敗しました" };
-  }
-  if (!updatedRows || updatedRows.length !== 1) {
-    return { error: SUBSIDY_NOT_UPDATED_ERROR };
+    const errorKey = getSubsidyStatusErrorKey(error);
+    console.error("updateSubsidyStatus RPC error:", {
+      code: error.code,
+      key: errorKey,
+    });
+    return { error: mapSubsidyStatusError(errorKey), errorKey };
   }
 
-  revalidatePath("/subsidies");
-  revalidatePath("/subsidies/manage");
-  revalidatePath("/");
-  return { success: true };
+  const statusResult = decodeSubsidyStatusResult(data);
+  if (!statusResult) {
+    console.error("updateSubsidyStatus RPC returned malformed data");
+    return { error: "ステータスの更新に失敗しました", errorKey: "unknown" as const };
+  }
+
+  if (!statusInput.dryRun && statusResult.applied) {
+    for (const path of SUBSIDY_REVALIDATE_PATHS) revalidatePath(path);
+  }
+  return { success: true, result: statusResult };
 }
 
 export async function updateSubsidyItem(
@@ -170,7 +174,7 @@ export async function updateSubsidyItem(
     .update(updatesToWrite)
     .eq("id", id)
     .is("deleted_at", null)
-    .select("id");
+    .select("id,version");
 
   if (error) {
     console.error("updateSubsidyItem error:", JSON.stringify(error, null, 2));
@@ -194,7 +198,9 @@ export async function updateSubsidyItem(
   revalidatePath("/subsidies");
   revalidatePath("/subsidies/manage");
   revalidatePath("/");
-  return { success: true };
+  revalidatePath("/ledger");
+  revalidatePath("/budget");
+  return { success: true, version: updatedRows[0].version };
 }
 
 export async function deleteSubsidyItem(id: string) {

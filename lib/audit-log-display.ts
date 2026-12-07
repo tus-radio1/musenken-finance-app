@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
 import { formatCurrency } from "@/lib/format";
+import { getStatusDisplay } from "@/lib/status-display";
 
 export const AUDIT_PAGE_SIZE = 50;
 export const AUDIT_TABLE_LABELS = {
@@ -84,6 +85,7 @@ export function auditChangedFields(oldData: Json, newData: Json): AuditFieldChan
   const before = asRecord(oldData);
   const after = asRecord(newData);
   return [...new Set([...Object.keys(before), ...Object.keys(after)])].sort()
+    .filter((key) => key !== "_rpc")
     .filter((key) => canonical(before[key]) !== canonical(after[key]))
     .map((key) => ({ key, before: before[key], after: after[key] }));
 }
@@ -104,6 +106,19 @@ export function auditRecordSummary(table: string, oldData: Json, newData: Json, 
   }
 
   const data = { ...asRecord(oldData), ...asRecord(newData) };
+  if (table === "subsidy_items" && after._rpc && typeof after._rpc === "object" && !Array.isArray(after._rpc)) {
+    const rpc = after._rpc;
+    if (rpc.name === "set_subsidy_status") {
+      const oldStatus = asRecord(oldData).status;
+      const newStatus = after.status;
+      const transition = typeof oldStatus === "string" && typeof newStatus === "string"
+        ? `${getStatusDisplay("subsidy", oldStatus).label} → ${getStatusDisplay("subsidy", newStatus).label}`
+        : "状況変更";
+      const classLabel = rpc.transition_class === "warn" ? "確認付き" : rpc.transition_class === "allow" ? "通常" : "要確認";
+      const reason = typeof rpc.reason === "string" && rpc.reason ? ` / 理由: ${rpc.reason}` : "";
+      return `${typeof data.name === "string" && data.name ? data.name : "支援金"} / ${transition} / ${classLabel}${reason}`;
+    }
+  }
   if (table === "transactions") {
     return [data.date, data.description, typeof data.amount === "number" ? formatCurrency(data.amount) : undefined]
       .filter((value) => value !== undefined && value !== null && value !== "").join(" / ") || recordId;

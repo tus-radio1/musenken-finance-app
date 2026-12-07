@@ -1,3 +1,5 @@
+import type { Database } from "@/lib/database.types";
+
 /**
  * 支援金管理画面で共有する型定義
  */
@@ -10,10 +12,15 @@ export type SubsidyItem = {
   name: string;
   applicant_id: string;
   accounting_group_id?: string;
+  fiscal_year_id: number;
   requested_amount: number;
+  approved_amount: number | null;
   calculated_amount: number;
   actual_expense: number;
-  status: string;
+  status: Database["public"]["Enums"]["subsidy_status"];
+  version: number;
+  ledger_mode: "legacy_virtual" | "linked";
+  filing_locked: boolean;
   created_at: string;
   applicant_name: string;
   accounting_group_name?: string;
