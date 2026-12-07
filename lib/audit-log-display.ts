@@ -6,6 +6,7 @@ export const AUDIT_PAGE_SIZE = 50;
 export const AUDIT_TABLE_LABELS = {
   transactions: "取引",
   subsidy_items: "支援金",
+  subsidy_item_links: "支援金の紐づけ",
   profiles: "部員",
   budgets: "予算",
   accounting_groups: "会計グループ",

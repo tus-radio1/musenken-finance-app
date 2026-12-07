@@ -17,6 +17,7 @@ import {
 import { TransactionRowActions } from "@/components/transaction-row-actions";
 import { StatusBadge } from "@/components/status-badge";
 import { ApprovalActions } from "@/components/approval-actions";
+import { SubsidyRowBadge } from "./subsidy-row-badge";
 import { Badge } from "@/components/ui/badge";
 import {
   Receipt,
@@ -200,14 +201,7 @@ export function LedgerDesktopTable({
                   className="min-w-[200px] max-w-[400px] break-words whitespace-normal space-x-2"
                   title={r.description ?? undefined}
                 >
-                  {r.is_subsidy && (
-                    <Badge
-                      variant="secondary"
-                      className="mr-1 bg-info text-info-foreground hover:bg-info border-none"
-                    >
-                      支援金
-                    </Badge>
-                  )}
+                  <SubsidyRowBadge row={r} />
                   {r.transaction_kind === "transfer" && (
                     <Badge
                       variant="secondary"
@@ -310,7 +304,7 @@ export function LedgerDesktopTable({
                 <TableCell>
                   {r.is_subsidy ? (
                     <StatusBadge
-                      status={r.approval_status || "pending"}
+                      status={r.subsidy_status || r.approval_status || "pending"}
                       domain="subsidy"
                     />
                   ) : (

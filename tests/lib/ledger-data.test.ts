@@ -48,7 +48,11 @@ describe("shared ledger reader", () => {
     const subsidyQuery = calls.find((call) => call.table === "subsidy_items");
     expect(subsidyQuery?.filters).toContainEqual({
       method: "in",
-      args: ["status", ["approved", "receipt_received", "receipt_submitted", "paid"]],
+      args: ["status", ["approved", "receipt_received", "receipt_submitted", "paid", "unexecuted"]],
+    });
+    expect(subsidyQuery?.filters).toContainEqual({
+      method: "eq",
+      args: ["ledger_mode", "legacy_virtual"],
     });
   });
 
@@ -71,7 +75,7 @@ describe("shared ledger reader", () => {
     expect(result.budgetAmount).toBe(200);
     expect(result.carryoverAmount).toBe(50);
     expect(calls.map((c) => c.table)).toEqual([
-      "accounting_groups", "transactions", "subsidy_items", "budgets",
+      "accounting_groups", "transactions", "subsidy_items", "subsidy_item_links", "budgets",
     ]);
   });
 
@@ -106,4 +110,141 @@ it("resolves a soft-deleted member's name on subsequent ledger reads", async () 
   expect(result.data?.[0].created_by_name).toBe("Former member");
   const profileQuery = calls.find((call) => call.table === "profiles");
   expect(profileQuery?.filters.some((filter) => filter.method === "is" && filter.args[0] === "deleted_at")).toBe(false);
+});
+
+describe("subsidy links in the shared ledger reader (Issue #90 PR4)", () => {
+  const groupRow = { data: { id: "group", type: "general" } };
+  const purchaseTx = {
+    id: "tx-purchase", created_by: "member", financial_account_id: "wallet", amount: -12000,
+    date: "2026-10-01", transaction_kind: "expense", approval_status: "approved",
+  };
+  const plainTx = {
+    id: "tx-plain", created_by: "member", financial_account_id: "wallet", amount: -100, description: "Strings",
+    date: "2026-09-01", transaction_kind: "expense", approval_status: "refunded",
+  };
+  const legacyItems = [
+    {
+      id: "legacy-approved", name: "Legacy", requested_amount: 2000, approved_amount: 1500,
+      actual_amount: 1200, created_at: "2026-08-01", applicant_id: "member", receipt_date: null,
+      status: "approved", ledger_mode: "legacy_virtual",
+    },
+    {
+      id: "legacy-unexecuted", name: "Mic", requested_amount: 3000, approved_amount: 2000,
+      actual_amount: 2198, created_at: "2026-07-01", applicant_id: "member", receipt_date: null,
+      status: "unexecuted", ledger_mode: "legacy_virtual",
+    },
+  ];
+
+  it("queries links with group and fiscal-year filters and attaches them as subsidy_link", async () => {
+    const { client, calls } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return groupRow;
+      if (call.table === "transactions") return { data: [purchaseTx, plainTx] };
+      if (call.table === "subsidy_item_links") {
+        return {
+          data: [
+            { transaction_id: "tx-purchase", role: "purchase", subsidy_item_id: "y", subsidy_items: { name: "Y", status: "approved" } },
+            { transaction_id: "tx-purchase", role: "purchase", subsidy_item_id: "x", subsidy_items: { name: "X", status: "approved" } },
+          ],
+        };
+      }
+      return { data: [] };
+    });
+
+    const result = await readLedgerTransactions({ supabase: client } as unknown as AuthContext, access, params, lookups);
+
+    const linksQuery = calls.find((call) => call.table === "subsidy_item_links");
+    expect(linksQuery?.filters).toContainEqual({ method: "eq", args: ["transactions.accounting_group_id", "group"] });
+    expect(linksQuery?.filters).toContainEqual({ method: "eq", args: ["transactions.fiscal_year_id", 2026] });
+    const purchase = result.data?.find((row) => row.id === "tx-purchase");
+    expect(purchase?.subsidy_link).toEqual({
+      role: "purchase",
+      items: [
+        { id: "x", name: "X", status: "approved" },
+        { id: "y", name: "Y", status: "approved" },
+      ],
+    });
+    expect(result.data?.filter((row) => row.id === "tx-purchase")).toHaveLength(1);
+    expect(result.data?.find((row) => row.id === "tx-plain")).not.toHaveProperty("subsidy_link");
+  });
+
+  it("omits the fiscal-year link filter when no fiscal year is requested", async () => {
+    const { client, calls } = createSupabaseMock((call) =>
+      call.table === "accounting_groups" ? groupRow : { data: [] });
+
+    await readLedgerTransactions({ supabase: client } as unknown as AuthContext, access, { accountingGroupId: "group" }, lookups);
+
+    const linksQuery = calls.find((call) => call.table === "subsidy_item_links");
+    expect(linksQuery?.filters.filter((filter) => filter.method === "eq")).toEqual([
+      { method: "eq", args: ["transactions.accounting_group_id", "group"] },
+    ]);
+  });
+
+  it("reads every page of links so a grant beyond the first page is never dropped", async () => {
+    const fullPage = Array.from({ length: 1000 }, (_, index) => ({
+      id: `link-${String(index).padStart(4, "0")}`,
+      transaction_id: `tx-${index}`,
+      role: "purchase",
+      subsidy_item_id: "x",
+      subsidy_items: { name: "X", status: "approved" },
+    }));
+    const grantTx = {
+      id: "tx-grant", created_by: "member", financial_account_id: "wallet", amount: 6000,
+      date: "2026-10-02", transaction_kind: "income", approval_status: "pending", description: "Grant",
+    };
+    const { client, calls } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return groupRow;
+      if (call.table === "transactions") return { data: [grantTx] };
+      if (call.table === "subsidy_item_links") {
+        const range = call.filters.find((filter) => filter.method === "range")?.args;
+        if (range?.[0] === 0) return { data: fullPage };
+        return {
+          data: [{ id: "link-9999", transaction_id: "tx-grant", role: "grant", subsidy_item_id: "x", subsidy_items: { name: "X", status: "approved" } }],
+        };
+      }
+      return { data: [] };
+    });
+
+    const result = await readLedgerTransactions({ supabase: client } as unknown as AuthContext, access, params, lookups);
+
+    const linkCalls = calls.filter((call) => call.table === "subsidy_item_links");
+    expect(linkCalls.map((call) => call.filters.find((filter) => filter.method === "range")?.args)).toEqual([
+      [0, 999], [1000, 1999],
+    ]);
+    expect(linkCalls[0].filters).toContainEqual({ method: "order", args: ["id", { ascending: true }] });
+    expect(result.data?.find((row) => row.id === "tx-grant")?.subsidy_link?.role).toBe("grant");
+  });
+
+  it.each(["subsidy_items", "subsidy_item_links"])("fails closed when the %s query errors", async (table) => {
+    const { client } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return groupRow;
+      if (call.table === table) return { data: null, error: { message: "unavailable" } };
+      return { data: [] };
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = await readLedgerTransactions({ supabase: client } as unknown as AuthContext, access, params, lookups);
+      expect(result).toEqual({ error: "データの取得に失敗しました" });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("flag-off parity: without links the rows equal the pre-PR4 output plus the 未執行 row", async () => {
+    const { client } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return groupRow;
+      if (call.table === "transactions") return { data: [plainTx] };
+      if (call.table === "subsidy_items") return { data: legacyItems };
+      return { data: [] };
+    });
+
+    const result = await readLedgerTransactions({ supabase: client } as unknown as AuthContext, access, params, lookups);
+
+    expect(result.data?.map((row) => [row.id, row.amount, row.description])).toEqual([
+      ["tx-plain", -100, "Strings"],
+      ["subsidy-expense-legacy-approved", -1200, "[支援金支出] Legacy"],
+      ["subsidy-income-legacy-approved", 1500, "[支援金収入] Legacy"],
+      ["subsidy-expense-legacy-unexecuted", -2198, "[未執行] Mic"],
+    ]);
+    expect(result.data?.some((row) => "subsidy_link" in row)).toBe(false);
+  });
 });

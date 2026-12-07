@@ -53,6 +53,7 @@ let existingBudget: { id: string } | null;
 let budgetWriteRows: Array<{ id: string }>;
 let groupWriteRows: Array<{ id: string }>;
 let upsertBudgetError: { code: string; message: string } | null;
+let deleteGroupYearError: { code: string; message: string } | null;
 
 function resolveQuery(call: QueryCall): QueryResult {
   if (call.op === "rpc") {
@@ -69,7 +70,9 @@ function resolveQuery(call: QueryCall): QueryResult {
         ? { data: null, error: { code: "P0002", message: "group missing" } }
         : { data: GROUP_ID };
     }
-    if (call.table === "delete_group_year_data") return { data: null };
+    if (call.table === "delete_group_year_data") {
+      return { data: null, error: deleteGroupYearError };
+    }
     if (call.table === "create_accounting_group") return { data: GROUP_ID };
   }
   if (call.table === "fiscal_years" && call.op === "select") {
@@ -140,6 +143,7 @@ beforeEach(() => {
   budgetWriteRows = [{ id: BUDGET_ID }];
   groupWriteRows = [{ id: GROUP_ID }];
   upsertBudgetError = null;
+  deleteGroupYearError = null;
   userDb = createSupabaseMock(resolveQuery);
   adminDb = createSupabaseMock(resolveQuery);
 });
@@ -288,6 +292,24 @@ describe("accounting group management preserves D4", () => {
     expect(result).not.toHaveProperty("success");
     expect(writesTo(adminDb.calls, "accounting_groups")).toHaveLength(0);
     expect(writesTo(adminDb.calls, "budgets")).toHaveLength(0);
+  });
+
+  it("explains that subsidy-linked transactions block group/year deletion", async () => {
+    deleteGroupYearError = { code: "23503", message: "Group year has subsidy-linked transactions" };
+
+    const result = await deleteGroupYearData(GROUP_ID, CURRENT_FY);
+
+    expect(result).toEqual({ error: "支援金と結びついた取引があるため削除できません" });
+  });
+
+  it.each([
+    ["P0002", "会計年度が未設定です"],
+    ["42501", "データを削除する権限がありません"],
+    ["XX000", "予算データの削除に失敗しました"],
+  ])("keeps the existing message for RPC error %s", async (code, message) => {
+    deleteGroupYearError = { code, message: "rpc failed" };
+
+    expect(await deleteGroupYearData(GROUP_ID, CURRENT_FY)).toEqual({ error: message });
   });
 
   it("deletes current group/year transactions and budget", async () => {

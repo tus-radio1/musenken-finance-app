@@ -11,7 +11,7 @@ import { TransactionRowActions } from "@/components/transaction-row-actions";
 import { StatusBadge } from "@/components/status-badge";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ApprovalActions } from "@/components/approval-actions";
-import { Badge } from "@/components/ui/badge";
+import { SubsidyRowBadge } from "./subsidy-row-badge";
 import { Button } from "@/components/ui/button";
 import {
   Collapsible,
@@ -122,14 +122,7 @@ export function LedgerMobileCards({
                 </div>
 
                 <div className="text-sm text-muted-foreground truncate">
-                  {r.is_subsidy && (
-                    <Badge
-                      variant="secondary"
-                      className="mr-1 bg-info text-info-foreground hover:bg-info border-none text-xs"
-                    >
-                      支援金
-                    </Badge>
-                  )}
+                  <SubsidyRowBadge row={r} className="text-xs" />
                   <span>{r.description || "-"}</span>
                 </div>
 
@@ -137,7 +130,7 @@ export function LedgerMobileCards({
                   <div className="shrink-0">
                     {r.is_subsidy ? (
                       <StatusBadge
-                        status={r.approval_status || "pending"}
+                        status={r.subsidy_status || r.approval_status || "pending"}
                         domain="subsidy"
                       />
                     ) : (
