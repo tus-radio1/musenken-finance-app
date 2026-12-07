@@ -6,6 +6,48 @@ import { canViewGroup } from "@/lib/roles/permissions";
 import { getAccountingUserIdSync } from "@/lib/system-config";
 import { getReceiptViewUrl } from "@/lib/receipt-url";
 import { type TransactionRow, type SubsidyItemData, synthesizeLedgerRows } from "@/lib/ledger";
+import {
+  LEGACY_LEDGER_SUBSIDY_STATUSES,
+  summarizeTransactionSubsidyLinks,
+  type SubsidyItemLinkRecord,
+} from "@/lib/ledger-subsidy";
+
+/** PostgREST `max_rows` (supabase/config.toml); one page of the links read. */
+const LINKS_PAGE_SIZE = 1000;
+
+/**
+ * Links of the group's transactions (Issue #90), read page by page so that a
+ * truncated response can never drop a grant link and count unreceived grant
+ * income. Links are summarized per transaction and never joined into the row
+ * set, so a split receipt stays one ledger row. RLS hides items the caller
+ * cannot read (the embed is null).
+ */
+async function readGroupSubsidyLinks(
+  supabase: AuthContext["supabase"],
+  groupId: string,
+  fyYear?: number,
+): Promise<{ data: SubsidyItemLinkRecord[]; error: unknown }> {
+  let rows: SubsidyItemLinkRecord[] = [];
+  for (let from = 0; ; from += LINKS_PAGE_SIZE) {
+    let query = supabase
+      .from("subsidy_item_links")
+      .select(
+        "id, transaction_id, role, subsidy_item_id, subsidy_items(name, status), transactions!inner(accounting_group_id, fiscal_year_id)",
+      )
+      .eq("transactions.accounting_group_id", groupId);
+    if (typeof fyYear !== "undefined") {
+      query = query.eq("transactions.fiscal_year_id", fyYear);
+    }
+    const { data, error } = await query
+      .order("id", { ascending: true })
+      .range(from, from + LINKS_PAGE_SIZE - 1);
+    if (error) return { data: [], error };
+
+    const page = (data ?? []) as SubsidyItemLinkRecord[];
+    rows = [...rows, ...page];
+    if (page.length < LINKS_PAGE_SIZE) return { data: rows, error: null };
+  }
+}
 
 type LedgerLookups = {
   profiles: { id: string; name: string }[];
@@ -55,15 +97,18 @@ export async function readLedgerTransactions(
   let subsidyQuery = auth.supabase
     .from("subsidy_items")
     .select(
-      "id, name, requested_amount, approved_amount, actual_amount, created_at, applicant_id, receipt_date, status",
+      "id, name, requested_amount, approved_amount, actual_amount, created_at, applicant_id, receipt_date, status, ledger_mode",
     )
     .eq("accounting_group_id", requestedGroupId)
-    .in("status", ["approved", "receipt_received", "receipt_submitted", "paid"])
+    .in("status", [...LEGACY_LEDGER_SUBSIDY_STATUSES])
+    .eq("ledger_mode", "legacy_virtual")
     .is("deleted_at", null);
 
   if (typeof params.fyYear !== "undefined") {
     subsidyQuery = subsidyQuery.eq("fiscal_year_id", params.fyYear);
   }
+
+  const linksQuery = readGroupSubsidyLinks(auth.supabase, requestedGroupId, params.fyYear);
 
   // プロフィール取得は取引データ取得後に必要な ID だけを取得する（B-6/P-2 修正）
   const budgetQuery =
@@ -76,9 +121,9 @@ export async function readLedgerTransactions(
           .maybeSingle()
       : Promise.resolve({ data: null, error: null });
 
-  const [txResult, subsidyResult, budgetResult, { data: financialAccounts }] =
+  const [txResult, subsidyResult, linksResult, budgetResult, { data: financialAccounts }] =
     await Promise.all([
-      txQuery, subsidyQuery, budgetQuery,
+      txQuery, subsidyQuery, linksQuery, budgetQuery,
       lookups
         ? Promise.resolve({ data: lookups.financialAccounts })
         : auth.supabase.from("financial_accounts").select("id, name").order("display_order"),
@@ -88,6 +133,16 @@ export async function readLedgerTransactions(
     console.error("[fetchLedgerTransactions] Transaction fetch error:", txResult.error);
     return { error: "データの取得に失敗しました" as const };
   }
+  // Missing subsidy rows or links would silently change the totals: fail closed.
+  if (subsidyResult.error) {
+    console.error("[fetchLedgerTransactions] Subsidy fetch error:", subsidyResult.error);
+    return { error: "データの取得に失敗しました" as const };
+  }
+  if (linksResult.error) {
+    console.error("[fetchLedgerTransactions] Subsidy link fetch error:", linksResult.error);
+    return { error: "データの取得に失敗しました" as const };
+  }
+  const subsidyLinks = summarizeTransactionSubsidyLinks(linksResult.data);
 
   const faNameMap: Record<string, string> = {};
   for (const fa of financialAccounts || []) {
@@ -111,6 +166,7 @@ export async function readLedgerTransactions(
     financial_account_name: faNameMap[row.financial_account_id] ?? null,
     transaction_kind: row.transaction_kind,
     transfer_id: row.transfer_id,
+    ...(subsidyLinks.has(row.id) ? { subsidy_link: subsidyLinks.get(row.id) } : {}),
   }));
   const subsidyData = subsidyResult.data ?? [];
 

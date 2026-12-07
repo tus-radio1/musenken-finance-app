@@ -212,6 +212,9 @@ export async function deleteGroupYearData(
     console.error("[deleteGroupYearData] RPC error:", rpcError);
     if (rpcError.code === "P0002") return { error: "会計年度が未設定です" };
     if (rpcError.code === "42501") return { error: "データを削除する権限がありません" };
+    if (rpcError.code === "23503") {
+      return { error: "支援金と結びついた取引があるため削除できません" };
+    }
     return { error: "予算データの削除に失敗しました" };
   }
 

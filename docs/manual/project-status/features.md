@@ -58,7 +58,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 領収書アップロード（経費） | `components/transaction/receipt-upload.tsx`、`lib/image.ts`、`app/actions.ts:73` | 一部 | 詳細は後述。ボタンでファイルを選ぶ方式のみで、D&D はない |
 | 支援金申請 一覧・新規・編集・削除 | `app/(authenticated)/subsidies/page.tsx`、`components/subsidy-form.tsx`、`components/subsidy-items-table.tsx`、`components/subsidy/items-edit-dialog.tsx`、`app/(authenticated)/subsidies/actions.ts` | 一部 | 新規申請時は「根拠書類」（見積書等）のアップロードが必須。仕様 C3 の「領収書（必須）」とは異なり、領収書は承認後に提出する流れ（`subsidies/actions.ts:9`）。実装が新しく、仕様書が古い可能性が高い |
 | 支援金管理（ステータス変更・詳細編集・削除） | `app/(authenticated)/subsidies/manage/*` | 完了 | admin / 会計のみ（`subsidies/manage/actions.ts:21`）。過年度は admin 以外は読み取り専用（`subsidies/manage/page.tsx:53`） |
-| 出納帳（班別） | `app/(authenticated)/ledger/page.tsx`、`app/(authenticated)/ledger/actions.ts`、`components/ledger-view.tsx`、`components/ledger/*`、`lib/ledger.ts` | 完了 | 支援金を仮想行として統合。グループ閲覧制限はサーバー側で判定（`ledger/actions.ts:64-76`）。Realtime 購読あり（`components/ledger-view.tsx:212-227`） |
+| 出納帳（班別） | `app/(authenticated)/ledger/page.tsx`、`app/(authenticated)/ledger/actions.ts`、`components/ledger-view.tsx`、`components/ledger/*`、`lib/ledger.ts` | 完了 | 支援金を仮想行として統合。PR4（#90）から従来方式（仮想行）と紐づけ方式の両方に対応し、紐づけた取引には「支援金: 品名」のバッジを付ける（機能フラグはオフで、現在は従来方式だけ）。「未執行」の申請項目は実経費額が 0 より大きいときだけ班の支出として 1 行計上する（`lib/ledger-subsidy.ts`）。グループ閲覧制限はサーバー側で判定（`ledger/actions.ts:64-76`）。Realtime 購読あり（`components/ledger-view.tsx:212-227`） |
 | 部全体会計・財布別残高 | `supabase/migrations/20260612120000_add_club_wide_ledger.sql`、`components/ledger/club-ledger-summary.tsx`、`lib/auth/permissions.ts`（`canViewClubLedger`） | 一部 | 閲覧・既存の集計・財布フィルタは実装済み。残高の対象範囲・定義は Issue #67 で検討中（累積残高とは未確定）。財布マスタ（`financial_accounts`）の管理 UI は Issue #81 の対象 |
 | 取引財布の選択・訂正（#94） | `app/actions.ts`、`components/transaction-form.tsx`、`components/approval-actions.tsx`、`supabase/migrations/20261206140000_issue94_wallet_selection.sql` | 完了 | 会計・管理者が登録・編集・承認時に有効な財布を選択。申請者編集では既存値を保持し、無効財布は新規割当・承認に使えない。残高定義（#67）と財布マスタ UI（#81）は別 Issue |
 | 資金移動（金庫 ⇔ 銀行） | `components/transfer-form.tsx`、`components/ledger-view.tsx`、RPC `create_transfer` | 完了 | 2026-10-25：部全体出納帳に会計・admin のみ表示。両行を作成時に承認し、承認者・承認日時・登録履歴を一括保存。片側の編集・削除は不可 |
@@ -77,10 +77,10 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 
 マイグレーションは `supabase/migrations/` に 27 本（初期スキーマ `00000000000000_initial_schema.sql` から `20261008120000_ensure_receipts_bucket.sql` まで）。
 
-- テーブル: `profiles`、`roles`、`user_roles`、`accounting_groups`、`fiscal_years`、`budgets`、`transactions`、`subsidy_items`、`audit_logs`、`system_config`、`financial_accounts`
+- テーブル: `profiles`、`roles`、`user_roles`、`accounting_groups`、`fiscal_years`、`budgets`、`transactions`、`subsidy_items`、`subsidy_item_links`（支援金と取引の紐づけ、#90・PR4）、`audit_logs`、`system_config`、`financial_accounts`
 - ビュー: `v_ledger_transactions`（`20260327130000_add_ledger_view.sql`、部全体会計マイグレーションで再定義）
 - ENUM: `approval_status`（`pending` / `accepted` / `approved` / `rejected` / `receipt_received` / `refunded` / `received`）、`subsidy_status`（初期 6 値に `application_rejected` / `unexecuted` / `accounting_received` / `application_in_progress` などを追加）、`subsidy_category`、`subsidy_expense_type`、`income_type`
-- 関数: `is_admin()`、`has_role()`、`is_accounting_or_admin()`、`is_club_group()`、`get_budget_usage()`、`create_transfer()`
+- 関数: `is_admin()`、`has_role()`、`is_accounting_or_admin()`、`is_club_group()`、`get_budget_usage()`、`create_transfer()`。`get_budget_usage()` は従来方式の申請項目を仮想行（「未執行」は実経費額が 0 より大きいときの支出だけ）として、紐づけ方式の申請項目は実際の取引として 1 回ずつ数えます。紐づけた入金は「受領済み」（`received`）になるまで収入に含めません（`20261208110000_subsidy_pr4_budget_usage_dual_mode.sql`）
 - 論理削除: `transactions` / `subsidy_items` などに `deleted_at`（`20260320100000_add_soft_delete_columns.sql`）
 - 型定義: `lib/database.types.ts`（`npm run db:types` で生成）
 
@@ -91,7 +91,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 - `transactions` の SELECT は `can_read_group()` で班種別・現在のロール・役員権限を確認します。一般部員は `general` / 種別未設定の班、制限付き班は所属者と役員、部全体班は admin・会計・部長・副部長が閲覧できます。本人の論理削除されていない申請は、現在の班権限がなくても読めます。
 - `subsidy_items` の SELECT は申請者本人、取引を読める班の利用者、admin・会計に限ります。全ステータス・全カラムが対象で、申請理由や根拠書類の列を別投影にはしていません。
 - `profiles` と `user_roles` は Tier 1〜6 の全員に読み取り可能です。部員ディレクトリに学籍番号を含めることを意図した方針です。Tier 7 は本人の行と自身に割り当てられたロール定義だけを読めます。
-- `get_budget_usage()` は閲覧可能な班だけを返し、Tier 7・初回パスワード変更中の利用者を拒否します。`v_ledger_transactions` は引き続き `security_invoker = on` です。
+- `get_budget_usage()` は閲覧可能な班だけを返し、Tier 7・初回パスワード変更中の利用者を拒否します。集計規則は上の「関数」を参照。`subsidy_item_links` は、紐づいた取引か申請項目を読める利用者だけが閲覧でき、Data API からの書き込みはどのロールにも許しません。`v_ledger_transactions` は引き続き `security_invoker = on` です。
 - 書き込みの多くは `createAdminClient()`（service role）経由で RLS をバイパスし、権限判定は Server Action 側の `resolveAuthWithRoles()` と `lib/auth/permissions.ts` が担います。
 
 ### ロールと権限

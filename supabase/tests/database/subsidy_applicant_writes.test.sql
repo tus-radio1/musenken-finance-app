@@ -157,8 +157,9 @@ RESET ROLE;
 SELECT is(
   (SELECT expenses FROM public.get_budget_usage(2098)
     WHERE accounting_group_id = 'a9000000-0000-4000-8000-000000000009'),
-  600::numeric,
-  'get_budget_usage counts the receipt_received virtual expense'
+  -- 600 (receipt_received) + 600 (unexecuted with actual > 0, Issue #90 PR4)
+  1200::numeric,
+  'get_budget_usage counts the receipt_received virtual expense and the unexecuted actual'
 );
 SELECT is(
   (SELECT income FROM public.get_budget_usage(2098)

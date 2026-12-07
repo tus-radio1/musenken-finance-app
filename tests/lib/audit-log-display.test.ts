@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  auditActorDisplay, auditChangedFields, auditDateBounds, auditLogParamsSchema, auditPageHref,
-  auditRecordSummary, auditValueText, formatAuditTimestamp,
+  AUDIT_TABLE_LABELS, auditActorDisplay, auditChangedFields, auditDateBounds, auditLogParamsSchema,
+  auditPageHref, auditRecordSummary, auditValueText, formatAuditTimestamp,
 } from "@/lib/audit-log-display";
 
 const actor = "11111111-1111-4111-8111-111111111111";
@@ -17,6 +17,12 @@ describe("audit search params", () => {
     { from: "2026-10-26", to: "2026-10-25" }, { table: ["profiles", "transactions"] },
   ])("rejects invalid params %j", (params) => {
     expect(auditLogParamsSchema.safeParse(params).success).toBe(false);
+  });
+  it("labels subsidy links and accepts them as a table filter", () => {
+    expect(AUDIT_TABLE_LABELS.subsidy_item_links).toBe("支援金の紐づけ");
+    expect(auditLogParamsSchema.parse({ table: "subsidy_item_links" })).toEqual({
+      page: 1, table: "subsidy_item_links",
+    });
   });
   it("retains every filter while changing pages", () => {
     const params = auditLogParamsSchema.parse({ page: "2", table: "transactions", action: "INSERT", actor, from: "2026-10-25", to: "2026-10-25" });

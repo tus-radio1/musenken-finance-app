@@ -3,10 +3,16 @@ import {
   calculateIncomeTotal,
   calculateExpenseTotal,
   calculateLedgerTotals,
+  calculateClubLedgerSummary,
   synthesizeLedgerRows,
   type TransactionRow,
   type SubsidyItemData,
+  type TransactionSubsidyLink,
 } from "@/lib/ledger";
+import {
+  UNEXECUTED_ROW_REMARKS,
+  UNEXECUTED_SUBSIDY_STATUS,
+} from "@/lib/ledger-subsidy";
 
 // ---------------------------------------------------------------------------
 // calculateIncomeTotal
@@ -219,5 +225,185 @@ describe("synthesizeLedgerRows", () => {
     const result = synthesizeLedgerRows([tx1, tx2], []);
     expect(result[0].id).toBe("new");
     expect(result[1].id).toBe("old");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// synthesizeLedgerRows: dual mode and the legacy 未執行 rule (Issue #90 PR4)
+// ---------------------------------------------------------------------------
+
+describe("synthesizeLedgerRows dual mode", () => {
+  const tx = (overrides: Partial<TransactionRow>): TransactionRow => ({
+    id: "tx",
+    date: "2026-05-01",
+    amount: -100,
+    description: "purchase",
+    accounting_group_id: "grp-1",
+    approval_status: "refunded",
+    receipt_url: null,
+    created_by: "user-1",
+    approved_by: null,
+    rejected_reason: null,
+    remarks: null,
+    ...overrides,
+  });
+  const item = (overrides: Partial<SubsidyItemData>): SubsidyItemData => ({
+    id: "sub",
+    name: "Microphone",
+    requested_amount: 3000,
+    approved_amount: 2000,
+    actual_amount: 2198,
+    created_at: "2026-05-02",
+    applicant_id: "user-2",
+    receipt_date: null,
+    status: UNEXECUTED_SUBSIDY_STATUS,
+    ...overrides,
+  });
+
+  it("U1: an unexecuted item with actual > 0 yields one labelled expense row and no income", () => {
+    const result = synthesizeLedgerRows([], [item({})], "grp-1");
+
+    expect(result).toEqual([
+      {
+        id: "subsidy-expense-sub",
+        date: "2026-05-02",
+        amount: -2198,
+        description: "[未執行] Microphone",
+        accounting_group_id: "grp-1",
+        approval_status: "refunded",
+        receipt_url: null,
+        created_by: "user-2",
+        approved_by: null,
+        rejected_reason: null,
+        remarks: "支援金の対象外（未執行）。購入額を班の支出として計上",
+        is_subsidy: true,
+        subsidy_id: "sub",
+        subsidy_status: "unexecuted",
+      },
+    ]);
+    expect(UNEXECUTED_ROW_REMARKS).toBe("支援金の対象外（未執行）。購入額を班の支出として計上");
+  });
+
+  it.each([
+    ["U2 actual 0", 0],
+    ["U3 actual null", null],
+    ["negative actual", -50],
+  ])("%s: an unexecuted item yields no row", (_label, actual) => {
+    expect(synthesizeLedgerRows([], [item({ actual_amount: actual })], "grp-1")).toEqual([]);
+  });
+
+  it("U4: the FK transaction of an unexecuted item is hidden when the virtual row replaces it", () => {
+    const fk = tx({ id: "tx-fk", amount: -500, subsidy_item_id: "sub" });
+
+    const result = synthesizeLedgerRows([fk], [item({ actual_amount: 500 })], "grp-1");
+
+    expect(result.map((row) => row.id)).toEqual(["subsidy-expense-sub"]);
+    expect(result[0].amount).toBe(-500);
+  });
+
+  it("U5: the FK transaction of an unexecuted item stays when no virtual row exists", () => {
+    const fk = tx({ id: "tx-fk", amount: -700, subsidy_item_id: "sub" });
+
+    const result = synthesizeLedgerRows([fk], [item({ actual_amount: 0 })], "grp-1");
+
+    expect(result.map((row) => row.id)).toEqual(["tx-fk"]);
+  });
+
+  it("U6: the rule applies whatever fiscal year the item belongs to (no FY logic in TS)", () => {
+    const pastItem = item({ created_at: "2024-06-01", actual_amount: 900 });
+
+    const result = synthesizeLedgerRows([], [pastItem], "grp-1");
+
+    expect(result.map((row) => [row.id, row.amount])).toEqual([["subsidy-expense-sub", -900]]);
+  });
+
+  it("treats an item without ledger_mode as legacy (old fixtures)", () => {
+    const legacy = item({ status: "approved", actual_amount: 1200, approved_amount: 1500 });
+    expect(legacy).not.toHaveProperty("ledger_mode");
+
+    const result = synthesizeLedgerRows([], [legacy], "grp-1");
+
+    expect(result.map((row) => row.id).sort()).toEqual(["subsidy-expense-sub", "subsidy-income-sub"]);
+  });
+
+  it("keeps the existing expense label for the four executed statuses", () => {
+    const result = synthesizeLedgerRows(
+      [], [item({ status: "receipt_submitted", actual_amount: 1200, approved_amount: 1500 })], "grp-1",
+    );
+
+    const expense = result.find((row) => row.id === "subsidy-expense-sub");
+    expect(expense?.description).toBe("[支援金支出] Microphone");
+    expect(expense?.remarks).toBe("支援金対象の支出");
+    expect(expense).not.toHaveProperty("subsidy_status");
+  });
+
+  it("L1: a linked item produces no virtual rows and its transactions pass through", () => {
+    const linked = item({ status: "approved", actual_amount: 5000, approved_amount: 4000, ledger_mode: "linked" });
+    const purchase = tx({ id: "tx-purchase", amount: -5000 });
+
+    const result = synthesizeLedgerRows([purchase], [linked], "grp-1");
+
+    expect(result.map((row) => row.id)).toEqual(["tx-purchase"]);
+  });
+
+  it("does not hide FK transactions that point at a linked item", () => {
+    const linked = item({ status: "paid", ledger_mode: "linked" });
+    const fk = tx({ id: "tx-fk", subsidy_item_id: "sub" });
+
+    expect(synthesizeLedgerRows([fk], [linked], "grp-1").map((row) => row.id)).toEqual(["tx-fk"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Totals with subsidy links (Issue #90 PR4)
+// ---------------------------------------------------------------------------
+
+describe("totals with subsidy links", () => {
+  const purchaseLink: TransactionSubsidyLink = {
+    role: "purchase",
+    items: [
+      { id: "x", name: "X", status: "approved" },
+      { id: "y", name: "Y", status: "approved" },
+    ],
+  };
+  const grantLink: TransactionSubsidyLink = {
+    role: "grant",
+    items: [{ id: "x", name: "X", status: "approved" }],
+  };
+
+  it("excludes a grant-linked income row from ledger totals until it is received", () => {
+    const pending = [{ amount: 6000, approval_status: "pending", subsidy_link: grantLink }];
+    const received = [{ amount: 6000, approval_status: "received", subsidy_link: grantLink }];
+
+    expect(calculateLedgerTotals(pending, 10000, 0)).toEqual({ income: 0, expense: 0, budgetRemaining: 10000 });
+    expect(calculateLedgerTotals(received, 10000, 0)).toEqual({ income: 6000, expense: 0, budgetRemaining: 16000 });
+  });
+
+  it("counts a purchase split across two items once", () => {
+    const rows = [{ amount: -12000, approval_status: "refunded", subsidy_link: purchaseLink }];
+
+    expect(calculateLedgerTotals(rows, 20000, 0)).toEqual({ income: 0, expense: 12000, budgetRemaining: 8000 });
+  });
+
+  it("excludes an unreceived grant from club income but keeps wallet balances unchanged", () => {
+    const rows = [
+      { amount: 6000, approval_status: "approved", transaction_kind: "income", financial_account_id: "cash", subsidy_link: grantLink },
+      { amount: 1000, approval_status: "approved", transaction_kind: "income", financial_account_id: "cash" },
+      { amount: -3000, approval_status: "refunded", transaction_kind: "expense", financial_account_id: "cash", subsidy_link: purchaseLink },
+    ];
+
+    const summary = calculateClubLedgerSummary(rows, rows, [{ id: "cash", name: "Cash" }]);
+
+    expect(summary.income).toBe(1000);
+    expect(summary.expense).toBe(3000);
+    expect(summary.walletBalances).toEqual({ cash: 4000 });
+  });
+
+  it("counts a received grant as club income", () => {
+    const rows = [
+      { amount: 6000, approval_status: "received", transaction_kind: "income", subsidy_link: grantLink },
+    ];
+
+    expect(calculateClubLedgerSummary(rows, rows, []).income).toBe(6000);
   });
 });

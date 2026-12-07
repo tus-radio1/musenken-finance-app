@@ -887,7 +887,7 @@ E2E: no new spec required; run the full suite once.
 | Flag enabled before PR2/PR5–PR7 | New items become `linked` with no purchase path and no status path | Fail closed (S4); flag description says when to enable; admin-only write, audited. |
 | Releasing 4b app before 4a DB | Ledger page error | Two-release order (7.4); 4b CI runs against migrations that include 4a. |
 | 未執行 rule changes FY2026 budget numbers (+43,837 yen across groups) | Users notice higher expenses | Expected per user decision; give 会計 the Q-a per-group list before release. |
-| Concurrent link writes / lock races (future RPCs) | Over-allocation, edits after lock | Invariant function locks the transaction row; guard helper takes `FOR SHARE` on items; PR5+ RPCs lock items then transactions in id order. |
+| Concurrent link writes / lock races (future RPCs) | Over-allocation, edits after lock | Invariant function locks the transaction row; guard helper takes `FOR SHARE` on items; PR5+ RPCs must lock transactions first (id order), then items (id order) — the same order as the guard helper; the reverse order deadlocks (40P01). Add two-session concurrency tests in PR5/PR6 (Codex review 2026-12-07). |
 | Deferred invariant errors surface at COMMIT with `23514` | Generic UI error | Acceptable in PR4 (no app writer); PR5 RPCs pre-validate and map errors. |
 | Existing ledger UI still offers edit/delete on linked rows | DB refusal with a generic error | No linked rows while the flag is off; PR5 switches the UI to the RPCs. |
 | Group-ledger totals still include pending/rejected rows; club wallet balances not cumulative (#67) | Pre-existing inconsistency with `get_budget_usage` | Out of scope (design §4 / §12 item 9). |

@@ -12,12 +12,17 @@
  * calculateIncomeTotal / calculateExpenseTotal が拡張の主な接点となる。
  */
 
-import { getSortableDateValue } from "@/lib/date";
-import { getStatusDisplay } from "@/lib/status-display";
-
 // ---------------------------------------------------------------------------
 // 型定義
 // ---------------------------------------------------------------------------
+
+export type SubsidyLedgerMode = "legacy_virtual" | "linked";
+
+/** Subsidy items linked to one real transaction (Issue #90). */
+export type TransactionSubsidyLink = {
+  role: "purchase" | "grant";
+  items: { id: string; name: string | null; status: string | null }[];
+};
 
 export type TransactionRow = {
   id: string;
@@ -38,6 +43,10 @@ export type TransactionRow = {
   financial_account_name?: string | null;
   transaction_kind?: string | null;
   transfer_id?: string | null;
+  /** Item status of a legacy 未執行 virtual row only. */
+  subsidy_status?: string | null;
+  /** Link summary of a real subsidy-linked transaction only. */
+  subsidy_link?: TransactionSubsidyLink | null;
 };
 
 /**
@@ -66,6 +75,10 @@ export type LedgerTransaction = {
   financial_account_name?: string | null;
   transaction_kind?: string | null;
   transfer_id?: string | null;
+  /** Item status of a legacy 未執行 virtual row only. */
+  subsidy_status?: string | null;
+  /** Link summary of a real subsidy-linked transaction only. */
+  subsidy_link?: TransactionSubsidyLink | null;
 };
 
 /**
@@ -82,115 +95,18 @@ export type SubsidyItemData = {
   id: string;
   name: string;
   requested_amount: number;
-  approved_amount: number;
-  actual_amount: number;
+  approved_amount: number | null;
+  actual_amount: number | null;
   created_at: string;
   applicant_id: string;
   receipt_date: string | null;
   status: string;
   accounting_group_id?: string | null;
+  /** Missing or any value other than "linked" means legacy virtual rows. */
+  ledger_mode?: SubsidyLedgerMode | null;
 };
 
-const LEGACY_LEDGER_SUBSIDY_STATUSES = [
-  "approved",
-  "receipt_received",
-  "receipt_submitted",
-  "paid",
-] as const;
-
-/**
- * transaction と subsidy_item を受け取り、
- * 支援金充当分を除外した通常の取引と、支援金の実質負担額・受領額を結合・計算した
- * 統合された Ledger 用の行データ一覧を返します。
- */
-export function synthesizeLedgerRows(
-  txRows: TransactionRow[],
-  subsidyData: SubsidyItemData[],
-  requestedGroupId?: string | null,
-): TransactionRow[] {
-  const ledgerSubsidies = subsidyData.filter((item) =>
-    LEGACY_LEDGER_SUBSIDY_STATUSES.includes(
-      item.status as (typeof LEGACY_LEDGER_SUBSIDY_STATUSES)[number],
-    ),
-  );
-  const processedSubsidyIds = new Set(ledgerSubsidies.map((item) => item.id));
-
-  // 支援金(処理済)に紐づく生のtransactionsを除外（支援金の仮想行を優先表示するため）
-  const filteredTxRows = txRows.filter(
-    (tx) => !tx.subsidy_item_id || !processedSubsidyIds.has(tx.subsidy_item_id),
-  );
-
-  // 支援金データを仮想の TransactionRow に変換
-  const subsidyRows: TransactionRow[] = [];
-  if (ledgerSubsidies.length > 0) {
-    ledgerSubsidies.forEach((item) => {
-      const actualExpense = item.actual_amount || 0;
-      const approvedAmount = item.approved_amount || 0;
-
-      const relatedTx = txRows.find((tx) => tx.subsidy_item_id === item.id);
-      const receiptUrl = relatedTx ? relatedTx.receipt_url : null;
-
-      // 引数に requestedGroupId がない場合は item の accounting_group_id 等を見るか、そもそもすべてに対して行う。
-      // 引数の requestedGroupId が undefined/null であれば fallback として null を入れる。
-      const groupId =
-        requestedGroupId ||
-        relatedTx?.accounting_group_id ||
-        item.accounting_group_id ||
-        null;
-
-      if (actualExpense > 0) {
-        subsidyRows.push({
-          id: `subsidy-expense-${item.id}`,
-          date: item.created_at,
-          amount: -actualExpense,
-          description: `[支援金支出] ${item.name}`,
-          accounting_group_id: groupId,
-          approval_status: "refunded",
-          receipt_url: receiptUrl,
-          created_by: item.applicant_id,
-          approved_by: null,
-          rejected_reason: null,
-          remarks: "支援金対象の支出",
-          is_subsidy: true,
-          subsidy_id: item.id,
-        });
-      }
-
-      if (approvedAmount > 0) {
-        subsidyRows.push({
-          id: `subsidy-income-${item.id}`,
-          date: item.receipt_date || item.created_at,
-          amount: approvedAmount,
-          description: `[支援金収入] ${item.name}`,
-          accounting_group_id: groupId,
-          approval_status: item.status === "paid" ? "refunded" : "approved",
-          receipt_url: receiptUrl,
-          created_by: item.applicant_id,
-          approved_by: null,
-          rejected_reason: null,
-          remarks:
-            item.status === "paid"
-              ? "支援金として受領済"
-              : `支援金として${getStatusDisplay("subsidy", "approved").label}（未受領）`,
-          is_subsidy: true,
-          subsidy_id: item.id,
-        });
-      }
-    });
-  }
-
-  // TransactionRow と 仮想行 を結合
-  const combinedRows = [...filteredTxRows, ...subsidyRows];
-
-  // 日付で降順ソート
-  combinedRows.sort((a, b) => {
-    const dateA = getSortableDateValue(a.date);
-    const dateB = getSortableDateValue(b.date);
-    return dateB - dateA;
-  });
-
-  return combinedRows;
-}
+export { synthesizeLedgerRows } from "@/lib/ledger-subsidy";
 
 // ---------------------------------------------------------------------------
 // 集計ヘルパー
@@ -214,7 +130,23 @@ export type AggregateOptions = {
   financialAccountId?: string;
 };
 
-type AmountLike = { amount: number; transaction_kind?: string | null; financial_account_id?: string | null; approval_status?: string | null };
+type AmountLike = {
+  amount: number;
+  transaction_kind?: string | null;
+  financial_account_id?: string | null;
+  approval_status?: string | null;
+  subsidy_link?: Pick<TransactionSubsidyLink, "role"> | null;
+};
+
+/**
+ * A subsidy grant counts as income only once it is received (Issue #90):
+ * the 算定額 must not reduce the remaining budget before it arrives.
+ */
+export function isUncountedSubsidyGrant(row: AmountLike): boolean {
+  return (
+    row.subsidy_link?.role === "grant" && row.approval_status !== "received"
+  );
+}
 
 /**
  * 集計対象の行を options に基づいてフィルタリングする内部ヘルパー。
@@ -223,7 +155,7 @@ function filterForAggregation<T extends AmountLike>(
   rows: readonly T[],
   options?: AggregateOptions,
 ): T[] {
-  let result = rows as T[];
+  let result = rows.filter((r) => !isUncountedSubsidyGrant(r));
   if (options?.excludeTransfers) {
     result = result.filter((r) => r.transaction_kind !== "transfer");
   }
