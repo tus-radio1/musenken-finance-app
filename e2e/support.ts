@@ -109,6 +109,33 @@ export async function seedExpense(
   return id;
 }
 
+export async function seedSubsidyItem(
+  name: string,
+  status: Database["public"]["Enums"]["subsidy_status"],
+): Promise<string> {
+  const admin = localAdmin();
+  const metadata = await setupMetadata();
+  const id = randomUUID();
+  const { error } = await admin.from("subsidy_items").insert({
+    id,
+    category: "activity",
+    term: 1,
+    expense_type: "equipment",
+    accounting_group_id: groups.team.id,
+    applicant_id: metadata.userIds.memberA,
+    fiscal_year_id: metadata.fiscalYear,
+    name,
+    requested_amount: 3000,
+    approved_amount: 2000,
+    actual_amount: 1000,
+    receipt_url: "e2e-receipt.png",
+    justification: "E2E status workflow",
+    status,
+  });
+  if (error) throw error;
+  return id;
+}
+
 export async function submitExpense(page: Page, description: string, filename: string): Promise<Locator> {
   const metadata = await setupMetadata();
   await page.goto("/applications");

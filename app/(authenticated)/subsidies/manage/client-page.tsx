@@ -6,6 +6,7 @@
  */
 
 import { useState, useMemo } from "react";
+import { useRouter } from "next/navigation";
 import {
   updateSubsidyStatus,
   updateSubsidyItem,
@@ -21,8 +22,8 @@ import { ManageDesktopTable } from "./_components/manage-desktop-table";
 import { ManageEditDialog } from "./_components/manage-edit-dialog";
 import type { SubsidyItem, SortKey, SortOrder, EditFormState } from "./_components/types";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
-import { getStatusDisplay } from "@/lib/status-display";
 import { SubsidyStatusGuide } from "@/components/subsidy/subsidy-status-guide";
+import { StatusChangeDialog, type StatusChangeTarget } from "./_components/status-change-dialog";
 
 export function SubsidiesManageClientPage({
   initialData,
@@ -51,11 +52,14 @@ export function SubsidiesManageClientPage({
       ];
 
   // --- フィルタ・ソート状態 ---
+  const router = useRouter();
   const [items, setItems] = useState<SubsidyItem[]>(initialData);
-  const [pendingStatusChange, setPendingStatusChange] = useState<{
-    item: SubsidyItem;
-    status: string;
-  } | null>(null);
+  const [previousInitialData, setPreviousInitialData] = useState(initialData);
+  if (initialData !== previousInitialData) {
+    setPreviousInitialData(initialData);
+    setItems(initialData);
+  }
+  const [pendingStatusChange, setPendingStatusChange] = useState<StatusChangeTarget | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>("all");
   const [selectedTerm, setSelectedTerm] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -168,30 +172,15 @@ export function SubsidiesManageClientPage({
   ]);
 
   // --- ステータス変更 ---
-  const handleStatusChange = (id: string, newStatus: string) => {
+  const handleStatusChange = (id: string, newStatus: SubsidyItem["status"]) => {
     const item = items.find((currentItem) => currentItem.id === id);
     if (!item || item.status === newStatus) return;
     setPendingStatusChange({ item, status: newStatus });
   };
 
-  const handleConfirmStatusChange = async () => {
-    if (!pendingStatusChange) return;
-    const { item: target, status: nextStatus } = pendingStatusChange;
-    try {
-      const result = await updateSubsidyStatus(target.id, nextStatus);
-      if (result.error) {
-        toast.error(result.error);
-        return;
-      }
-      setItems((previousItems) =>
-        previousItems.map((item) =>
-          item.id === target.id ? { ...item, status: nextStatus } : item,
-        ),
-      );
-      toast.success("ステータスを更新しました");
-    } catch {
-      toast.error("ステータスの更新に失敗しました");
-    }
+  const runSubsidyStatusAction = async (input: Parameters<typeof updateSubsidyStatus>[0]) => {
+    const result = await updateSubsidyStatus(input);
+    return { result: result.success ? result.result : undefined, error: result.error, errorKey: result.errorKey };
   };
 
   // --- 編集開始 ---
@@ -288,6 +277,9 @@ export function SubsidiesManageClientPage({
             ? {
                 ...i,
                 ...editForm,
+                version: result.version ?? i.version,
+                approved_amount: editForm.calculated_amount,
+                calculated_amount: editForm.calculated_amount,
                 term: parseInt(editForm.term, 10),
                 actual_expense: editForm.actual_amount,
                 applicant_name: updatedProfile
@@ -348,30 +340,24 @@ export function SubsidiesManageClientPage({
 
   return (
     <div className="space-y-6">
-      <ConfirmDialog
-        open={pendingStatusChange !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingStatusChange(null);
+      <StatusChangeDialog
+        key={pendingStatusChange
+          ? `${pendingStatusChange.item.id}:${pendingStatusChange.item.version}:${pendingStatusChange.status}`
+          : "closed"}
+        target={pendingStatusChange}
+        onOpenChange={(open) => { if (!open) setPendingStatusChange(null); }}
+        onDryRun={runSubsidyStatusAction}
+        onExecute={runSubsidyStatusAction}
+        onSuccess={() => {
+          setPendingStatusChange(null);
+          toast.success("ステータスを更新しました");
+          router.refresh();
         }}
-        title={
-          pendingStatusChange
-            ? `「${pendingStatusChange.item.name}」のステータスを変更しますか？`
-            : "ステータスを変更しますか？"
-        }
-        description={
-          pendingStatusChange && (
-            <>
-              {`${getStatusDisplay("subsidy", pendingStatusChange.item.status).label} → ${getStatusDisplay("subsidy", pendingStatusChange.status).label}`}
-              {pendingStatusChange.status === "unexecuted" && (
-                <span className="mt-2 block">
-                  購入の記録は元の班の出納帳に残り、支援金のステータスだけが変わります。
-                </span>
-              )}
-            </>
-          )
-        }
-        confirmLabel="変更する"
-        onConfirm={handleConfirmStatusChange}
+        onConflict={() => {
+          setPendingStatusChange(null);
+          toast.error("申請が更新されています。再読み込みして、あらためて状況変更を確認してください");
+          router.refresh();
+        }}
       />
 
       <SubsidyStatusGuide />

@@ -64,12 +64,11 @@ describe("status display registry", () => {
   it("keeps subsidy display, validation, and generated database enums in sync", () => {
     const databaseStatuses = [...Constants.public.Enums.subsidy_status].sort();
     const displayStatuses = Object.keys(SUBSIDY_STATUS_DISPLAY).sort();
-    const validationStatuses = [
-      ...updateSubsidyStatusSchema.shape.status.options,
-    ].sort();
+    const validationStatuses = [...updateSubsidyStatusSchema.shape.to.options].sort();
 
     expect(displayStatuses).toEqual(databaseStatuses);
     expect(validationStatuses).toEqual(databaseStatuses);
+    expect([...updateSubsidyStatusSchema.shape.expectedFrom.options].sort()).toEqual(databaseStatuses);
   });
 
   it("maps every transaction and subsidy status to a label and semantic variant", () => {

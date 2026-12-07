@@ -29,6 +29,7 @@ import {
 import { StatusBadge } from "@/components/status-badge";
 import { getReceiptViewUrl } from "@/lib/receipt-url";
 import { getStatusOptions } from "@/lib/status-display";
+import { getSubsidyStatusTargetRestriction } from "@/lib/subsidy-status";
 import { EmptyState } from "@/components/feedback/empty-state";
 import type { SubsidyItem } from "./types";
 
@@ -36,7 +37,7 @@ type ManageMobileCardListProps = {
   filteredItems: SubsidyItem[];
   openCards: Set<string>;
   onToggleCard: (id: string) => void;
-  onStatusChange: (id: string, newStatus: string) => void;
+  onStatusChange: (id: string, newStatus: SubsidyItem["status"]) => void;
   onEditClick: (item: SubsidyItem) => void;
   isReadOnly: boolean;
 };
@@ -131,7 +132,7 @@ export function ManageMobileCardList({
                 <Select
                   value={item.status}
                   onValueChange={(val) =>
-                    onStatusChange(item.id, val)
+                    onStatusChange(item.id, val as SubsidyItem["status"])
                   }
                   disabled={isReadOnly}
                 >
@@ -139,19 +140,17 @@ export function ManageMobileCardList({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {getStatusOptions("subsidy")
-                      .filter(({ value }) =>
-                        value !== "rejected" ||
-                        item.status === "accounting_received" ||
-                        item.status === "rejected",
-                      )
-                      .map(({ value, label }) => (
-                        <SelectItem key={value} value={value}>
-                          {label}
-                        </SelectItem>
-                      ))}
+                    {getStatusOptions("subsidy").map(({ value, label }) => {
+                      const restriction = getSubsidyStatusTargetRestriction(item.status, value as SubsidyItem["status"], item.ledger_mode);
+                      return <SelectItem key={value} value={value} disabled={restriction !== null}>
+                        {label}{restriction === "consult" ? "（会計確認）" : restriction === "forbidden" ? "（変更不可）" : ""}
+                      </SelectItem>;
+                    })}
                   </SelectContent>
                 </Select>
+                {item.ledger_mode === "linked" && <p className="mt-1 text-xs text-muted-foreground">購入連携のある申請は、PR2では状況変更できません。</p>}
+                {item.status === "paid" && <p className="mt-1 text-xs text-muted-foreground">受領済からの変更は、会計処理の確認が必要です。</p>}
+                {item.status !== "receipt_submitted" && item.status !== "paid" && <p className="mt-1 text-xs text-muted-foreground">受領済にできるのは領収書提出済からのみです。</p>}
               </div>
 
               <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
