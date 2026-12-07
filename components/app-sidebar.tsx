@@ -43,11 +43,11 @@ export function AppSidebar() {
         })}
       </nav>
 
-      {/* 申請中の支援金一覧 */}
+      {/* 受付中の支援金一覧 */}
       {pendingSubsidies.length > 0 && (
         <div className="px-3 py-2 border-t">
           <span className="text-[0.65rem] uppercase tracking-wide text-muted-foreground">
-            申請中の支援金
+            受付中の支援金
           </span>
           <div className="mt-1 space-y-1">
             {pendingSubsidies.map((s) => (

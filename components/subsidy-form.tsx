@@ -58,6 +58,7 @@ import { createSubsidyItem } from "@/app/(authenticated)/subsidies/actions";
 import { useReceiptUpload } from "@/components/receipt/use-receipt-upload";
 import { FileDropzone } from "@/components/receipt/file-dropzone";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
+import { SubsidyStatusGuide } from "@/components/subsidy/subsidy-status-guide";
 import {
   CATEGORY_LABELS,
   CATEGORY_TERMS,
@@ -200,8 +201,11 @@ export function SubsidyForm({ categories, triggerButton }: Props) {
           <DialogTitle>支援金の新規申請</DialogTitle>
           <DialogDescription>
             課外活動支援金等の申請内容を入力してください。
+            申請すると「受付中」の状態から始まります。
           </DialogDescription>
         </DialogHeader>
+
+        <SubsidyStatusGuide />
 
         <Form {...form}>
           <form
