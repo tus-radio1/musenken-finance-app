@@ -256,7 +256,7 @@ export function ItemsEditDialog({
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="items-edit-accounting-group">会計区分</Label>
+                  <Label htmlFor="items-edit-accounting-group">会計グループ</Label>
                   <div className="col-span-3">
                     <Select
                       value={editForm.accounting_group_id}
@@ -265,7 +265,7 @@ export function ItemsEditDialog({
                       }
                     >
                       <SelectTrigger id="items-edit-accounting-group">
-                        <SelectValue placeholder="会計区分を選択" />
+                        <SelectValue placeholder="会計グループを選択" />
                       </SelectTrigger>
                       <SelectContent>
                         {accountingGroups.map((g) => (

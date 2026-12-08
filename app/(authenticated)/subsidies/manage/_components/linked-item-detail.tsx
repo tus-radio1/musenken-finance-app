@@ -24,6 +24,12 @@ type Props = {
   canCorrect: boolean;
 };
 
+/** 確認済み wording needs both the partial flag and the acknowledgement. */
+export function partialPurchaseLabel(totals: Pick<ItemFiling["totals"], "partialPurchase" | "partialPurchaseConfirmed">): string {
+  if (!totals.partialPurchase) return "";
+  return totals.partialPurchaseConfirmed ? " / 一部購入（確認済み）" : " / 一部購入";
+}
+
 function FilingRecord({ filing }: { filing: ItemFiling }) {
   return (
     <li className="space-y-1 rounded-md border p-2">
@@ -37,7 +43,7 @@ function FilingRecord({ filing }: { filing: ItemFiling }) {
       <p>
         確認済み購入額 {formatCurrency(filing.totals.confirmedPurchaseTotal)} / 申請額 {filing.totals.requestedAmount === null ? "未登録" : formatCurrency(filing.totals.requestedAmount)}
         {" "}/ 算定額 {filing.totals.approvedAmount === null ? "未登録" : formatCurrency(filing.totals.approvedAmount)}
-        {filing.totals.partialPurchase ? " / 一部購入（確認済み）" : ""}
+        {partialPurchaseLabel(filing.totals)}
       </p>
       <ul className="space-y-0.5 pl-4">
         {filing.purchases.map((purchase) => {

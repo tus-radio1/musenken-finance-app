@@ -191,8 +191,14 @@ export function SubsidiesManageClientPage({
       hasGrantLinks: detail.grantLinkCount > 0,
     };
   };
-  const hasPurchaseLinks = (item: SubsidyItem): boolean =>
-    item.ledger_mode === "linked" && (linkedDetails?.[item.id]?.purchaseLinkCount ?? 1) > 0;
+  // Links of any role lock the group, applicant and amount (the server guard
+  // counts both roles); unknown link facts lock them (fail closed).
+  const hasItemLinks = (item: SubsidyItem): boolean => {
+    if (item.ledger_mode !== "linked") return false;
+    const detail = linkedDetails?.[item.id];
+    if (!detail) return true;
+    return detail.purchaseLinkCount + detail.grantLinkCount > 0;
+  };
   const renderLinkedDetail = (item: SubsidyItem) => item.ledger_mode !== "linked" ? null : (
     <LinkedItemDetail
       itemName={item.name}
@@ -459,7 +465,7 @@ export function SubsidiesManageClientPage({
         uploadError={uploadError}
         evidenceUploadError={evidenceUploadError}
         isAdmin={isAdmin}
-        linkedContentLocked={editingItem ? hasPurchaseLinks(editingItem) : false}
+        linkedContentLocked={editingItem ? hasItemLinks(editingItem) : false}
         profiles={augmentedProfiles}
         accountingGroups={accountingGroups}
         file={file}

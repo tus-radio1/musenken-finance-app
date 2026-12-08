@@ -8,8 +8,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/app/(authenticated)/subsidies/purchase-actions", () => ({ correctLinkedPurchaseAllocation: vi.fn() }));
 vi.mock("@/app/(authenticated)/subsidies/correction-actions", () => ({ fetchCorrectionCandidates: vi.fn() }));
 
-const { LinkedStatusPreview } = await import("@/app/(authenticated)/subsidies/manage/_components/linked-status-preview");
-const { LinkedItemDetail } = await import("@/app/(authenticated)/subsidies/manage/_components/linked-item-detail");
+const { LinkedStatusPreview, uncheckablePurchaseCount } = await import("@/app/(authenticated)/subsidies/manage/_components/linked-status-preview");
+const { LinkedItemDetail, partialPurchaseLabel } = await import("@/app/(authenticated)/subsidies/manage/_components/linked-item-detail");
 const { FiledBadge, isFiledLinkedItem } = await import("@/components/subsidy/filed-badge");
 
 const evidence: SubsidyLinkedEvidence = {
@@ -31,6 +31,17 @@ describe("linked status preview", () => {
     expect(preview({ filingSnapshot: "created" })).toContain("提出すると、この品目の購入内容は変更できなくなります");
     expect(preview({ filingSnapshot: "created" })).toContain("第2回");
     expect(preview({ filingSnapshot: "none" })).not.toContain("提出すると");
+  });
+
+  it("does not report pending purchases as uncheckable (review F1)", () => {
+    // invalid_count includes the pending purchase, which is already listed as 未承認.
+    expect(uncheckablePurchaseCount({ invalid_count: 1, pending_count: 1 })).toBe(0);
+    expect(preview({ evidence: { ...evidence, invalid_count: 1, pending_count: 1 } })).not.toContain("確認できない購入");
+    expect(uncheckablePurchaseCount({ invalid_count: 3, pending_count: 1 })).toBe(2);
+    const html = preview({ evidence: { ...evidence, invalid_count: 3, pending_count: 1 } });
+    expect(html).toContain("確認できない購入");
+    expect(html).toContain("2件（領収書・金額を確認してください）");
+    expect(uncheckablePurchaseCount({ invalid_count: 0, pending_count: 2 })).toBe(0);
   });
 
   it("explains 未執行 and the retained lock", () => {
@@ -68,6 +79,24 @@ describe("linked item detail", () => {
     expect(detailHtml({ canCorrect: true })).toContain("紐付けを訂正");
     const pendingDetail = { ...detail, purchases: [{ ...detail.purchases[0], approvalStatus: "approved" }] };
     expect(detailHtml({ canCorrect: true, detail: pendingDetail })).not.toContain("紐付けを訂正");
+  });
+
+  it("labels a partial purchase as confirmed only from the acknowledgement flag (review N6)", () => {
+    expect(partialPurchaseLabel({ partialPurchase: true, partialPurchaseConfirmed: true })).toBe(" / 一部購入（確認済み）");
+    expect(partialPurchaseLabel({ partialPurchase: true, partialPurchaseConfirmed: false })).toBe(" / 一部購入");
+    expect(partialPurchaseLabel({ partialPurchase: false, partialPurchaseConfirmed: false })).toBe("");
+    const unconfirmed = { ...filing, totals: { ...filing.totals, partialPurchaseConfirmed: false } };
+    const html = detailHtml({ filings: [unconfirmed] });
+    expect(html).toContain("一部購入");
+    expect(html).not.toContain("一部購入（確認済み）");
+    expect(detailHtml({})).toContain("一部購入（確認済み）");
+  });
+
+  it("does not label a full purchase as partial even when the acknowledgement flag is set (review N1)", () => {
+    expect(partialPurchaseLabel({ partialPurchase: false, partialPurchaseConfirmed: true })).toBe("");
+    const full = { ...filing, totals: { ...filing.totals, partialPurchase: false, partialPurchaseConfirmed: true } };
+    const html = detailHtml({ filings: [full] });
+    expect(html).not.toContain("一部購入");
   });
 
   it("shows read failures as errors, never as empty lists", () => {

@@ -3,7 +3,8 @@
 /**
  * 返金済みの支援金購入の紐付け訂正 (PR6, 管理者のみ)。
  * 訂正後の内訳をまとめて指定し、確認 (dry-run) の結果を見てから実行する。
- * 入力を変えると確認結果は無効になる。
+ * 入力を変えると確認結果は無効になる。実行は二重に送信しない。結果が不明なときは
+ * 再読み込みするまで再実行させない。
  */
 
 import { useRef, useState } from "react";
@@ -14,12 +15,19 @@ import { fetchCorrectionCandidates } from "@/app/(authenticated)/subsidies/corre
 import {
   allocationTotal,
   correctionItemWarningMessage,
-  linkAllocations,
   type CorrectionResult,
   type EligiblePurchaseItem,
-  type ExpectedPurchaseItem,
-  type PurchaseAllocation,
 } from "@/lib/subsidy-purchase";
+import {
+  addCorrectionRow,
+  buildCorrectionAllocations,
+  buildCorrectionExpected,
+  classifyCorrectionFailure,
+  correctionInputKey,
+  initialCorrectionRows,
+  parseCorrectionYen,
+  type CorrectionRow,
+} from "@/lib/subsidy-correction-form";
 import type { TransactionSubsidyLink } from "@/lib/ledger";
 import { formatCurrency } from "@/lib/format";
 import { getStatusDisplay } from "@/lib/status-display";
@@ -38,59 +46,15 @@ type Props = {
   description?: string | null;
 };
 
-type Row = { itemId: string; name: string; amount: string; base: PurchaseAllocation | null };
 type Candidates = { addEnabled: boolean; items: EligiblePurchaseItem[] };
 
-const CONFLICT_KEYS = ["subsidy_purchase_conflict", "subsidy_status_conflict"];
-const MAX_YEN = 2_147_483_647;
-
-function parseYen(value: string): number | null {
-  if (value.trim() === "") return null;
-  const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_YEN ? parsed : null;
-}
-
-function initialRows(link: TransactionSubsidyLink): Row[] {
-  const allocations = linkAllocations(link);
-  return link.items.map((item, index) => ({
-    itemId: item.id,
-    name: item.name ?? "閲覧できない項目",
-    amount: String(allocations[index]?.allocated_amount ?? ""),
-    base: allocations[index] ?? null,
-  }));
-}
-
-/** Kept rows keep their recorded details; only the amount may change. */
-function buildAllocations(rows: Row[]): PurchaseAllocation[] | null {
-  const result: PurchaseAllocation[] = [];
-  for (const row of rows) {
-    const amount = parseYen(row.amount);
-    if (amount === null) return null;
-    result.push(row.base ? { ...row.base, allocated_amount: amount } : { subsidy_item_id: row.itemId, allocated_amount: amount });
-  }
-  return result;
-}
-
-function buildExpected(link: TransactionSubsidyLink, rows: Row[], candidates: EligiblePurchaseItem[]): ExpectedPurchaseItem[] | null {
-  const expected = new Map<string, ExpectedPurchaseItem>();
-  for (const item of link.items) {
-    if (item.version === undefined || !item.status) return null;
-    expected.set(item.id, { id: item.id, status: item.status as ExpectedPurchaseItem["status"], version: item.version });
-  }
-  for (const row of rows) {
-    if (expected.has(row.itemId)) continue;
-    const candidate = candidates.find((item) => item.id === row.itemId);
-    if (!candidate) return null;
-    expected.set(candidate.id, { id: candidate.id, status: candidate.status, version: candidate.version });
-  }
-  return [...expected.values()];
-}
+const UNCERTAIN_MESSAGE = "訂正が反映されたか確認できませんでした。再読み込みして、紐付けの状態を確認してください";
 
 export function CorrectAllocationDialog({ transactionId, version, receiptAmount, link, description }: Props) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [snapshot, setSnapshot] = useState({ version, link });
-  const [rows, setRows] = useState<Row[]>([]);
+  const [rows, setRows] = useState<CorrectionRow[]>([]);
   const [candidates, setCandidates] = useState<Candidates | null>(null);
   const [candidateError, setCandidateError] = useState<string | null>(null);
   const [addItemId, setAddItemId] = useState("");
@@ -99,16 +63,19 @@ export function CorrectAllocationDialog({ transactionId, version, receiptAmount,
   const [confirmed, setConfirmed] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [uncertain, setUncertain] = useState(false);
   const generation = useRef(0);
+  // React state alone does not stop two clicks in one frame (review N1).
+  const inFlight = useRef(false);
 
-  const allocations = buildAllocations(rows);
-  const expected = buildExpected(snapshot.link, rows, candidates?.items ?? []);
+  const allocations = buildCorrectionAllocations(rows);
+  const expected = buildCorrectionExpected(snapshot.link, rows, candidates?.items ?? []);
   const trimmedReason = reason.trim();
-  const inputKey = JSON.stringify({ allocations, expected, reason: trimmedReason, version: snapshot.version });
+  const inputKey = correctionInputKey({ allocations, expected, reason: trimmedReason, version: snapshot.version });
   const currentPreview = preview?.key === inputKey ? preview.result : null;
   const total = allocations ? allocationTotal(allocations) : null;
   const overAllocated = total !== null && total > receiptAmount;
-  const canPreview = !pending && !!allocations && !!expected && !!trimmedReason && !overAllocated;
+  const canPreview = !pending && !uncertain && !!allocations && !!expected && !!trimmedReason && !overAllocated;
   const canExecute = canPreview && !!currentPreview && !currentPreview.noop && confirmed;
   const names = new Map<string, string>([
     ...snapshot.link.items.map((item) => [item.id, item.name ?? "閲覧できない項目"] as const),
@@ -125,7 +92,8 @@ export function CorrectAllocationDialog({ transactionId, version, receiptAmount,
 
   const start = () => {
     setSnapshot({ version, link });
-    setRows(initialRows(link));
+    setRows(initialCorrectionRows(link));
+    setUncertain(false);
     setReason("");
     setAddItemId("");
     setCandidates(null);
@@ -138,15 +106,29 @@ export function CorrectAllocationDialog({ transactionId, version, receiptAmount,
     }).catch(() => setCandidateError("追加できる品目を取得できませんでした"));
   };
 
-  const refreshAfterConflict = (message: string) => {
-    toast.error(message);
+  const markUncertain = () => {
+    generation.current += 1;
+    setPreview(null);
+    setConfirmed(false);
+    setUncertain(true);
+    setError(UNCERTAIN_MESSAGE);
+  };
+
+  const reload = () => {
     setOpen(false);
     router.refresh();
     window.dispatchEvent(new Event("ledger-refresh"));
   };
 
+  const refreshAfterConflict = (message: string) => {
+    toast.error(message);
+    reload();
+  };
+
   const run = async (dryRun: boolean) => {
-    if (!allocations || !expected || pending) return;
+    if (!allocations || !expected || pending || uncertain || inFlight.current) return;
+    if (!dryRun && !canExecute) return;
+    inFlight.current = true;
     const key = inputKey;
     const requestGeneration = generation.current;
     setPending(true);
@@ -156,15 +138,21 @@ export function CorrectAllocationDialog({ transactionId, version, receiptAmount,
         transaction_id: transactionId, expected_tx_version: snapshot.version, allocations,
         expected_items: expected, reason: trimmedReason, dry_run: dryRun,
       });
-      if (requestGeneration !== generation.current) return;
       if ("error" in result) {
-        if (CONFLICT_KEYS.includes(result.errorKey ?? "")) {
+        const action = classifyCorrectionFailure(result);
+        if (action === "refresh") {
           refreshAfterConflict(result.error);
           return;
         }
+        if (action === "uncertain") {
+          markUncertain();
+          return;
+        }
+        if (requestGeneration !== generation.current) return;
         setError(result.error);
         return;
       }
+      if (requestGeneration !== generation.current) return;
       if (dryRun) {
         setPreview({ key, result: result.data });
         setConfirmed(false);
@@ -175,13 +163,15 @@ export function CorrectAllocationDialog({ transactionId, version, receiptAmount,
       router.refresh();
       window.dispatchEvent(new Event("ledger-refresh"));
     } catch {
-      setError("紐付けの訂正に失敗しました。再読み込みして確認してください");
+      if (dryRun) setError("紐付けの訂正に失敗しました。再読み込みして確認してください");
+      else markUncertain();
     } finally {
+      inFlight.current = false;
       setPending(false);
     }
   };
 
-  const updateRows = (next: Row[]) => {
+  const updateRows = (next: CorrectionRow[]) => {
     setRows(next);
     invalidate();
   };
@@ -200,7 +190,7 @@ export function CorrectAllocationDialog({ transactionId, version, receiptAmount,
         <p className="text-sm">領収書の金額: {formatCurrency(receiptAmount)}</p>
         {!expected && <p role="alert" className="text-sm text-destructive">購入情報を取得できません。再読み込みしてください</p>}
 
-        <fieldset className="space-y-2" disabled={pending}>
+        <fieldset className="space-y-2" disabled={pending || uncertain}>
           <legend className="text-sm font-medium">訂正後の内訳</legend>
           {rows.length === 0 && <p className="text-sm text-muted-foreground">すべての紐付けを外します。購入は班の通常の支出（返金済み）として残ります。</p>}
           {rows.map((row, index) => (
@@ -213,7 +203,7 @@ export function CorrectAllocationDialog({ transactionId, version, receiptAmount,
                   min={1}
                   step={1}
                   value={row.amount}
-                  aria-invalid={parseYen(row.amount) === null}
+                  aria-invalid={parseCorrectionYen(row.amount) === null}
                   onChange={(event) => updateRows(rows.map((r, i) => i === index ? { ...r, amount: event.target.value } : r))}
                 />
               </div>
@@ -232,9 +222,9 @@ export function CorrectAllocationDialog({ transactionId, version, receiptAmount,
                 </select>
               </label>
               <Button type="button" variant="outline" size="sm" disabled={!addItemId} onClick={() => {
-                const item = addable.find((candidate) => candidate.id === addItemId);
-                if (!item) return;
-                updateRows([...rows, { itemId: item.id, name: item.name, amount: "", base: null }]);
+                const next = addCorrectionRow(rows, addable, addItemId);
+                if (next === rows) return;
+                updateRows(next);
                 setAddItemId("");
               }}>品目を追加</Button>
             </div>
@@ -248,12 +238,17 @@ export function CorrectAllocationDialog({ transactionId, version, receiptAmount,
 
         <div className="space-y-1">
           <Label htmlFor="correction-reason">訂正理由（必須）</Label>
-          <Textarea id="correction-reason" maxLength={1000} value={reason} disabled={pending}
+          <Textarea id="correction-reason" maxLength={1000} value={reason} disabled={pending || uncertain}
             onChange={(event) => { setReason(event.target.value); invalidate(); }} />
           <p className="text-xs text-muted-foreground">理由は監査ログに記録されます。</p>
         </div>
 
         {error && <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">{error}</p>}
+        {uncertain && (
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" onClick={reload}>再読み込み</Button>
+          </div>
+        )}
 
         {currentPreview && (
           <section aria-label="訂正内容の確認結果" className="space-y-2 rounded-md border p-3 text-sm">

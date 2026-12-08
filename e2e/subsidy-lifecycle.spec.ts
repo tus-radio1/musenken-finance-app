@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page, type Request } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServerClient } from "@supabase/ssr";
@@ -57,6 +57,40 @@ async function state(transactionId: string, itemId: string) {
   ]);
   if (!tx || !item || txError || itemError) throw txError ?? itemError;
   return { tx, item };
+}
+async function rpcAudits(recordId: string): Promise<number> {
+  const { count, error } = await localAdmin().from("audit_logs").select("id", { count: "exact", head: true })
+    .eq("record_id", recordId).eq("source", "db_rpc");
+  if (error) throw error;
+  return count ?? 0;
+}
+/** Item ids and allocations of a purchase, read as the admin through RLS. */
+async function purchaseLinks(transactionId: string) {
+  const { data, error } = await (await actor("admin")).from("subsidy_item_links")
+    .select("subsidy_item_id, allocated_amount").eq("transaction_id", transactionId).order("subsidy_item_id");
+  if (error) throw error;
+  return data;
+}
+/**
+ * Two clicks in one task (React has not re-rendered the disabled state in
+ * between), then waits for `done`. Returns how many server-action POSTs
+ * whose arguments contain `marker` the page sent meanwhile (the refresh after
+ * success may call other actions); a guarded dialog sends exactly one.
+ */
+async function clickTwiceInOneFrame(page: Page, button: Locator, marker: string, done: () => Promise<void>): Promise<number> {
+  await expect(button).toBeEnabled();
+  let actions = 0;
+  const count = (request: Request) => {
+    if (request.method() === "POST" && request.headers()["next-action"] && (request.postData() ?? "").includes(marker)) actions += 1;
+  };
+  page.on("request", count);
+  try {
+    await button.evaluate((element: HTMLElement) => { element.click(); element.click(); });
+    await done();
+  } finally {
+    page.off("request", count);
+  }
+  return actions;
 }
 async function decide(transactionId: string, itemId: string, decision: "approve" | "refund"): Promise<void> {
   const current = await state(transactionId, itemId);
@@ -252,6 +286,115 @@ test.describe("linked subsidy lifecycle (PR6)", () => {
       const { data: audit } = await localAdmin().from("audit_logs").select("new_data").eq("record_id", transactionId)
         .eq("source", "db_rpc").order("changed_at", { ascending: false }).limit(1);
       expect(audit?.[0]?.new_data).toMatchObject({ _rpc: { name: "correct_linked_purchase_allocation", self_involved: true, correction: true } });
+    } finally { await context.close(); }
+  });
+
+  test("status dialog: the filing confirmation resets on every preview, inputs invalidate it, a double click files once", async ({ page }) => {
+    const name = uniqueDescription("linked filing dialog");
+    const { transactionId, itemId } = await createPurchase(name);
+    await decide(transactionId, itemId, "approve");
+    const before = await state(transactionId, itemId);
+    const { error } = await (await actor("accounting")).rpc("set_subsidy_status", {
+      p_id: itemId, p_expected_from: before.item.status, p_expected_version: before.item.version,
+      p_to: "receipt_received", p_dry_run: false, p_partial_purchase_confirmed: true,
+    });
+    expect(error).toBeNull();
+
+    await page.goto("/subsidies/manage");
+    const row = page.getByRole("row").filter({ hasText: name }).first();
+    await expect(row).toContainText("領収書受領済");
+    const dialog = await openStatusDialog(page, name, "領収書提出済");
+    const preview = dialog.getByRole("button", { name: "変更内容を確認", exact: true });
+    const execute = dialog.getByRole("button", { name: "変更する", exact: true });
+    const filingCheckbox = dialog.getByRole("checkbox", { name: "提出後は、この品目の購入内容を変更できなくなることを確認しました" });
+
+    await preview.click();
+    await filingCheckbox.check();
+    await expect(execute).toBeEnabled();
+    // A new preview needs a new confirmation.
+    await preview.click();
+    await expect(filingCheckbox).not.toBeChecked();
+    await expect(execute).toBeDisabled();
+    // Changing an input drops the preview and its confirmation.
+    await filingCheckbox.check();
+    await dialog.getByLabel("変更理由").fill("支援課へ提出");
+    await expect(filingCheckbox).toHaveCount(0);
+    await expect(execute).toBeDisabled();
+
+    await preview.click();
+    await filingCheckbox.check();
+    const itemBefore = (await state(transactionId, itemId)).item;
+    const auditsBefore = await rpcAudits(itemId);
+    expect(await clickTwiceInOneFrame(page, execute, "expectedVersion", () => expect(dialog).toBeHidden())).toBe(1);
+    await expect(row).toContainText("提出済（ロック）");
+    expect((await state(transactionId, itemId)).item).toMatchObject({
+      status: "receipt_submitted", filing_locked: true, version: itemBefore.version + 1,
+    });
+    expect(await rpcAudits(itemId)).toBe(auditsBefore + 1);
+    const { data: filings } = await localAdmin().from("subsidy_item_filings").select("filing_no").eq("subsidy_item_id", itemId);
+    expect(filings).toEqual([{ filing_no: 1 }]);
+  });
+
+  test("correction dialog: an added item re-allocates, a double click corrects once, a conflict closes and refreshes", async ({ browser }) => {
+    const name = uniqueDescription("correction add");
+    const { transactionId, itemId } = await createPurchase(name);
+    await decide(transactionId, itemId, "approve");
+    await decide(transactionId, itemId, "refund");
+    const candidateName = uniqueDescription("correction target");
+    const candidateId = await seedLinkedItem(candidateName);
+
+    const conflictName = uniqueDescription("correction conflict");
+    const conflict = await createPurchase(conflictName);
+    await decide(conflict.transactionId, conflict.itemId, "approve");
+    await decide(conflict.transactionId, conflict.itemId, "refund");
+
+    const context = await browser.newContext({ storageState: authPath("admin") });
+    try {
+      const adminPage = await context.newPage();
+      await openLedger(adminPage, groups.team.name);
+
+      // Add-item flow: move the allocation from the original item to a candidate.
+      const row = transactionRow(adminPage, name);
+      await row.getByRole("button", { name: "紐付けを訂正", exact: true }).click();
+      const dialog = adminPage.getByRole("dialog", { name: "返金済み購入の紐付けを訂正" });
+      await dialog.getByLabel("追加する品目").selectOption({ label: candidateName });
+      await dialog.getByRole("button", { name: "品目を追加", exact: true }).click();
+      await dialog.getByLabel(`配分額（${candidateName}）`, { exact: true }).fill("5000");
+      await dialog.getByRole("button", { name: `外す（${name}）`, exact: true }).click();
+      await dialog.getByLabel("訂正理由（必須）").fill("別の品目の購入だったため");
+      await dialog.getByRole("button", { name: "訂正内容を確認", exact: true }).click();
+      await expect(dialog.getByText("この品目の確認済みの購入がなくなります", { exact: true })).toBeVisible();
+      await expect(dialog.getByText(`${candidateName}（審査通過）`, { exact: false })).toBeVisible();
+      await dialog.getByRole("checkbox", { name: "訂正内容を確認しました（理由とともに監査ログに記録されます）" }).check();
+      const txBefore = (await state(transactionId, itemId)).tx;
+      const auditsBefore = await rpcAudits(transactionId);
+      expect(await clickTwiceInOneFrame(adminPage, dialog.getByRole("button", { name: "訂正する", exact: true }),
+        "expected_tx_version", () => expect(dialog).toBeHidden())).toBe(1);
+      await expect(adminPage.getByText("紐付けを訂正しました", { exact: true })).toBeVisible();
+      await expect(adminPage.getByText("購入内容が更新されています", { exact: false })).toHaveCount(0);
+      expect(await purchaseLinks(transactionId)).toEqual([{ subsidy_item_id: candidateId, allocated_amount: 5000 }]);
+      expect((await state(transactionId, itemId)).tx).toMatchObject({ version: txBefore.version + 1, approval_status: "refunded", amount: -15000 });
+      expect(await rpcAudits(transactionId)).toBe(auditsBefore + 1);
+
+      // Conflict: the purchase changes after the preview; execution closes the dialog and refreshes.
+      const conflictRow = transactionRow(adminPage, conflictName);
+      await conflictRow.getByRole("button", { name: "紐付けを訂正", exact: true }).click();
+      await dialog.getByRole("button", { name: `外す（${conflictName}）`, exact: true }).click();
+      await dialog.getByLabel("訂正理由（必須）").fill("誤って紐付けた購入のため");
+      await dialog.getByRole("button", { name: "訂正内容を確認", exact: true }).click();
+      await dialog.getByRole("checkbox", { name: "訂正内容を確認しました（理由とともに監査ログに記録されます）" }).check();
+      const current = await state(conflict.transactionId, conflict.itemId);
+      const { error } = await (await actor("admin")).rpc("correct_linked_purchase_allocation", {
+        p_transaction_id: conflict.transactionId, p_expected_tx_version: current.tx.version,
+        p_allocations: [{ subsidy_item_id: conflict.itemId, allocated_amount: 11000 }],
+        p_expected_items: [{ id: conflict.itemId, status: current.item.status, version: current.item.version }],
+        p_reason: "別の管理者による訂正", p_dry_run: false,
+      });
+      expect(error).toBeNull();
+      await dialog.getByRole("button", { name: "訂正する", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await expect(adminPage.getByText("購入内容が更新されています。再読み込みして確認し直してください", { exact: true })).toBeVisible();
+      expect(await purchaseLinks(conflict.transactionId)).toEqual([{ subsidy_item_id: conflict.itemId, allocated_amount: 11000 }]);
     } finally { await context.close(); }
   });
 

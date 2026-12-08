@@ -99,7 +99,12 @@ export function auditValueText(value: Json | undefined): string {
 function linkedStatusDetails(rpc: Record<string, Json | undefined>): string {
   const details: string[] = [];
   if (typeof rpc.filing_no === "number") details.push(`提出記録 第${rpc.filing_no}回`);
-  if (rpc.partial_purchase_confirmed === true) details.push("一部購入を確認");
+  // `_input` (6c) is the acknowledgement actually given; older rows only carry
+  // the effective `partial_purchase_confirmed`.
+  const confirmed = "partial_purchase_confirmed_input" in rpc
+    ? rpc.partial_purchase_confirmed_input
+    : rpc.partial_purchase_confirmed;
+  if (confirmed === true) details.push("一部購入を確認");
   return details.map((detail) => ` / ${detail}`).join("");
 }
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Two-session concurrency checks for the PR6a linked subsidy lifecycle
+# Two-session concurrency checks for the PR6 linked subsidy lifecycle
 # (set_subsidy_status on linked items, filing, correct_linked_purchase_allocation,
-# receipt cleanup). Spec: .claude/docs/plans/subsidy-pr6-spec.md section 9.2.
+# receipt cleanup, and the PR6c item-content guard).
+# Spec: .claude/docs/plans/subsidy-pr6-spec.md section 9.2.
 #
 # Local database only. Every case has two phases:
 #   (i)  race:  session A mutates, prints a barrier while its transaction is
@@ -11,9 +12,14 @@
 #        (deadlock / serialization) anywhere fails the run.
 #   (ii) retry: the loser re-reads the current versions and retries; the
 #        retry outcome is asserted separately.
-# Case 9 (manager group change vs filing) belongs to the PR6c guard and is not
-# exercised here. The linked-ledger flag is enabled only for the run (purchase
-# creation and new links need it) and restored to 'false' on exit.
+# Case 9 (manager group change vs filing) checks the PR6c guard: a Data API
+# change of a guarded column waits for the lifecycle RPC's item lock and is
+# then refused before the deferred PR4 I4 check could lock any transaction
+# (subsidy_item_linked_content_locked, or subsidy_item_filing_locked once the
+# item is filed: the freeze guard runs first). Expressions that start with "UPDATE " run
+# as statements (the row count is the result). The linked-ledger flag is
+# enabled only for the run (purchase creation and new links need it) and
+# restored to 'false' on exit.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -141,10 +147,17 @@ DO \$\$
 DECLARE
   v_started timestamptz := pg_catalog.clock_timestamp();
   v_result jsonb;
+  v_rows bigint;
   v_waited interval;
 BEGIN
   BEGIN
-    EXECUTE 'SELECT to_jsonb(' || current_setting('pr6.expr') || ')' INTO v_result;
+    IF current_setting('pr6.expr') LIKE 'UPDATE %' THEN
+      EXECUTE current_setting('pr6.expr');
+      GET DIAGNOSTICS v_rows = ROW_COUNT;
+      v_result := pg_catalog.to_jsonb(v_rows);
+    ELSE
+      EXECUTE 'SELECT to_jsonb(' || current_setting('pr6.expr') || ')' INTO v_result;
+    END IF;
     v_waited := pg_catalog.clock_timestamp() - v_started;
     IF current_setting('pr6.expect') <> 'ok' THEN
       RAISE EXCEPTION 'PR6_$4_UNEXPECTED_SUCCESS %', v_result;
@@ -177,7 +190,7 @@ race() {
   local log_b="$log_dir/lifecycle-$name-b-$stamp.log"
   {
     session_preamble "$actor_a"
-    echo "SELECT to_jsonb($expr_a);"
+    if [[ "$expr_a" == UPDATE\ * ]]; then echo "$expr_a;"; else echo "SELECT to_jsonb($expr_a);"; fi
     echo "\\echo PR6_A_HOLDING_UNCOMMITTED"
     echo "SELECT pg_catalog.pg_sleep(1.5);"
     echo "COMMIT;"
@@ -384,6 +397,61 @@ assert_sql "case 8: both items unexecuted with approved purchases" \
   "SELECT (SELECT count(*) = 2 FROM public.subsidy_items WHERE id IN ('$i8a', '$i8b') AND status = 'unexecuted')
       AND (SELECT count(*) = 2 FROM public.transactions WHERE id IN ('$p8a', '$p8b') AND approval_status = 'approved')"
 
+# --- 9a. Filing first, a 会計 group change through the Data API waits and is
+# refused early: once the filing commits, the freeze guard (which sorts before
+# the PR6c guard) reports the filing lock. No transaction lock is taken.
+group_h="$(new_uuid)"
+pg_value "INSERT INTO public.accounting_groups (id, name, type) VALUES ('$group_h', 'PR6c concurrency $group_h', 'general')" >/dev/null
+i9a="$(mk_item "$(new_uuid)" receipt_received)"; t9a="$(mk_tx "$(new_uuid)" 10000 approved)"; mk_link "$i9a" "$t9a" 10000
+t9a_v="$(tx_v "$t9a")"
+group_change() { echo "UPDATE public.subsidy_items SET accounting_group_id = '$group_h' WHERE id = '$1'"; }
+race filing-vs-group-change "$acct_x" "$(st_call "$i9a" receipt_submitted "'提出'" NULL)" \
+  "$acct_y" "$(group_change "$i9a")" subsidy_item_filing_locked
+retry filing-vs-group-change "$acct_y" "$(group_change "$i9a")" subsidy_item_filing_locked
+assert_sql "case 9a: filed in its group, one filing, the transaction unchanged" \
+  "SELECT (SELECT filing_locked AND accounting_group_id = '$group_id' FROM public.subsidy_items WHERE id = '$i9a')
+      AND (SELECT count(*) = 1 FROM public.subsidy_item_filings WHERE subsidy_item_id = '$i9a')
+      AND (SELECT version = $t9a_v AND accounting_group_id = '$group_id' FROM public.transactions WHERE id = '$t9a')"
+
+# --- 9a'. Receipt check (V -> C, transactions then item) first, the group
+# change waits on the item and is refused by the PR6c guard.
+i9e="$(mk_item "$(new_uuid)" approved)"; t9e="$(mk_tx "$(new_uuid)" 10000 approved)"; mk_link "$i9e" "$t9e" 10000
+t9e_v="$(tx_v "$t9e")"
+race confirm-vs-group-change "$acct_x" "$(st_call "$i9e" receipt_received NULL NULL)" \
+  "$acct_y" "$(group_change "$i9e")" subsidy_item_linked_content_locked
+retry confirm-vs-group-change "$acct_y" "$(group_change "$i9e")" subsidy_item_linked_content_locked
+assert_sql "case 9a': receipt_received in its group, the transaction unchanged" \
+  "SELECT (SELECT status = 'receipt_received' AND accounting_group_id = '$group_id' FROM public.subsidy_items WHERE id = '$i9e')
+      AND (SELECT version = $t9e_v FROM public.transactions WHERE id = '$t9e')"
+
+# --- 9b. Receipt check first, raising 申請額 through the Data API waits and is
+# refused (S2: the acknowledgement given at entry into 領収書受領済 stays valid);
+# the later C -> S filing records the unchanged amount.
+i9b="$(mk_item "$(new_uuid)" approved)"; t9b="$(mk_tx "$(new_uuid)" 7000 approved)"; mk_link "$i9b" "$t9b" 7000
+amount_change() { echo "UPDATE public.subsidy_items SET requested_amount = 20000 WHERE id = '$1'"; }
+race confirm-vs-amount-change "$acct_x" "$(st_call "$i9b" receipt_received NULL true)" \
+  "$acct_y" "$(amount_change "$i9b")" subsidy_item_linked_content_locked
+retry confirm-vs-amount-change "$acct_x" "$(st_call "$i9b" receipt_submitted "'提出'" NULL)" ok
+assert_sql "case 9b: the snapshot keeps the requested amount and the acknowledgement" \
+  "SELECT (SELECT (snapshot -> 'totals' ->> 'requested_amount')::integer = 10000
+              AND (snapshot -> 'totals' ->> 'partial_purchase_confirmed')::boolean
+           FROM public.subsidy_item_filings WHERE subsidy_item_id = '$i9b')
+      AND (SELECT requested_amount = 10000 FROM public.subsidy_items WHERE id = '$i9b')"
+
+# --- 9c. An allowed Data API edit first, filing waits, conflicts, then files --
+i9c="$(mk_item "$(new_uuid)" receipt_received)"; t9c="$(mk_tx "$(new_uuid)" 10000 approved)"; mk_link "$i9c" "$t9c" 10000
+race remarks-vs-filing "$acct_y" "UPDATE public.subsidy_items SET remarks = '会計の備考' WHERE id = '$i9c'" \
+  "$acct_x" "$(st_call "$i9c" receipt_submitted "'提出'" NULL)" subsidy_status_conflict
+retry remarks-vs-filing "$acct_x" "$(st_call "$i9c" receipt_submitted "'提出'" NULL)" ok
+# Without a race, a guarded change of a linked item with links in 審査通過
+# is refused immediately.
+i9d="$(mk_item "$(new_uuid)" approved)"; t9d="$(mk_tx "$(new_uuid)" 10000 approved)"; mk_link "$i9d" "$t9d" 10000
+retry group-change-unraced "$acct_y" "$(group_change "$i9d")" subsidy_item_linked_content_locked
+assert_sql "case 9c/9d: remarks kept, filed once; the V item keeps its group" \
+  "SELECT (SELECT filing_locked AND remarks = '会計の備考' FROM public.subsidy_items WHERE id = '$i9c')
+      AND (SELECT count(*) = 1 FROM public.subsidy_item_filings WHERE subsidy_item_id = '$i9c')
+      AND (SELECT accounting_group_id = '$group_id' FROM public.subsidy_items WHERE id = '$i9d')"
+
 # --- 10a. Filing first, receipt cleanup of the same path waits and refuses ---
 i10a="$(mk_item "$(new_uuid)" receipt_received)"; t10a="$(mk_tx "$(new_uuid)" 10000 approved)"; mk_link "$i10a" "$t10a" 10000
 path10a="$applicant/pr6-$t10a.jpg"
@@ -413,5 +481,5 @@ else
 fi
 
 final_class40_check
-echo "Subsidy lifecycle concurrency: PASS (16 two-session races with retries; case 9 belongs to PR6c)"
+echo "Subsidy lifecycle concurrency: PASS (20 two-session races with retries, including case 9)"
 echo "Logs: $log_dir/lifecycle-*-$stamp.log"

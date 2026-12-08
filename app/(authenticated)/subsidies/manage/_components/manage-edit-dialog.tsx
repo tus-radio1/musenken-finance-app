@@ -46,7 +46,7 @@ type ManageEditDialogProps = {
   uploadError?: string | null;
   evidenceUploadError?: string | null;
   isAdmin: boolean;
-  /** Linked item with purchase links: group, applicant and amount stay fixed (PR6). */
+  /** Linked item with links of any role: group, applicant and amount stay fixed (PR6c guard). */
   linkedContentLocked?: boolean;
   profiles: Profile[];
   accountingGroups: AccountingGroup[];
@@ -209,7 +209,7 @@ export function ManageEditDialog({
 
             {linkedContentLocked && (
               <p className="rounded-md border border-warning/50 bg-warning px-3 py-2 text-sm text-warning-foreground md:col-span-2">
-                購入が紐付いているため、申請者・会計区分・申請額は変更できません。
+                購入が紐付いているため、申請者・会計グループ・申請額は変更できません。
               </p>
             )}
 
@@ -259,7 +259,7 @@ export function ManageEditDialog({
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="manage-edit-accounting-group">会計区分</Label>
+              <Label htmlFor="manage-edit-accounting-group">会計グループ</Label>
               <div className="col-span-3">
                 <Select
                   disabled={linkedContentLocked}
@@ -269,7 +269,7 @@ export function ManageEditDialog({
                   }
                 >
                   <SelectTrigger id="manage-edit-accounting-group">
-                    <SelectValue placeholder="会計区分を選択" />
+                    <SelectValue placeholder="会計グループを選択" />
                   </SelectTrigger>
                   <SelectContent>
                     {accountingGroups.map((g) => (
