@@ -1,5 +1,10 @@
 "use client";
 
+import { useRouter } from "next/navigation";
+import { Input } from "@/components/ui/input";
+import { deleteLinkedPurchase } from "@/app/(authenticated)/subsidies/purchase-actions";
+import { purchaseExpectations, isConfirmedPurchase, purchaseErrorMessage } from "@/lib/subsidy-purchase";
+import type { TransactionSubsidyLink } from "@/lib/ledger";
 import { useState } from "react";
 import { MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +16,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -25,6 +29,9 @@ import { TransactionForm } from "@/components/transaction-form";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
 
 type LedgerTransaction = {
+  version?: number;
+  approved_at?: string | null;
+  subsidy_link?: TransactionSubsidyLink | null;
   id: string;
   date: string | null;
   created_by: string | null;
@@ -81,21 +88,37 @@ export function TransactionRowActions({
   canSelectFinancialAccount = false,
   financialAccountLoadError = false,
 }: Props) {
+  const router = useRouter();
+  const linked = transaction.subsidy_link?.role === "purchase" ? transaction.subsidy_link : null;
+  const refunded = !!linked && transaction.approval_status === "refunded";
+  const [reason, setReason] = useState("");
+  const [deleting, setDeleting] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState(transaction);
 
   const handleDelete = async () => {
-    const res = await deleteTransaction(transaction.id);
+    if (deleting) return;
+    if (refunded) { toast.error(purchaseErrorMessage("subsidy_transition_consult_required")); return; }
+    const targetLink = deleteTarget.subsidy_link?.role === "purchase" ? deleteTarget.subsidy_link : null;
+    const expected = targetLink ? purchaseExpectations(targetLink) : null;
+    if (targetLink && (!expected || !deleteTarget.version)) { toast.error("購入情報を再読み込みしてください"); return; }
+    setDeleting(true);
+    const res = targetLink ? await deleteLinkedPurchase({ transaction_id: deleteTarget.id, expected_tx_version: deleteTarget.version ?? 0, expected_items: expected!, reason: reason.trim() || null }) : await deleteTransaction(transaction.id);
+    setDeleting(false);
     if ("error" in res) {
       toast.error(res.error);
+      if ("errorKey" in res && ["subsidy_purchase_conflict", "subsidy_status_conflict"].includes(String(res.errorKey))) { setShowDeleteDialog(false); router.refresh(); window.dispatchEvent(new Event("ledger-refresh")); }
     } else {
+      setShowDeleteDialog(false);
+      router.refresh();
       toast.success("削除しました");
       window.dispatchEvent(new Event("ledger-refresh"));
     }
   };
 
+  if (refunded) return <span className="text-xs text-muted-foreground">{purchaseErrorMessage("subsidy_transition_consult_required")}</span>;
   if (!canEdit && !canDelete) return null;
-
   return (
     <>
       <DropdownMenu>
@@ -116,6 +139,7 @@ export function TransactionRowActions({
             <DropdownMenuItem
               onSelect={(e) => {
                 e.preventDefault();
+                setDeleteTarget(transaction);
                 setShowDeleteDialog(true);
               }}
               className="text-destructive focus:text-destructive"
@@ -135,11 +159,12 @@ export function TransactionRowActions({
               このレコードを削除しますか？この操作は元に戻せません。
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {linked && isConfirmedPurchase(deleteTarget) && <label>承認された購入を削除します。変更理由（必須）<Input aria-label="削除理由" value={reason} onChange={(e) => setReason(e.target.value)} /></label>}
           <AlertDialogFooter>
             <AlertDialogCancel>キャンセル</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={handleDelete}>
+            <Button variant="destructive" disabled={deleting || (!!linked && isConfirmedPurchase(deleteTarget) && !reason.trim())} onClick={handleDelete}>
               削除
-            </AlertDialogAction>
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

@@ -2,11 +2,15 @@
 
 import {
   canEditTransaction,
+  canEditLinkedPurchase,
+  canDeleteLinkedPurchase,
   canDeleteTransaction,
   canSelectTransactionWallet,
 } from "@/lib/roles/permissions";
 import type { RoleAccessContext } from "@/lib/roles/types";
 
+import type { TransactionSubsidyLink } from "@/lib/ledger";
+import { SubsidyRowBadge } from "@/components/ledger/subsidy-row-badge";
 import { useState, useMemo } from "react";
 import {
   ArrowUpDown,
@@ -46,6 +50,10 @@ import { TransactionRowActions } from "@/components/transaction-row-actions";
 import { formatStoredDate, getSortableDateValue } from "@/lib/date";
 
 type Transaction = {
+  version?: number;
+  approved_at?: string | null;
+  approved_by?: string | null;
+  subsidy_link?: TransactionSubsidyLink | null;
   isReadOnly?: boolean;
   id: string;
   date: string | null;
@@ -267,8 +275,8 @@ export function ApplicationsTable({
                 </TableHeader>
                 <TableBody>
                   {filtered.map((tx) => {
-                    const canEdit = !tx.isReadOnly && canEditTransaction(access, tx, actorId);
-                    const canDelete = !tx.isReadOnly && canDeleteTransaction(access, tx, actorId);
+                    const canEdit = !tx.isReadOnly && (tx.subsidy_link?.role === "purchase" ? canEditLinkedPurchase(access, tx, actorId) : canEditTransaction(access, tx, actorId));
+                    const canDelete = !tx.isReadOnly && (tx.subsidy_link?.role === "purchase" ? canDeleteLinkedPurchase(access, tx, actorId) : canDeleteTransaction(access, tx, actorId));
                     return (
                       <TableRow key={tx.id}>
                         <TableCell className="font-medium">
@@ -294,10 +302,10 @@ export function ApplicationsTable({
                           )}
                         </TableCell>
                         <TableCell
-                          className="max-w-[260px] truncate"
+                          className={tx.subsidy_link ? "max-w-[260px] break-words" : "max-w-[260px] truncate"}
                           title={tx.description}
                         >
-                          {tx.description}
+                          <SubsidyRowBadge row={tx} />{tx.description}
                         </TableCell>
                         <TableCell>
                           <Badge variant="outline" className="font-normal">
@@ -334,7 +342,7 @@ export function ApplicationsTable({
                           )}
                         </TableCell>
                         <TableCell>
-                          {(canEdit || canDelete) && (
+                          {(canEdit || canDelete || (tx.subsidy_link?.role === "purchase" && tx.approval_status === "refunded")) && (
                             <TransactionRowActions
                               transaction={tx}
                               categories={accountingGroups}
@@ -358,8 +366,8 @@ export function ApplicationsTable({
           {/* Mobile / Tablet card layout (below xl) */}
           <div className="xl:hidden space-y-3">
             {filtered.map((tx) => {
-              const canEdit = !tx.isReadOnly && canEditTransaction(access, tx, actorId);
-              const canDelete = !tx.isReadOnly && canDeleteTransaction(access, tx, actorId);
+              const canEdit = !tx.isReadOnly && (tx.subsidy_link?.role === "purchase" ? canEditLinkedPurchase(access, tx, actorId) : canEditTransaction(access, tx, actorId));
+              const canDelete = !tx.isReadOnly && (tx.subsidy_link?.role === "purchase" ? canDeleteLinkedPurchase(access, tx, actorId) : canDeleteTransaction(access, tx, actorId));
               return (
                 <Collapsible
                   key={tx.id}
@@ -387,9 +395,9 @@ export function ApplicationsTable({
 
                     {/* Second row: description + accounting_group */}
                     <div className="flex items-center gap-2">
-                      <span className="text-sm truncate flex-1">
-                        {tx.description}
-                      </span>
+                      <div className={tx.subsidy_link ? "text-sm min-w-0 flex-1 break-words" : "text-sm truncate flex-1"}>
+                        <SubsidyRowBadge row={tx} />{tx.description}
+                      </div>
                       <Badge
                         variant="outline"
                         className="font-normal shrink-0"
@@ -466,7 +474,7 @@ export function ApplicationsTable({
                       </div>
 
                       {/* Action buttons (edit/delete) */}
-                      {(canEdit || canDelete) && (
+                      {(canEdit || canDelete || (tx.subsidy_link?.role === "purchase" && tx.approval_status === "refunded")) && (
                         <div className="flex items-center gap-1 pt-1">
                           <TransactionRowActions
                             transaction={tx}

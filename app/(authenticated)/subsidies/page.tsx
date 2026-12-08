@@ -1,3 +1,6 @@
+import { isSubsidyPurchaseEnabled } from "@/lib/system-config";
+import { readEligiblePurchaseItems } from "@/lib/subsidy-purchase-data";
+import { SubsidyPurchaseEntry } from "@/components/subsidy/purchase-entry";
 import { getCurrentUser, getCurrentRoles } from "@/lib/auth/context";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -46,13 +49,15 @@ export default async function SubsidiesPage({
         .eq("is_active", true).order("name"),
       supabase.from("subsidy_items")
         .select(
-          "id, category, term, expense_type, income_type, name, requested_amount, approved_amount, status, justification, usage_period, evidence_url, receipt_url, remarks, date, created_at, accounting_group_id, accounting_groups(name)",
+          "id, category, term, expense_type, income_type, name, requested_amount, approved_amount, status, ledger_mode, version, filing_locked, justification, usage_period, evidence_url, receipt_url, remarks, date, created_at, accounting_group_id, accounting_groups(name)",
           { count: "exact" },
         )
         .eq("applicant_id", profileId).is("deleted_at", null)
         .order("created_at", { ascending: false }).range(offset, offset + PAGE_SIZE - 1),
     ]);
   const isGlobalAdmin = isAdmin(access);
+  const purchaseEnabled = !access.isTier7 && await isSubsidyPurchaseEnabled();
+  const purchaseItems = purchaseEnabled ? await readEligiblePurchaseItems(auth) : [];
 
   const totalCount = count ?? 0;
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
@@ -62,6 +67,9 @@ export default async function SubsidiesPage({
   // テーブル用にデータを整形
   const tableData = (subsidyItems || []).map((item) => ({
     id: item.id,
+    ledger_mode: item.ledger_mode,
+    version: item.version,
+    filing_locked: item.filing_locked,
     category: item.category,
     term: item.term,
     expense_type: item.expense_type,
@@ -153,6 +161,9 @@ export default async function SubsidiesPage({
         </div>
 
         <SubsidyStatusGuide />
+        {purchaseItems.length > 0 && <section aria-label="支援金の購入登録" className="space-y-2">
+          {purchaseItems.map((item) => <SubsidyPurchaseEntry key={item.id} item={item} items={purchaseItems} groups={accountingGroups ?? []} />)}
+        </section>}
 
         <Card>
           <CardHeader>

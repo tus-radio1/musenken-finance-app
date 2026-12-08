@@ -9,11 +9,14 @@ import { type TransactionRow, type SubsidyItemData, synthesizeLedgerRows } from 
 import {
   LEGACY_LEDGER_SUBSIDY_STATUSES,
   summarizeTransactionSubsidyLinks,
+  summarizeConfirmedPurchaseAllocations,
+  type ConfirmedPurchaseAllocationRecord,
   type SubsidyItemLinkRecord,
 } from "@/lib/ledger-subsidy";
 
 /** PostgREST `max_rows` (supabase/config.toml); one page of the links read. */
 const LINKS_PAGE_SIZE = 1000;
+const CONFIRMED_TOTAL_ITEM_BATCH_SIZE = 100;
 
 /**
  * Links of the group's transactions (Issue #90), read page by page so that a
@@ -22,7 +25,7 @@ const LINKS_PAGE_SIZE = 1000;
  * set, so a split receipt stays one ledger row. RLS hides items the caller
  * cannot read (the embed is null).
  */
-async function readGroupSubsidyLinks(
+export async function readGroupSubsidyLinks(
   supabase: AuthContext["supabase"],
   groupId: string,
   fyYear?: number,
@@ -32,7 +35,7 @@ async function readGroupSubsidyLinks(
     let query = supabase
       .from("subsidy_item_links")
       .select(
-        "id, transaction_id, role, subsidy_item_id, subsidy_items(name, status), transactions!inner(accounting_group_id, fiscal_year_id)",
+        "id, transaction_id, role, subsidy_item_id, allocated_amount, actual_quantity, actual_unit_price, purchase_note, subsidy_items(name, status, version, requested_amount), transactions!inner(accounting_group_id, fiscal_year_id)",
       )
       .eq("transactions.accounting_group_id", groupId);
     if (typeof fyYear !== "undefined") {
@@ -47,6 +50,61 @@ async function readGroupSubsidyLinks(
     rows = [...rows, ...page];
     if (page.length < LINKS_PAGE_SIZE) return { data: rows, error: null };
   }
+}
+
+/**
+ * Read all live purchase allocations for these items through the caller's RLS
+ * client. The approval RPC uses this same set of nondeleted linked purchases.
+ */
+async function readConfirmedPurchaseAllocationTotals(
+  supabase: AuthContext["supabase"],
+  itemIds: string[],
+): Promise<{ data: Map<string, string> | null; error: unknown }> {
+  if (itemIds.length === 0) return { data: new Map(), error: null };
+
+  const rows: ConfirmedPurchaseAllocationRecord[] = [];
+  for (let start = 0; start < itemIds.length; start += CONFIRMED_TOTAL_ITEM_BATCH_SIZE) {
+    const batch = itemIds.slice(start, start + CONFIRMED_TOTAL_ITEM_BATCH_SIZE);
+    for (let from = 0; ; from += LINKS_PAGE_SIZE) {
+      const { data, error } = await supabase
+        .from("subsidy_item_links")
+        .select("subsidy_item_id, allocated_amount, transactions!inner(approval_status, approved_by, approved_at, deleted_at)")
+        .in("subsidy_item_id", batch)
+        .eq("role", "purchase")
+        .is("transactions.deleted_at", null)
+        .order("id", { ascending: true })
+        .range(from, from + LINKS_PAGE_SIZE - 1);
+      if (error) return { data: null, error };
+
+      const page = (data ?? []) as unknown as {
+        subsidy_item_id: string;
+        allocated_amount: number;
+        transactions: {
+          approval_status: string | null;
+          approved_by: string | null;
+          approved_at: string | null;
+        } | null;
+      }[];
+      for (const row of page) {
+        if (!row.transactions) {
+          return { data: null, error: new Error("A linked purchase transaction was not readable") };
+        }
+        rows.push({
+          subsidy_item_id: row.subsidy_item_id,
+          allocated_amount: row.allocated_amount,
+          approval_status: row.transactions.approval_status,
+          approved_by: row.transactions.approved_by,
+          approved_at: row.transactions.approved_at,
+        });
+      }
+      if (page.length < LINKS_PAGE_SIZE) break;
+    }
+  }
+
+  return {
+    data: summarizeConfirmedPurchaseAllocations(rows, itemIds),
+    error: null,
+  };
 }
 
 type LedgerLookups = {
@@ -85,9 +143,10 @@ export async function readLedgerTransactions(
   let txQuery = auth.supabase
     .from("transactions")
     .select(
-      "id, date, amount, description, accounting_group_id, approval_status, receipt_url, created_by, approved_by, rejected_reason, remarks, subsidy_item_id, financial_account_id, transaction_kind, transfer_id",
+      "id, version, approved_at, date, amount, description, accounting_group_id, approval_status, receipt_url, created_by, approved_by, rejected_reason, remarks, subsidy_item_id, financial_account_id, transaction_kind, transfer_id",
     )
     .eq("accounting_group_id", requestedGroupId)
+    .is("deleted_at", null)
     .order("date", { ascending: false });
 
   if (typeof params.fyYear !== "undefined") {
@@ -144,6 +203,27 @@ export async function readLedgerTransactions(
   }
   const subsidyLinks = summarizeTransactionSubsidyLinks(linksResult.data);
 
+  const linkedItemIds = [...new Set(linksResult.data.map((link) => link.subsidy_item_id))];
+  const confirmedTotalsResult = await readConfirmedPurchaseAllocationTotals(auth.supabase, linkedItemIds);
+  if (confirmedTotalsResult.error) {
+    console.error("[fetchLedgerTransactions] Confirmed subsidy allocation total fetch error:", confirmedTotalsResult.error);
+  } else {
+    const txRowsById = new Map((txResult.data ?? []).map((row) => [row.id, row]));
+    for (const [transactionId, link] of subsidyLinks) {
+      const transaction = txRowsById.get(transactionId);
+      for (const item of link.items) {
+        const confirmedTotal = confirmedTotalsResult.data?.get(item.id);
+        if (confirmedTotal === undefined) continue;
+        // The RPC marks this pending transaction approved before summing. Add
+        // its allocation so the amount displayed equals that post-approval sum.
+        const pendingAllocation = transaction?.approval_status === "pending"
+          ? BigInt(item.allocated_amount ?? 0)
+          : BigInt(0);
+        item.confirmed_allocation_total = (BigInt(confirmedTotal) + pendingAllocation).toString();
+      }
+    }
+  }
+
   const faNameMap: Record<string, string> = {};
   for (const fa of financialAccounts || []) {
     faNameMap[fa.id] = fa.name;
@@ -151,6 +231,8 @@ export async function readLedgerTransactions(
 
   const txRows: TransactionRow[] = (txResult.data || []).map((row) => ({
     id: row.id,
+    version: row.version,
+    approved_at: row.approved_at,
     date: row.date,
     amount: row.amount,
     description: row.description,

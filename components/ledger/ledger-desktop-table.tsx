@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/table";
 import { TransactionRowActions } from "@/components/transaction-row-actions";
 import { StatusBadge } from "@/components/status-badge";
+import { canDecideLinkedPurchase } from "@/lib/roles/permissions";
 import { ApprovalActions } from "@/components/approval-actions";
 import { SubsidyRowBadge } from "./subsidy-row-badge";
 import { Badge } from "@/components/ui/badge";
@@ -310,6 +311,9 @@ export function LedgerDesktopTable({
                   ) : (
                     <ApprovalActions
                       transactionId={r.id}
+                        transactionVersion={r.version}
+                        subsidyLink={r.subsidy_link}
+                        canDecideLinked={!isReadOnly && !!currentProfileId && canDecideLinkedPurchase(access, r, currentProfileId)}
                       status={r.approval_status || "pending"}
                       canApprove={canApprove}
                       isMyTransaction={isOwner}

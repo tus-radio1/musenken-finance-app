@@ -1,0 +1,64 @@
+"use server";
+
+import { z } from "zod";
+import { revalidatePath } from "next/cache";
+import { resolveAuthWithRoles } from "@/lib/auth/context";
+import { isTier7 } from "@/lib/roles/permissions";
+import { removeReplacedReceipt } from "@/lib/receipt-storage";
+import type { Json, Database } from "@/lib/database.types";
+import {
+  recordSubsidyPurchaseSchema, linkExistingSubsidyPurchaseSchema, updateLinkedPurchaseSchema,
+  deleteLinkedPurchaseSchema, decideLinkedPurchaseSchema, purchaseResultSchema,
+  purchaseErrorKey, purchaseErrorMessage, type PurchaseActionResult, type PURCHASE_OPERATIONS,
+} from "@/lib/subsidy-purchase";
+
+type Operation = typeof PURCHASE_OPERATIONS[number];
+async function executePurchase<T extends { transaction_id: string }>(schema: z.ZodType<T>, input: T, operation: Operation): Promise<PurchaseActionResult> {
+  const authResult = await resolveAuthWithRoles();
+  if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: purchaseErrorMessage("subsidy_purchase_permission_denied") };
+  const parsed = schema.safeParse(input);
+  if (!parsed.success) return { error: purchaseErrorMessage("subsidy_invalid_input"), errorKey: "subsidy_invalid_input" };
+  const auth = authResult.context;
+  // Schema keys map one-to-one onto the exact SQL signature, never arbitrary patches.
+  const args = Object.fromEntries(Object.entries(parsed.data).map(([key, value]) => [`p_${key}`, value])) as Record<string, Json>;
+  try {
+    const { data, error } = await auth.supabase.rpc(operation, args as Database["public"]["Functions"][Operation]["Args"]);
+    if (error) {
+      const key = purchaseErrorKey(error);
+      if (key === "unknown") console.error("[purchase RPC]", operation, error);
+      // Keep uploads on failure: even a transport failure may follow a commit.
+      return { error: purchaseErrorMessage(key), errorKey: key, uncertain: key === "unknown" };
+    }
+    const result = purchaseResultSchema.safeParse(data);
+    if (!result.success || result.data.transaction_id !== input.transaction_id || result.data.operation !== operation) {
+      console.error("[purchase RPC] Invalid result", operation, result.success ? "identity mismatch" : result.error);
+      return { error: purchaseErrorMessage("unknown"), errorKey: "unknown", uncertain: true };
+    }
+    if (!result.data.noop && !result.data.replayed) {
+      if (operation === "update_linked_purchase" && result.data.old_receipt_url !== result.data.new_receipt_url) {
+        await removeReplacedReceipt({ oldPath: result.data.old_receipt_url, newPath: result.data.new_receipt_url, actorUserId: auth.userId });
+      }
+      for (const path of ["/applications", "/ledger", "/budget", "/subsidies", "/subsidies/manage", "/"]) revalidatePath(path);
+    }
+    return { success: true, data: result.data };
+  } catch (error) {
+    console.error("[purchase RPC] Request failed", operation, error);
+    return { error: purchaseErrorMessage("unknown"), errorKey: "unknown", uncertain: true };
+  }
+}
+export async function recordSubsidyPurchase(input: z.infer<typeof recordSubsidyPurchaseSchema>): Promise<PurchaseActionResult> {
+  return executePurchase(recordSubsidyPurchaseSchema, input, "record_subsidy_purchase");
+}
+export async function linkExistingSubsidyPurchase(input: z.infer<typeof linkExistingSubsidyPurchaseSchema>): Promise<PurchaseActionResult> {
+  return executePurchase(linkExistingSubsidyPurchaseSchema, input, "link_existing_subsidy_purchase");
+}
+export async function updateLinkedPurchase(input: z.infer<typeof updateLinkedPurchaseSchema>): Promise<PurchaseActionResult> {
+  return executePurchase(updateLinkedPurchaseSchema, input, "update_linked_purchase");
+}
+export async function deleteLinkedPurchase(input: z.infer<typeof deleteLinkedPurchaseSchema>): Promise<PurchaseActionResult> {
+  return executePurchase(deleteLinkedPurchaseSchema, input, "delete_linked_purchase");
+}
+export async function decideLinkedPurchase(input: z.infer<typeof decideLinkedPurchaseSchema>): Promise<PurchaseActionResult> {
+  return executePurchase(decideLinkedPurchaseSchema, input, "decide_linked_purchase");
+}

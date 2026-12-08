@@ -1,4 +1,9 @@
+import { isSubsidyPurchaseEnabled } from "@/lib/system-config";
+import { canLinkExistingPurchase } from "@/lib/roles/permissions";
+import { LinkExistingPurchaseDialog } from "@/components/subsidy/link-existing-purchase-dialog";
+import { SubsidyPurchaseEntry } from "@/components/subsidy/purchase-entry";
 import { readAllSubsidies, readProfilesList } from "@/lib/subsidies-data";
+import { readEligibleManagerPurchaseItems } from "@/lib/subsidy-purchase-data";
 import { getCurrentUser, getCurrentRoles } from "@/lib/auth/context";
 import { redirect } from "next/navigation";
 import { SubsidiesManageClientPage } from "./client-page";
@@ -52,6 +57,8 @@ export default async function SubsidiesManagePage({
     fiscalYears?.find((fy) => fy.year === selectedYear)?.is_current ??
     false;
 
+  const purchaseEnabled = canLinkExistingPurchase(access) && await isSubsidyPurchaseEnabled();
+  const purchaseItems = purchaseEnabled ? await readEligibleManagerPurchaseItems(auth) : [];
   const result = await readAllSubsidies(auth, access, selectedYear);
 
   const isAdmin = result.isAdmin || false;
@@ -90,6 +97,12 @@ export default async function SubsidiesManagePage({
             過年度データのため閲覧専用です
           </div>
         )}
+        {purchaseItems.map((item) => item.accounting_group_id && <LinkExistingPurchaseDialog key={item.id} item={item} />)}
+        {!!purchaseItems.length && <section className="mt-6 space-y-2">
+          <h2 className="text-lg font-semibold">購入記録</h2>
+          {purchaseItems.map((item) => <SubsidyPurchaseEntry key={item.id} item={item} items={purchaseItems}
+            groups={(groupsResult.data ?? []).map((group) => ({ id: group.id, name: group.name }))} managerContext />)}
+        </section>}
         <SubsidiesManageClientPage
           key={selectedYear}
           initialData={result.data || []}

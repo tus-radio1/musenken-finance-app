@@ -8,8 +8,8 @@
  * B-4: useEffect の exhaustive-deps 警告を key によるリマウントで回避。
  */
 
-import { useMemo, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useEffect, useMemo, useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { CalendarIcon, Loader2 } from "lucide-react";
@@ -61,10 +61,17 @@ import { formSchema } from "@/lib/schema";
 import { useReceiptUpload } from "@/components/receipt/use-receipt-upload";
 import { parseDateInputValue, parseDateOnly } from "@/lib/date";
 import { ACCOUNTING_USER_ID_FALLBACK } from "@/lib/system-config.shared";
+import { canClosePurchaseDraft } from "@/lib/purchase-draft";
 
 import { ReceiptUpload } from "@/components/transaction/receipt-upload";
 import { AdminFields } from "@/components/transaction/admin-fields";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
+
+import { fetchSubsidyPurchaseFormOptions } from "@/app/(authenticated)/subsidies/purchase-search-actions";
+import { recordSubsidyPurchase, updateLinkedPurchase } from "@/app/(authenticated)/subsidies/purchase-actions";
+import { SubsidyAllocationFields } from "@/components/transaction/subsidy-allocation-fields";
+import { isConfirmedPurchase, purchaseExpectations, linkAllocations, purchaseErrorMessage, purchaseAllocationsSchema, type PurchaseAllocation, type EligiblePurchaseItem } from "@/lib/subsidy-purchase";
+import type { TransactionSubsidyLink } from "@/lib/ledger";
 
 // ---------------------------------------------------------------------------
 // 型定義
@@ -76,6 +83,9 @@ type Category = {
 };
 
 type TransactionData = {
+  version?: number;
+  approved_at?: string | null;
+  subsidy_link?: TransactionSubsidyLink | null;
   id: string;
   date: string | null;
   amount: number;
@@ -97,7 +107,14 @@ type FinancialAccount = {
   is_active?: boolean | null;
 };
 
-type Props = {
+type PurchaseFormProps = {
+  subsidyPurchaseEnabled?: boolean;
+  eligiblePurchaseItems?: EligiblePurchaseItem[];
+  purchasePreset?: EligiblePurchaseItem;
+  purchaseManagerContext?: boolean;
+};
+
+type Props = PurchaseFormProps & {
   categories: Category[];
   initialData?: TransactionData;
   triggerButton?: React.ReactNode;
@@ -124,33 +141,64 @@ type FormOutputValues = z.output<typeof formSchema>;
 
 function TransactionFormInner({
   categories,
-  initialData,
+  initialData: initialDataProp,
   userRole,
   users,
   accountingUserId,
   onClose,
+  uncertainOutcome,
+  onUncertainOutcome,
+  onResolvedOutcome,
+  onDiscardUncertain,
   financialAccounts,
   defaultFinancialAccountId,
   canSelectFinancialAccount = false,
   financialAccountLoadError = false,
   canChangeApprovalStatus,
-}: {
+  subsidyPurchaseEnabled = false, eligiblePurchaseItems = [], purchasePreset: purchasePresetProp, purchaseManagerContext = false,
+}: PurchaseFormProps & {
   categories: Category[];
   initialData?: TransactionData;
   userRole?: "admin" | "accounting" | "general" | null;
   users?: { id: string; name: string }[];
   accountingUserId: string;
   onClose: () => void;
+  uncertainOutcome: boolean;
+  onUncertainOutcome: () => void;
+  onResolvedOutcome: () => void;
+  onDiscardUncertain: () => void;
   financialAccounts?: FinancialAccount[];
   defaultFinancialAccountId?: string;
   canSelectFinancialAccount?: boolean;
   financialAccountLoadError?: boolean;
   canChangeApprovalStatus?: boolean;
 }) {
-  const { file, setFile, upload, withSubmission, isUploading, error: uploadError } = useReceiptUpload();
+  // Keep optimistic expectations from the draft opening, even if its list refreshes.
+  const [initialData] = useState(initialDataProp);
+  const [purchasePreset] = useState(purchasePresetProp);
+  const { file, setFile, upload, retain, withSubmission, isUploading, error: uploadError } = useReceiptUpload();
   const router = useRouter();
 
-  const preventCoreEdits = false;
+  const linked = initialData?.subsidy_link?.role === "purchase" ? initialData.subsidy_link : null;
+  const preventCoreEdits = !!linked || !!purchasePreset;
+  const [draftId] = useState(() => crypto.randomUUID());
+  const [uploadedReceipt, setUploadedReceipt] = useState<string | null>(null);
+  const [allocations, setAllocations] = useState<PurchaseAllocation[]>(() => linked ? linkAllocations(linked) : purchasePreset ? [{ subsidy_item_id: purchasePreset.id, allocated_amount: 0 }] : []);
+  const [reason, setReason] = useState("");
+  const [options, setOptions] = useState<{ enabled: boolean; items: EligiblePurchaseItem[] }>({ enabled: subsidyPurchaseEnabled, items: eligiblePurchaseItems });
+  useEffect(() => {
+    let active = true;
+    void fetchSubsidyPurchaseFormOptions(purchaseManagerContext).then((result) => {
+      if (active && "enabled" in result && result.enabled !== undefined) setOptions({ enabled: result.enabled, items: result.items ?? [] });
+      else if (active && result.error) toast.error(result.error);
+    }).catch(() => { if (active) toast.error("支援金品目の取得に失敗しました"); });
+    return () => { active = false; };
+  }, [purchaseManagerContext]);
+  const availableItems = options.items;
+
+  const confirmed = !!initialData && isConfirmedPurchase(initialData);
+  const refunded = initialData?.approval_status === "refunded";
+
 
   const defaultValues = useMemo(
     (): FormValues =>
@@ -172,22 +220,26 @@ function TransactionFormInner({
           }
         : {
             date: new Date(),
-            amount: 0,
+            amount: purchasePreset ? "" : 0,
             type: "expense",
-            accounting_group_id: "",
+            accounting_group_id: purchasePreset?.accounting_group_id ?? "",
             financial_account_id:
               defaultFinancialAccountId ??
               "",
-            description: "",
+            description: purchasePreset ? `[支援金] ${purchasePreset.name}` : "",
             remarks: "",
           },
-    [initialData, defaultFinancialAccountId],
+    [initialData, defaultFinancialAccountId, purchasePreset],
   );
 
   const form = useForm<FormValues, unknown, FormOutputValues>({
     resolver: zodResolver(formSchema),
     defaultValues,
   });
+
+  const watchedType = useWatch({ control: form.control, name: "type" });
+  const watchedGroup = useWatch({ control: form.control, name: "accounting_group_id" });
+  const watchedAmount = useWatch({ control: form.control, name: "amount" });
 
   const walletOptions = useMemo(() => {
     const active = (financialAccounts ?? []).filter((account) => account.is_active === true);
@@ -207,45 +259,79 @@ function TransactionFormInner({
 
   async function onSubmit(values: FormOutputValues) {
     await withSubmission(async () => {
+      const isPurchase = !!linked || allocations.length > 0;
+      let newlyUploadedReceiptPath: string | null = null;
+      let purchaseRequestStarted = false;
+      let purchaseRequestResolved = false;
+      const releaseNewlyUploadedReceipt = () => {
+        if (newlyUploadedReceiptPath) {
+          setUploadedReceipt(null);
+          setFile(null);
+        }
+      };
       try {
-        let receiptPath: string | null | undefined = undefined;
-        const transactionId = initialData?.id || crypto.randomUUID();
-
-        if (file) {
+        if (refunded && linked) { toast.error(purchaseErrorMessage("subsidy_transition_consult_required")); return; }
+        if (isPurchase && (!purchaseAllocationsSchema.safeParse(allocations).success || allocations.reduce((n, a) => n + a.allocated_amount, 0) > values.amount)) {
+          toast.error("購入内訳の金額・数量を確認してください"); return;
+        }
+        if (linked && confirmed && !reason.trim()) { toast.error(purchaseErrorMessage("subsidy_reason_required")); return; }
+        let receiptPath: string | null | undefined = uploadedReceipt ?? undefined;
+        const transactionId = initialData?.id || draftId;
+        if (file && !uploadedReceipt) {
           const uploaded = await upload();
-          if (uploaded.error !== undefined) {
-            toast.error(uploaded.error);
-            return;
-          }
+          if (uploaded.error !== undefined) { toast.error(uploaded.error); return; }
           receiptPath = uploaded.filePath;
+          if (isPurchase) {
+            newlyUploadedReceiptPath = uploaded.filePath;
+            setUploadedReceipt(uploaded.filePath);
+          }
         }
-
-        if (!initialData && receiptPath === undefined) {
-          receiptPath = null;
-        }
-
+        if (!initialData && receiptPath === undefined) receiptPath = null;
         let result;
-        if (initialData) {
-          result = await updateTransaction(initialData.id, {
-            ...values,
-            financial_account_id: canSelectFinancialAccount
-              ? values.financial_account_id
-              : undefined,
-            receipt_url: receiptPath,
-          });
+        if (isPurchase) {
+          const path = receiptPath ?? initialData?.receipt_url;
+          if (!path) { releaseNewlyUploadedReceipt(); toast.error(purchaseErrorMessage("subsidy_receipt_required")); return; }
+          const currentExpected = linked ? purchaseExpectations(linked) : [];
+          const addedItems = allocations.filter((a) => !currentExpected?.some((i) => i.id === a.subsidy_item_id)).map((a) => availableItems.find((i) => i.id === a.subsidy_item_id) ?? (purchasePreset?.id === a.subsidy_item_id ? purchasePreset : undefined));
+          if (!currentExpected || addedItems.some((i) => !i)) { releaseNewlyUploadedReceipt(); toast.error("購入情報を再読み込みしてください"); return; }
+          const expectedItems = [...currentExpected, ...addedItems.filter((i): i is EligiblePurchaseItem => !!i).map(({ id, status, version }) => ({ id, status, version }))];
+          const changes = { date: format(values.date, "yyyy-MM-dd"), amount: values.amount, description: values.description,
+            receipt_url: path, remarks: values.remarks || null,
+            ...(canSelectFinancialAccount ? { financial_account_id: values.financial_account_id } : {}) };
+          purchaseRequestStarted = true;
+          result = linked && initialData ? await updateLinkedPurchase({ transaction_id: initialData.id,
+            expected_tx_version: initialData.version ?? 0, expected_items: expectedItems, changes,
+            allocations, reason: reason.trim() || null }) : await recordSubsidyPurchase({ transaction_id: transactionId,
+              purchase: { ...changes, accounting_group_id: values.accounting_group_id }, allocations, expected_items: expectedItems });
+          purchaseRequestResolved = true;
+        } else if (initialData) {
+          result = await updateTransaction(initialData.id, { ...values, financial_account_id: canSelectFinancialAccount ? values.financial_account_id : undefined, receipt_url: receiptPath });
         } else {
-          result = await createTransaction(
-            values,
-            receiptPath,
-            transactionId,
-          );
+          result = await createTransaction(values, receiptPath, transactionId);
         }
 
         if ("error" in result) {
           toast.error(result.error);
+          const outcomeUncertain = "uncertain" in result && result.uncertain === true;
+          if (outcomeUncertain && isPurchase) {
+            if (newlyUploadedReceiptPath) retain(newlyUploadedReceiptPath);
+            onUncertainOutcome();
+            return;
+          }
+          if (isPurchase && newlyUploadedReceiptPath) {
+            // A definite rejection means this new upload was not attached.
+            // Let the upload controller's existing cleanup path remove it.
+            releaseNewlyUploadedReceipt();
+          }
+          if ("errorKey" in result && ["subsidy_purchase_conflict", "subsidy_status_conflict"].includes(String(result.errorKey))) {
+            if (!uncertainOutcome) onClose();
+            router.refresh(); window.dispatchEvent(new Event("ledger-refresh"));
+          }
           return;
         }
 
+        if (isPurchase && receiptPath) retain(receiptPath);
+        onResolvedOutcome();
         toast.success(initialData ? "変更を保存しました" : "取引を登録しました");
         form.reset();
         setFile(null);
@@ -254,6 +340,12 @@ function TransactionFormInner({
         router.refresh();
       } catch (error) {
         console.error("Transaction submit error:", error);
+        if (isPurchase && purchaseRequestStarted && !purchaseRequestResolved) {
+          if (newlyUploadedReceiptPath) retain(newlyUploadedReceiptPath);
+          onUncertainOutcome();
+        } else if (isPurchase && newlyUploadedReceiptPath) {
+          releaseNewlyUploadedReceipt();
+        }
         toast.error("予期せぬエラーが発生しました");
       }
     });
@@ -261,6 +353,10 @@ function TransactionFormInner({
 
   return (
     <Form {...form}>
+      {uncertainOutcome && <div role="alert" className="mb-4 space-y-2 rounded border border-warning/50 bg-warning p-3 text-sm">
+        <p>保存結果を確認できませんでした。同じ内容で再試行してください。閉じると下書きが失われるため、破棄する場合は明示的に選択してください。</p>
+        <Button type="button" variant="destructive" onClick={onDiscardUncertain}>下書きを破棄して閉じる</Button>
+      </div>}
       <form
         onSubmit={form.handleSubmit(onSubmit)}
         className="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(18rem,1fr)]"
@@ -281,7 +377,10 @@ function TransactionFormInner({
                 <FormLabel>収支区分</FormLabel>
                 <FormControl>
                   <RadioGroup
-                    onValueChange={field.onChange}
+                    onValueChange={(next) => {
+                      if (allocations.length && next !== field.value) { toast.error("先に内訳を削除してください"); return; }
+                      field.onChange(next);
+                    }}
                     defaultValue={field.value}
                     className="flex space-x-4"
                     disabled={preventCoreEdits}
@@ -316,7 +415,10 @@ function TransactionFormInner({
               <FormItem>
                 <FormLabel>会計グループ</FormLabel>
                 <Select
-                  onValueChange={field.onChange}
+                  onValueChange={(next) => {
+                      if (allocations.length && next !== field.value) { toast.error("先に内訳を削除してください"); return; }
+                      field.onChange(next);
+                    }}
                   defaultValue={field.value}
                   disabled={preventCoreEdits}
                 >
@@ -391,7 +493,7 @@ function TransactionFormInner({
                       <Input
                         type="text"
                         placeholder="2024/01/01"
-                        disabled={preventCoreEdits}
+                        disabled={refunded && !!linked}
                         value={
                           field.value ? format(field.value, "yyyy/MM/dd") : ""
                         }
@@ -410,7 +512,7 @@ function TransactionFormInner({
                           variant={"outline"}
                           size="icon"
                           aria-label="日付を選択"
-                          disabled={preventCoreEdits}
+                          disabled={refunded && !!linked}
                         >
                           <CalendarIcon className="h-4 w-4" aria-hidden="true" />
                         </Button>
@@ -480,7 +582,7 @@ function TransactionFormInner({
           {/* 管理者/会計担当者用フィールド — 将来 transaction_kind / financial_account_id はここに追加 */}
           <AdminFields
             form={form}
-            userRole={userRole}
+            userRole={linked ? "general" : userRole}
             users={users}
             accountingUserId={accountingUserId}
             isEditing={!!initialData}
@@ -506,13 +608,22 @@ function TransactionFormInner({
             )}
           />
 
+          {(linked || (!initialData && options.enabled && watchedType === "expense" && (purchasePreset || availableItems.some((i) => i.accounting_group_id === watchedGroup)))) && <SubsidyAllocationFields
+            items={[
+              ...(linked?.items.map((i) => ({ id: i.id, name: i.name ?? "閲覧できない項目", requested_amount: i.requested_amount ?? 0, approved_amount: null })) ?? []),
+              ...availableItems.filter((i) => i.accounting_group_id === watchedGroup && !linked?.items.some((old) => old.id === i.id)),
+              ...(purchasePreset && !availableItems.some((i) => i.id === purchasePreset.id) ? [purchasePreset] : []),
+            ]}
+            allocations={allocations} onChange={setAllocations} receiptAmount={Number(watchedAmount)} allowAdd={options.enabled} />}
+          {linked && confirmed && !refunded && <label className="md:col-span-2 text-sm">変更すると受付中に戻り、再承認が必要です。変更理由（必須）<Input aria-label="変更理由" value={reason} onChange={(e) => setReason(e.target.value)} /></label>}
+          {linked && refunded && <p role="alert">{purchaseErrorMessage("subsidy_transition_consult_required")}</p>}
         </div>
 
         {/* 領収書アップロード */}
         <div className="min-w-0 lg:min-h-full">
           <ReceiptUpload
             file={file}
-            onFileChange={setFile}
+            onFileChange={(next) => { setUploadedReceipt(null); setFile(next); }}
             existingUrl={initialData?.receipt_url}
             disabled={form.formState.isSubmitting || isUploading || walletSelectionUnavailable}
             error={uploadError}
@@ -556,6 +667,7 @@ export function TransactionForm({
   canSelectFinancialAccount,
   financialAccountLoadError,
   canChangeApprovalStatus,
+  subsidyPurchaseEnabled, eligiblePurchaseItems, purchasePreset, purchaseManagerContext,
 }: Props) {
   const [internalOpen, setInternalOpen] = useState(false);
   const isControlled = controlledOpen !== undefined;
@@ -566,12 +678,19 @@ export function TransactionForm({
 
   // open が変わるたびに key を更新し、フォームをリマウントして deps 問題を回避 (B-4)
   const [formKey, setFormKey] = useState(0);
-  const handleOpenChange = (next: boolean) => {
+  const [uncertainOutcome, setUncertainOutcome] = useState(false);
+  const handleOpenChange = (next: boolean, explicitDiscard = false) => {
+    if (!next && !canClosePurchaseDraft(uncertainOutcome, explicitDiscard)) {
+      toast.error("保存結果が不明なため、この画面を閉じるには下書きを明示的に破棄してください");
+      return;
+    }
+    if (explicitDiscard) setUncertainOutcome(false);
     if (next) {
       setFormKey((k) => k + 1);
     }
     setOpen(next);
   };
+  const discardUncertainDraft = () => handleOpenChange(false, true);
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -591,12 +710,20 @@ export function TransactionForm({
         {open && (
           <TransactionFormInner
             key={formKey}
+            subsidyPurchaseEnabled={subsidyPurchaseEnabled}
+            eligiblePurchaseItems={eligiblePurchaseItems}
+            purchasePreset={purchasePreset}
+            purchaseManagerContext={purchaseManagerContext}
             categories={categories}
             initialData={initialData}
             userRole={userRole}
             users={users}
             accountingUserId={accountingUserId}
-            onClose={() => setOpen(false)}
+            onClose={() => { setUncertainOutcome(false); setOpen(false); }}
+            uncertainOutcome={uncertainOutcome}
+            onUncertainOutcome={() => setUncertainOutcome(true)}
+            onResolvedOutcome={() => setUncertainOutcome(false)}
+            onDiscardUncertain={discardUncertainDraft}
             financialAccounts={financialAccounts}
             defaultFinancialAccountId={defaultFinancialAccountId}
             canSelectFinancialAccount={canSelectFinancialAccount}

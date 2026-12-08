@@ -234,7 +234,7 @@ export function SubsidyItemsTable({
     let updateValues: Parameters<typeof updateMySubsidyItem>[1];
     if (isApproved) {
       updateValues = {
-        receipt_url: uploadedFileUrl,
+        ...(editingItem.ledger_mode === "linked" ? {} : { receipt_url: uploadedFileUrl }),
         remarks: editForm.remarks || null,
       };
     } else {

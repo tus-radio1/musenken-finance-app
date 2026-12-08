@@ -1,3 +1,5 @@
+import { isSubsidyPurchaseEnabled } from "@/lib/system-config";
+import { readEligiblePurchaseItems, readPurchaseLinks } from "@/lib/subsidy-purchase-data";
 import { getCurrentUser, getCurrentRoles } from "@/lib/auth/context";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -37,16 +39,19 @@ export default async function ApplicationsPage({
     getAccountingGroups(supabase),
     supabase.from("transactions")
       .select(
-        "id, date, amount, description, transaction_kind, approval_status, accounting_group_id, accounting_groups(name, type), financial_account_id, financial_accounts(name, is_active), receipt_url, remarks, created_by",
+        "id, version, approved_by, approved_at, date, amount, description, transaction_kind, approval_status, accounting_group_id, accounting_groups(name, type), financial_account_id, financial_accounts(name, is_active), receipt_url, remarks, created_by",
         { count: "exact" },
       )
-      .eq("created_by", user.id).order("date", { ascending: false })
+      .eq("created_by", user.id).is("deleted_at", null).order("date", { ascending: false })
       .range(offset, offset + PAGE_SIZE - 1),
     supabase.from("financial_accounts")
       .select("id, name, type, is_active, display_order")
       .order("display_order", { ascending: true })
       .order("id", { ascending: true }),
   ]);
+  const subsidyPurchaseEnabled = await isSubsidyPurchaseEnabled();
+  const eligiblePurchaseItems = subsidyPurchaseEnabled ? await readEligiblePurchaseItems(auth) : [];
+  const links = await readPurchaseLinks(auth, (transactions ?? []).map((t) => t.id));
   const walletAccounts = walletResult.data ?? [];
   const canSelectWallet = canSelectTransactionWallet(access);
   const defaultCashWalletId = walletAccounts.find(
@@ -65,6 +70,10 @@ export default async function ApplicationsPage({
   // テーブル用にデータを整形
   const tableData = (transactions || []).map((tx) => ({
     id: tx.id,
+    version: tx.version,
+    approved_at: tx.approved_at,
+    approved_by: tx.approved_by,
+    subsidy_link: links.get(tx.id),
     transaction_kind: tx.transaction_kind,
     isReadOnly:
       tx.accounting_groups?.type === "club" && !canCreateClubTransaction(access),
@@ -90,6 +99,8 @@ export default async function ApplicationsPage({
         description="無線研での活動費を経費として申請できます。"
         actions={!access.isTier7 && <div className="hidden md:block"><TransactionForm
           categories={writableGroups}
+          subsidyPurchaseEnabled={subsidyPurchaseEnabled}
+          eligiblePurchaseItems={eligiblePurchaseItems}
           financialAccounts={canSelectWallet ? walletAccounts : undefined}
           defaultFinancialAccountId={defaultCashWalletId}
           canSelectFinancialAccount={canSelectWallet}
@@ -148,6 +159,8 @@ export default async function ApplicationsPage({
 
         {!access.isTier7 && <div className="md:hidden"><TransactionForm
           categories={writableGroups}
+          subsidyPurchaseEnabled={subsidyPurchaseEnabled}
+          eligiblePurchaseItems={eligiblePurchaseItems}
           financialAccounts={canSelectWallet ? walletAccounts : undefined}
           defaultFinancialAccountId={defaultCashWalletId}
           canSelectFinancialAccount={canSelectWallet}
