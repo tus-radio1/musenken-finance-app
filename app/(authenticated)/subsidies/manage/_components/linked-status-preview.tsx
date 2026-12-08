@@ -19,7 +19,17 @@ function amountText(value: number | null): string {
   return value === null ? "未登録" : formatCurrency(value);
 }
 
+/**
+ * invalid_count counts every live, non-rejected purchase that is not a
+ * confirmed expense with a receipt, so it includes the pending ones, which
+ * are already shown as 未承認. Only the rest needs a receipt or amount check.
+ */
+export function uncheckablePurchaseCount(evidence: Pick<SubsidyLinkedEvidence, "invalid_count" | "pending_count">): number {
+  return Math.max(evidence.invalid_count - evidence.pending_count, 0);
+}
+
 export function LinkedStatusPreview({ evidence, to, filingLockedBefore, filingSnapshot }: Props) {
+  const uncheckable = uncheckablePurchaseCount(evidence);
   return (
     <div className="space-y-2" aria-label="購入の確認状況">
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1">
@@ -31,9 +41,9 @@ export function LinkedStatusPreview({ evidence, to, filingLockedBefore, filingSn
         <dd>{amountText(evidence.requested_amount)}</dd>
         <dt className="text-muted-foreground">算定額</dt>
         <dd>{amountText(evidence.approved_amount)}</dd>
-        {evidence.invalid_count > 0 && <>
+        {uncheckable > 0 && <>
           <dt className="text-muted-foreground">確認できない購入</dt>
-          <dd>{evidence.invalid_count}件（領収書・金額を確認してください）</dd>
+          <dd>{uncheckable}件（領収書・金額を確認してください）</dd>
         </>}
       </dl>
       {filingSnapshot === "created" && (

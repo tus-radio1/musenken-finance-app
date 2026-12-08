@@ -42,6 +42,8 @@ let actor: Actor;
 // Rows the subsidy_items write reports back (RLS can filter to []).
 let writtenRows: Array<{ id: string }>;
 let statusRpcError: { code: string; message: string } | null;
+// Error of the direct subsidy_items write (admin soft delete on /subsidies).
+let itemWriteError: { code: string; message: string } | null = null;
 function resolveQuery(call: QueryCall): QueryResult {
   if (call.table === "set_subsidy_status" && call.op === "rpc") {
     if (statusRpcError) return { error: statusRpcError };
@@ -68,6 +70,7 @@ function resolveQuery(call: QueryCall): QueryResult {
     };
   }
   if (call.table === "soft_delete_subsidy_item") return { data: writtenRows[0]?.id ?? null };
+  if (call.table === "subsidy_items" && itemWriteError) return { error: itemWriteError };
   if (call.table === "subsidy_items") return { data: writtenRows };
   return { error: null };
 }
@@ -123,6 +126,7 @@ beforeEach(() => {
   actor = "accounting";
   writtenRows = [];
   statusRpcError = null;
+  itemWriteError = null;
   userDb = createSupabaseMock(resolveQuery);
   adminDb = createSupabaseMock(resolveQuery);
 });
@@ -147,6 +151,17 @@ describe("0-row subsidy writes", () => {
     const result = await deleteMySubsidyItem(ITEM_ID);
 
     expect(result).toHaveProperty("error");
+  });
+
+  it("deleteMySubsidyItem maps the PR6c linked delete guard for an admin soft delete", async () => {
+    actor = "admin";
+    itemWriteError = { code: "42501", message: "subsidy_item_linked_delete_locked" };
+
+    expect(await deleteMySubsidyItem(ITEM_ID)).toEqual({
+      error: "購入が紐付いている申請は削除できません。先に購入を削除するか、返金済みの購入は管理者が紐付けを訂正してください",
+    });
+    itemWriteError = { code: "42501", message: "something else" };
+    expect(await deleteMySubsidyItem(ITEM_ID)).toEqual({ error: "申請の削除に失敗しました" });
   });
 
   it("updateSubsidyStatus reports an RPC failure without attempting a direct write", async () => {

@@ -380,7 +380,7 @@ export async function deleteMySubsidyItem(id: string) {
       "deleteMySubsidyItem error:",
       JSON.stringify(dbError, null, 2),
     );
-    return { error: "申請の削除に失敗しました" };
+    return { error: getSubsidyItemGuardMessage(dbError) ?? "申請の削除に失敗しました" };
   }
   if (!affectedRows || affectedRows.length !== 1) {
     return { error: SUBSIDY_STALE_ERROR };
