@@ -167,6 +167,32 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"subsidy_item_filings": {
+                  Row: {
+                    "filed_at": string,"filed_by": string,"filing_no": number,"from_status": Database["public"]['Enums']["subsidy_status"],"id": string,"item_version": number,"operation_id": string,"reason": string | null,"receipt_paths": (string)[],"snapshot": NonNullable<Json>,"snapshot_sha256": string,"subsidy_item_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "filed_at"?: string,"filed_by": string,"filing_no": number,"from_status": Database["public"]['Enums']["subsidy_status"],"id"?: string,"item_version": number,"operation_id": string,"reason"?: string | null,"receipt_paths"?: (string)[],"snapshot": NonNullable<Json>,"snapshot_sha256": string,"subsidy_item_id": string
+                  }
+                  Update: {
+                    "filed_at"?: string,"filed_by"?: string,"filing_no"?: number,"from_status"?: Database["public"]['Enums']["subsidy_status"],"id"?: string,"item_version"?: number,"operation_id"?: string,"reason"?: string | null,"receipt_paths"?: (string)[],"snapshot"?: NonNullable<Json>,"snapshot_sha256"?: string,"subsidy_item_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "subsidy_item_filings_filed_by_fkey"
+      columns: ["filed_by"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "subsidy_item_filings_subsidy_item_id_fkey"
+      columns: ["subsidy_item_id"]
+isOneToOne: false
+      referencedRelation: "subsidy_items"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"subsidy_item_links": {
                   Row: {
                     "actual_quantity": number | null,"actual_unit_price": number | null,"allocated_amount": number,"created_at": string,"created_by": string,"id": string,"purchase_note": string | null,"role": string,"subsidy_item_id": string,"transaction_id": string,"updated_at": string
@@ -398,6 +424,9 @@ isOneToOne: false
 "claim_receipt_cleanup":
 { Args: { "p_owner_id": string,"p_path": string }; Returns: boolean
                            },
+"correct_linked_purchase_allocation":
+{ Args: { "p_allocations": Json,"p_dry_run": boolean,"p_expected_items": Json,"p_expected_tx_version": number,"p_reason": string,"p_transaction_id": string }; Returns: Json
+                           },
 "create_accounting_group":
 { Args: { "p_amount"?: number,"p_carryover_amount"?: number,"p_fiscal_year"?: number,"p_name": string,"p_type": string }; Returns: string
                            },
@@ -478,7 +507,7 @@ isOneToOne: false
 { Args: { "p_user_id": string }; Returns: string
                            },
 "set_subsidy_status":
-{ Args: { "p_approved_amount"?: number,"p_dry_run"?: boolean,"p_expected_from": Database["public"]['Enums']["subsidy_status"],"p_expected_version": number,"p_id": string,"p_reason"?: string,"p_to": Database["public"]['Enums']["subsidy_status"] }; Returns: Json
+{ Args: { "p_approved_amount"?: number,"p_dry_run"?: boolean,"p_expected_from": Database["public"]['Enums']["subsidy_status"],"p_expected_version": number,"p_id": string,"p_partial_purchase_confirmed"?: boolean,"p_reason"?: string,"p_to": Database["public"]['Enums']["subsidy_status"] }; Returns: Json
                            },
 "soft_delete_member":
 { Args: { "p_user_id": string }; Returns: string
