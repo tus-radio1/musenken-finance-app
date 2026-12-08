@@ -103,23 +103,23 @@ GRANT SELECT ON pr2_unexecuted_item_snapshot, pr2_unexecuted_transaction_snapsho
 
 SELECT is(
   (SELECT p.proowner::regrole::text FROM pg_catalog.pg_proc AS p
-   WHERE p.oid = 'public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean)'::regprocedure),
+   WHERE p.oid = 'public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean,boolean)'::regprocedure),
   'postgres', 'RPC is owned by postgres'
 );
 SELECT ok(
   (SELECT p.prosecdef AND p.proconfig @> ARRAY['search_path=""']
    FROM pg_catalog.pg_proc AS p
-   WHERE p.oid = 'public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean)'::regprocedure),
+   WHERE p.oid = 'public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean,boolean)'::regprocedure),
   'RPC is SECURITY DEFINER with an empty search path'
 );
 SELECT ok(
-  has_function_privilege('authenticated', 'public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean)', 'EXECUTE')
-  AND NOT has_function_privilege('anon', 'public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean)', 'EXECUTE')
-  AND NOT has_function_privilege('service_role', 'public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean)', 'EXECUTE')
+  has_function_privilege('authenticated', 'public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean,boolean)', 'EXECUTE')
+  AND NOT has_function_privilege('anon', 'public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean,boolean)', 'EXECUTE')
+  AND NOT has_function_privilege('service_role', 'public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean,boolean)', 'EXECUTE')
   AND NOT EXISTS (
     SELECT 1 FROM pg_catalog.aclexplode(
       (SELECT p.proacl FROM pg_catalog.pg_proc AS p
-       WHERE p.oid = 'public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean)'::regprocedure)
+       WHERE p.oid = 'public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean,boolean)'::regprocedure)
     ) AS acl WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
   ), 'only authenticated can execute the RPC'
 );
@@ -128,11 +128,21 @@ SELECT ok(
   'API roles cannot execute the private classifier'
 );
 SELECT ok(
-  pg_catalog.pg_get_functiondef('public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean)'::regprocedure)
+  pg_catalog.pg_get_functiondef('public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean,boolean)'::regprocedure)
     LIKE '%can_file_into_group%'
-  AND pg_catalog.pg_get_functiondef('public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean)'::regprocedure)
-    NOT LIKE '%public.transactions%',
-  'RPC rechecks group filing permission and does not read transaction rows'
+  AND pg_catalog.pg_get_functiondef('public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean,boolean)'::regprocedure)
+    NOT SIMILAR TO '%(UPDATE|INSERT INTO|DELETE FROM) public.transactions%',
+  'RPC rechecks group filing permission and never writes transaction rows'
+);
+-- PR6a: the linked branch locks link transactions FOR SHARE (spec 4.2), so the
+-- former "does not read transaction rows" assertion is replaced by the write
+-- check above plus this lock-mode check.
+SELECT ok(
+  pg_catalog.pg_get_functiondef('public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean,boolean)'::regprocedure)
+    LIKE '%FROM public.transactions AS t%FOR SHARE%'
+  AND pg_catalog.pg_get_functiondef('public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean,boolean)'::regprocedure)
+    NOT LIKE '%FOR UPDATE OF t%',
+  'RPC reads transaction rows only to take FOR SHARE locks for linked items'
 );
 
 WITH statuses(status) AS (
@@ -589,12 +599,23 @@ SELECT throws_ok(
     )$$,
   '42501', 'subsidy_past_year_denied', 'accounting cannot mutate a past fiscal year'
 );
+-- PR6a replaced the PR2 "linked transitions are blocked" assertions (spec
+-- 9.1): linked items now follow the linked matrix. Entries into or out of
+-- paid stay linked_lifecycle_not_available (PR7).
+SELECT is(
+  (public.set_subsidy_status(
+    'b2500000-0000-4000-8000-000000000004', 'pending', 2,
+    'paid', 'payment', NULL, true
+  ) -> 'blockers' -> 0 ->> 'code'),
+  'linked_lifecycle_not_available', 'linked entry into paid consults with linked_lifecycle_not_available even in dry-run'
+);
 SELECT is(
   (public.set_subsidy_status(
     'b2500000-0000-4000-8000-000000000004', 'pending', 2,
     'application_in_progress', NULL, NULL, true
-  ) -> 'blockers' -> 0 ->> 'code'),
-  'linked_lifecycle_not_available', 'linked item status changes consult even in dry-run'
+  ) - 'id'),
+  '{"schema_version":1,"ledger_mode":"linked","from":"pending","to":"application_in_progress","version":2,"result_version":2,"class":"warn","can_execute":false,"dry_run":true,"applied":false,"idempotent":false,"reason_required":true,"effective_approved_amount":8000,"effects":{"transactions":"unchanged","amount_fields":"preserved","receipt_fields":"preserved","filing_locked_before":false,"filing_locked_after":false,"legacy_ledger_may_change":false,"filing_snapshot":"none"},"warnings":["reopen_item"],"blockers":[{"code":"subsidy_reason_required","field":"reason"}],"linked":{"purchase_link_count":0,"confirmed_count":0,"confirmed_total":0,"pending_count":0,"invalid_count":0,"rejected_count":0,"requested_amount":10000,"approved_amount":8000,"partial_purchase":true,"partial_acknowledgement_required":false,"grant_link_count":0,"filing_count":0,"next_filing_no":1}}'::jsonb,
+  'linked P to I is now a warn-class transition whose dry-run only lacks a reason'
 );
 SELECT is(
   (SELECT status::text FROM public.subsidy_items WHERE id = 'b2500000-0000-4000-8000-000000000004'),
@@ -610,9 +631,16 @@ SELECT is(
 SELECT throws_ok(
   $$SELECT public.set_subsidy_status(
       'b2500000-0000-4000-8000-000000000004', 'pending', 2,
+      'paid', 'payment', NULL, false
+    )$$,
+  '42501', 'linked_lifecycle_not_available', 'linked execution into paid remains blocked'
+);
+SELECT throws_ok(
+  $$SELECT public.set_subsidy_status(
+      'b2500000-0000-4000-8000-000000000004', 'pending', 2,
       'application_in_progress', NULL, NULL, false
     )$$,
-  '42501', 'linked_lifecycle_not_available', 'linked execution remains blocked'
+  '22023', 'subsidy_reason_required', 'linked warn execution without a reason raises its first blocker'
 );
 SELECT throws_ok(
   $$SELECT public.set_subsidy_status(
@@ -640,9 +668,21 @@ SELECT set_config('request.jwt.claims', '{"sub":"b2000000-0000-4000-8000-0000000
 SELECT throws_ok(
   $$SELECT public.set_subsidy_status(
       'b2500000-0000-4000-8000-000000000004', 'pending', 2,
-      'application_in_progress', NULL, NULL, false
+      'paid', 'payment', NULL, false
     )$$,
-  '42501', 'linked_lifecycle_not_available', 'linked lifecycle stays blocked if flag is accidentally true'
+  '42501', 'linked_lifecycle_not_available', 'linked entry into paid stays blocked if flag is accidentally true'
+);
+SELECT is(
+  (public.set_subsidy_status(
+      'b2500000-0000-4000-8000-000000000004', 'pending', 2,
+      'accounting_received', NULL, NULL, false
+    ) ->> 'applied'),
+  'true', 'linked allow-class transitions run regardless of the flag'
+);
+SELECT is(
+  (SELECT status::text || '/' || version::text FROM public.subsidy_items
+   WHERE id = 'b2500000-0000-4000-8000-000000000004'),
+  'accounting_received/3', 'linked transition persisted with one version bump'
 );
 RESET ROLE;
 UPDATE public.system_config SET value = 'false'
