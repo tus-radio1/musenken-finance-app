@@ -200,9 +200,9 @@ SELECT ok(
   'PR6 private helpers exist, are owned by postgres and are not executable by API roles'
 );
 SELECT is(
-  (SELECT pg_catalog.md5(p.prosrc) FROM pg_catalog.pg_proc AS p
+  (SELECT pg_catalog.md5(pg_catalog.replace(p.prosrc, E'\r', '')) FROM pg_catalog.pg_proc AS p
    WHERE p.oid = 'private.classify_subsidy_status(uuid,text,public.subsidy_status,public.subsidy_status,integer,boolean,text,integer,integer,integer,text,boolean,boolean)'::regprocedure),
-  '9ebc3823738c568b2c217f01960ba05a', 'the PR2 legacy classifier body is byte-identical'
+  'a5cf095417e5b0d56e1a75ccd3a54595', 'the PR2 legacy classifier body is byte-identical (line endings normalised)'
 );
 SELECT is((SELECT value FROM public.system_config WHERE key = 'subsidy_linked_ledger_enabled'), 'false',
   'the linked ledger flag stays false');
