@@ -37,6 +37,10 @@ expectations); all are fixed below
   for; reason required and the audit marks it — there is normally only one
   admin), Q3 = A (a linked item with purchases cannot move back to 受付中;
   moving back to 受付済/申請中 etc. stays warn-class).
+- **PR6c S1 (user, 2026-12-08, binding)**: A — block soft-delete of a linked
+  item while it has active links (any role; transaction live and not rejected);
+  recovery: 未執行 for real purchases, delete/re-allocate mis-linked
+  pending/approved purchases, admin correction for refunded ones.
 
 ## 1. Scope
 
@@ -303,6 +307,26 @@ trigger `guard_subsidy_items_linked_content BEFORE UPDATE`. For
 `applicant_id`, `fiscal_year_id`, `requested_amount` changes, raise `42501
 subsidy_item_linked_content_locked`.
 
+- Delete clause (S1): for the same callers and linked items, when `deleted_at`
+  goes from NULL to non-NULL and `private.subsidy_item_has_active_links(OLD.id)`
+  holds, raise `42501 subsidy_item_linked_delete_locked`. It applies to any role
+  and to both Data API updates and the RPC. A filed item still reports
+  `subsidy_item_filing_locked` first (the freeze guard sorts earlier).
+- `public.soft_delete_subsidy_item(uuid)` is re-created with the same
+  signature, owner and grants. After the existing privilege checks it locks the
+  item `FOR UPDATE` and, for an unfiled linked item with active links, raises
+  `42501 subsidy_item_linked_delete_locked` before the update. Legacy items and
+  linked items without active links are deleted as before.
+- Helper `private.subsidy_item_has_active_links(uuid)` (SECURITY DEFINER, empty
+  `search_path`, owner `postgres`, executable by the invoker guard only): true
+  when the item has a link whose transaction is not soft-deleted and whose
+  `approval_status` is not `rejected` (pending, approved and refunded count;
+  grant and purchase links alike). Rejected and deleted purchases are history.
+- Reason: the PR5/PR6 purchase RPCs refuse a soft-deleted item, so deleting an
+  item with an active purchase would strand it (it could never be decided,
+  edited, deleted or corrected). Recovery: 未執行 for a real purchase; delete or
+  re-allocate a mis-linked pending/approved purchase; admin correction (§5) for
+  a refunded one; then the item can be deleted.
 - Replaces the late, lock-inverting deferred I4 failure on group changes with
   an early, mapped error (see Risks R4).
 - `requested_amount` is the baseline of partial-purchase confirmation; design
@@ -651,6 +675,7 @@ Dry-run takes the same locks, writes nothing and returns the projected
 |---|---|---|
 | `42501` | `subsidy_item_filing_locked` | 支援課へ提出済みの申請内容は変更・削除できません（備考を除く） |
 | `42501` | `subsidy_item_linked_content_locked` | 購入が紐付いている申請の会計グループ・申請額・申請者・年度は変更できません |
+| `42501` | `subsidy_item_linked_delete_locked` | 購入や入金が紐付いている申請は削除できません。実際に支出した購入は「未執行」にしてください。誤って紐付けた購入の場合だけ、購入を削除するか、管理者に紐付けの訂正を依頼してください |
 | `42501` | `subsidy_filing_immutable` | 提出記録は変更・削除できません |
 
 `linked_lifecycle_not_available` keeps its key; its Japanese text becomes
@@ -669,7 +694,7 @@ errors keep the generic messages and server-side logging.
 | PR5 combined confirmation | Unchanged behaviour; shares the evidence helper. |
 | PR5c purchase direct-write guard | Unchanged; the correction RPC runs as owner. |
 | `update_own_subsidy_item` | Unchanged. A filed item can never be 受付中 (O2), and the freeze guard binds this definer RPC as well; applicants keep 備考 edits in 審査通過. |
-| `soft_delete_subsidy_item` | Unchanged code; the freeze guard refuses `deleted_at` on filed items (`subsidy_item_filing_locked`). Linked unfiled items with links may still be soft-deleted (design §8). |
+| `soft_delete_subsidy_item` | Unchanged code; the freeze guard refuses `deleted_at` on filed items (`subsidy_item_filing_locked`). Linked unfiled items with active links can no longer be soft-deleted (`subsidy_item_linked_delete_locked`, §3.4, user decision S1 = A). |
 | Manager `updateSubsidyItem` | Filed items: only 備考 (6a guard). Linked items with purchase links: group/申請額/申請者/年度 refused from 6c. |
 | Receipt cleanup | Filing paths count as references (§3.3). |
 | Deferred PR4 invariants | Unchanged; the correction relies on I3/I4/I6. |

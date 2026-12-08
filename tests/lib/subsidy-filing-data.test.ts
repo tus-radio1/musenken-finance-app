@@ -92,6 +92,16 @@ describe("audit summaries for PR6 operations", () => {
       status: "receipt_submitted", _rpc: { name: "set_subsidy_status", transition_class: "allow", ledger_mode: "linked", filing_no: 2, partial_purchase_confirmed: true },
     }, ITEM);
     expect(filing).toBe("測定器 / 領収書受領済 → 領収書提出済 / 通常 / 提出記録 第2回 / 一部購入を確認");
+    const withInput = (rpc: Record<string, unknown>) => auditRecordSummary("subsidy_items", { status: "receipt_received", name: "測定器" }, {
+      status: "receipt_submitted", _rpc: { name: "set_subsidy_status", transition_class: "allow", ledger_mode: "linked", ...rpc },
+    }, ITEM);
+    // 6c rows: the acknowledgement actually given decides the label.
+    expect(withInput({ partial_purchase_confirmed: true, partial_purchase_confirmed_input: true })).toContain("一部購入を確認");
+    expect(withInput({ partial_purchase_confirmed: true, partial_purchase_confirmed_input: null })).not.toContain("一部購入を確認");
+    expect(withInput({ partial_purchase_confirmed: false, partial_purchase_confirmed_input: true })).toContain("一部購入を確認");
+    // Older rows carry only the effective flag.
+    expect(withInput({ partial_purchase_confirmed: true })).toContain("一部購入を確認");
+    expect(withInput({ partial_purchase_confirmed: false })).not.toContain("一部購入を確認");
     const correction = auditRecordSummary("transactions", { allocations: [{ subsidy_item_id: ITEM }] }, {
       allocations: [], _rpc: { name: "correct_linked_purchase_allocation", reason: "誤紐付け", self_involved: true },
     }, TX);

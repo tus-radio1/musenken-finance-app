@@ -12,59 +12,18 @@ import {
   subsidyStatusBlockerMessage,
   type SubsidyStatusResult,
 } from "@/lib/subsidy-status";
+import {
+  canExecuteStatusChange,
+  makeStatusChangeRequest as makeRequest,
+  parseApprovedAmount,
+  sameStatusChangeRequest as sameRequest,
+  showsPartialCheckbox,
+  type StatusChangeRequest,
+} from "@/lib/subsidy-status-request";
 import { LinkedStatusPreview } from "./linked-status-preview";
 import type { SubsidyItem } from "./types";
 
 export type StatusChangeTarget = { item: SubsidyItem; status: SubsidyItem["status"] };
-
-type StatusChangeRequest = {
-  id: string;
-  expectedFrom: SubsidyItem["status"];
-  expectedVersion: number;
-  to: SubsidyItem["status"];
-  reason?: string;
-  approvedAmount?: number;
-  partialPurchaseConfirmed?: boolean;
-};
-
-/** The RPC accepts the acknowledgement only for linked receipt-stage targets. */
-function acceptsPartialAcknowledgement(target: StatusChangeTarget): boolean {
-  return target.item.ledger_mode === "linked"
-    && (target.status === "receipt_received" || target.status === "receipt_submitted");
-}
-
-function makeRequest(
-  target: StatusChangeTarget,
-  reason: string,
-  approvedAmount: string,
-  partialConfirmed = false,
-): StatusChangeRequest {
-  const parsedAmount = approvedAmount.trim() === "" ? undefined : Number(approvedAmount);
-  const normalizedReason = reason.trim();
-  const amountIsValid = parsedAmount === undefined || (
-    Number.isInteger(parsedAmount) && parsedAmount >= 0 && parsedAmount <= 2_147_483_647
-  );
-
-  return {
-    id: target.item.id,
-    expectedFrom: target.item.status,
-    expectedVersion: target.item.version,
-    to: target.status,
-    ...(normalizedReason ? { reason: normalizedReason } : {}),
-    ...(parsedAmount !== undefined && amountIsValid ? { approvedAmount: parsedAmount } : {}),
-    ...(partialConfirmed && acceptsPartialAcknowledgement(target) ? { partialPurchaseConfirmed: true } : {}),
-  };
-}
-
-function sameRequest(left: StatusChangeRequest, right: StatusChangeRequest): boolean {
-  return left.id === right.id
-    && left.expectedFrom === right.expectedFrom
-    && left.expectedVersion === right.expectedVersion
-    && left.to === right.to
-    && left.reason === right.reason
-    && left.approvedAmount === right.approvedAmount
-    && left.partialPurchaseConfirmed === right.partialPurchaseConfirmed;
-}
 
 type Props = {
   target: StatusChangeTarget | null;
@@ -99,32 +58,22 @@ export function StatusChangeDialog({ target, onOpenChange, onDryRun, onExecute, 
 
   const { item, status } = target;
   const pending = dryRunPending || executing;
-  const parsedAmount = approvedAmount.trim() === "" ? undefined : Number(approvedAmount);
-  const amountIsValid = parsedAmount === undefined || (Number.isInteger(parsedAmount) && parsedAmount >= 0 && parsedAmount <= 2_147_483_647);
-  const normalizedReason = reason.trim();
-  const reasonSatisfied = !preview?.reason_required || normalizedReason.length > 0;
-  const amountSatisfied = !preview?.blockers.some((blocker) => blocker.field === "approved_amount") || parsedAmount !== undefined;
+  const amountIsValid = parseApprovedAmount(approvedAmount).valid;
   const request = makeRequest(target, reason, approvedAmount, partialConfirmed);
   const isLinked = item.ledger_mode === "linked";
   // Filing is irreversible (spec R5): execution needs an explicit confirmation.
   const filingNeedsConfirmation = preview?.effects.filing_snapshot === "created";
-  const filingSatisfied = !filingNeedsConfirmation || filingConfirmed;
-  const showPartialCheckbox = acceptsPartialAcknowledgement(target) && (
-    partialPrompted
-    || preview?.linked?.partial_acknowledgement_required === true
-    || preview?.blockers.some((blocker) => blocker.field === "partial_purchase_confirmed") === true
-  );
+  const showPartialCheckbox = showsPartialCheckbox(target, partialPrompted, preview);
 
-  const canConfirm = Boolean(
-    preview?.can_execute
-      && confirmedRequest
-      && sameRequest(confirmedRequest, request)
-      && reasonSatisfied
-      && amountSatisfied
-      && amountIsValid
-      && filingSatisfied
-      && !pending,
-  );
+  const canConfirm = canExecuteStatusChange({
+    preview,
+    previewRequest: confirmedRequest,
+    currentRequest: request,
+    reason,
+    approvedAmount,
+    filingConfirmed,
+    pending,
+  });
   const isCurrentRequest = (generation: number, snapshot: StatusChangeRequest) => {
     const latest = currentRequest.current;
     return generation === requestGeneration.current && latest !== null && sameRequest(snapshot, latest);

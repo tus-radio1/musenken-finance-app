@@ -100,6 +100,7 @@ describe("PR6 error keys", () => {
       ["22023", "subsidy_purchase_partial_confirmation_required"],
       ["42501", "subsidy_item_filing_locked"],
       ["42501", "subsidy_item_linked_content_locked"],
+      ["42501", "subsidy_item_linked_delete_locked"],
       ["42501", "subsidy_filing_immutable"],
     ] as const;
     for (const [code, message] of cases) {
@@ -114,6 +115,10 @@ describe("PR6 error keys", () => {
   it("exposes only the item guard keys to the item edit and delete actions", () => {
     expect(getSubsidyItemGuardMessage({ code: "42501", message: "subsidy_item_filing_locked" })).toContain("提出済み");
     expect(getSubsidyItemGuardMessage({ code: "42501", message: "subsidy_item_linked_content_locked" })).toContain("購入が紐付いている");
+    expect(getSubsidyItemGuardMessage({ code: "42501", message: "subsidy_item_linked_delete_locked" })).toBe(
+      "購入や入金が紐付いている申請は削除できません。実際に支出した購入は「未執行」にしてください。誤って紐付けた購入の場合だけ、購入を削除するか、管理者に紐付けの訂正を依頼してください");
+    expect(getSubsidyItemGuardMessage({ code: "P0001", message: "subsidy_item_linked_delete_locked" })).toBeNull();
+    expect(getSubsidyItemGuardMessage({ code: "40P01", message: "deadlock detected" })).toBeNull();
     expect(getSubsidyItemGuardMessage({ code: "42501", message: "subsidy_status_permission_denied" })).toBeNull();
     expect(getSubsidyItemGuardMessage(null)).toBeNull();
   });
