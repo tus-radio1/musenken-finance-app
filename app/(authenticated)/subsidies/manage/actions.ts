@@ -9,6 +9,7 @@ import {
 } from "@/lib/validations";
 import { revalidatePath } from "next/cache";
 import { resolveAuthWithRoles } from "@/lib/auth/context";
+import type { AuthContext } from "@/lib/auth/types";
 import {
   canManageSubsidies,
   canSoftDeleteSubsidyItems,
@@ -21,6 +22,7 @@ import {
 import { removeReplacedReceipt } from "@/lib/receipt-storage";
 import {
   decodeSubsidyStatusResult,
+  getSubsidyItemGuardMessage,
   getSubsidyStatusErrorKey,
   mapSubsidyStatusError,
 } from "@/lib/subsidy-status";
@@ -59,6 +61,7 @@ export async function updateSubsidyStatus(input: {
   to: string;
   reason?: string;
   approvedAmount?: number;
+  partialPurchaseConfirmed?: boolean;
   dryRun: boolean;
 }) {
   const inputValidation = validateInput(updateSubsidyStatusSchema, input);
@@ -84,6 +87,7 @@ export async function updateSubsidyStatus(input: {
     p_reason: statusInput.reason || undefined,
     p_approved_amount: statusInput.approvedAmount,
     p_dry_run: statusInput.dryRun,
+    p_partial_purchase_confirmed: statusInput.partialPurchaseConfirmed,
   });
 
   if (error) {
@@ -96,7 +100,7 @@ export async function updateSubsidyStatus(input: {
   }
 
   const statusResult = decodeSubsidyStatusResult(data);
-  if (!statusResult) {
+  if (!statusResult || statusResult.id !== statusInput.id || statusResult.to !== statusInput.to) {
     console.error("updateSubsidyStatus RPC returned malformed data");
     return { error: "ステータスの更新に失敗しました", errorKey: "unknown" as const };
   }
@@ -105,6 +109,48 @@ export async function updateSubsidyStatus(input: {
     for (const path of SUBSIDY_REVALIDATE_PATHS) revalidatePath(path);
   }
   return { success: true, result: statusResult };
+}
+
+type ItemLockFacts = {
+  filing_locked?: boolean | null;
+  ledger_mode?: string | null;
+  accounting_group_id?: string | null;
+  applicant_id?: string | null;
+  requested_amount?: number | null;
+};
+
+const LINKED_CONTENT_FIELDS = ["accounting_group_id", "applicant_id", "requested_amount"] as const;
+
+/**
+ * Early refusal mirroring the PR6 DB guards (the DB stays authoritative):
+ * a filed item accepts only 備考, and a linked item with purchase links keeps
+ * its group, applicant and requested amount.
+ */
+async function checkLinkedItemEdit(
+  supabase: AuthContext["supabase"],
+  id: string,
+  item: ItemLockFacts,
+  updates: Record<string, unknown>,
+): Promise<string | null> {
+  if (item.filing_locked === true) {
+    const changedKeys = Object.keys(updates).filter((key) => updates[key] !== undefined);
+    if (changedKeys.some((key) => key !== "remarks")) {
+      return mapSubsidyStatusError("subsidy_item_filing_locked");
+    }
+    return null;
+  }
+  if (item.ledger_mode !== "linked") return null;
+  const changesLinkedContent = LINKED_CONTENT_FIELDS.some(
+    (key) => updates[key] !== undefined && updates[key] !== item[key],
+  );
+  if (!changesLinkedContent) return null;
+  const { data: links, error } = await supabase
+    .from("subsidy_item_links")
+    .select("id")
+    .eq("subsidy_item_id", id)
+    .limit(1);
+  if (error) return "申請情報の更新に失敗しました";
+  return (links?.length ?? 0) > 0 ? mapSubsidyStatusError("subsidy_item_linked_content_locked") : null;
 }
 
 export async function updateSubsidyItem(
@@ -148,10 +194,11 @@ export async function updateSubsidyItem(
     return { error: "権限がありません" };
   }
 
-  // Current file paths, read from the DB for the ownership rule and cleanup.
+  // Current file paths, read from the DB for the ownership rule and cleanup,
+  // plus the PR6 lock facts so a refused edit gets an early, specific message.
   const { data: item, error: fetchError } = await auth.supabase
     .from("subsidy_items")
-    .select("receipt_url, evidence_url")
+    .select("receipt_url, evidence_url, filing_locked, ledger_mode, accounting_group_id, applicant_id, requested_amount")
     .eq("id", id)
     .is("deleted_at", null)
     .single();
@@ -159,6 +206,9 @@ export async function updateSubsidyItem(
   if (fetchError || !item) {
     return { error: "支援金申請情報の取得に失敗しました" };
   }
+
+  const lockError = await checkLinkedItemEdit(auth.supabase, id, item, validatedUpdates);
+  if (lockError) return { error: lockError };
 
   // A replaced receipt / evidence path must be an object the editor uploaded
   // (admins and accounting staff upload into their own storage prefix).
@@ -178,7 +228,7 @@ export async function updateSubsidyItem(
 
   if (error) {
     console.error("updateSubsidyItem error:", JSON.stringify(error, null, 2));
-    return { error: "申請情報の更新に失敗しました" };
+    return { error: getSubsidyItemGuardMessage(error) ?? "申請情報の更新に失敗しました" };
   }
   if (!updatedRows || updatedRows.length !== 1) {
     return { error: SUBSIDY_NOT_UPDATED_ERROR };
@@ -228,7 +278,7 @@ export async function deleteSubsidyItem(id: string) {
 
   if (error) {
     console.error("deleteSubsidyItem error:", JSON.stringify(error, null, 2));
-    return { error: "申請の削除に失敗しました" };
+    return { error: getSubsidyItemGuardMessage(error) ?? "申請の削除に失敗しました" };
   }
   if (deletedId !== id) {
     return { error: SUBSIDY_NOT_UPDATED_ERROR };

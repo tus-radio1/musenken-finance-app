@@ -5,6 +5,7 @@
  * 各申請をカード形式で表示し、折りたたみで詳細・ステータス変更を行う。
  */
 
+import type { ReactNode } from "react";
 import { Receipt, FileText, ChevronDown } from "lucide-react";
 import {
   Select,
@@ -29,7 +30,8 @@ import {
 import { StatusBadge } from "@/components/status-badge";
 import { getReceiptViewUrl } from "@/lib/receipt-url";
 import { getStatusOptions } from "@/lib/status-display";
-import { getSubsidyStatusTargetRestriction } from "@/lib/subsidy-status";
+import { getSubsidyStatusTargetRestriction, type LinkedStatusContext } from "@/lib/subsidy-status";
+import { FilingLockBadge } from "./manage-desktop-table";
 import { EmptyState } from "@/components/feedback/empty-state";
 import type { SubsidyItem } from "./types";
 
@@ -40,6 +42,8 @@ type ManageMobileCardListProps = {
   onStatusChange: (id: string, newStatus: SubsidyItem["status"]) => void;
   onEditClick: (item: SubsidyItem) => void;
   isReadOnly: boolean;
+  getLinkedContext: (item: SubsidyItem) => LinkedStatusContext | null;
+  renderLinkedDetail: (item: SubsidyItem) => ReactNode;
 };
 
 export function ManageMobileCardList({
@@ -49,6 +53,8 @@ export function ManageMobileCardList({
   onStatusChange,
   onEditClick,
   isReadOnly,
+  getLinkedContext,
+  renderLinkedDetail,
 }: ManageMobileCardListProps) {
   if (filteredItems.length === 0) {
     return (
@@ -97,6 +103,7 @@ export function ManageMobileCardList({
                   第{item.term}期
                 </span>
                 <StatusBadge status={item.status} domain="subsidy" className="text-xs" />
+                {item.filing_locked && <FilingLockBadge />}
               </div>
               <CollapsibleTrigger asChild>
                 <Button variant="ghost" size="sm" className="h-8 px-2">
@@ -141,16 +148,16 @@ export function ManageMobileCardList({
                   </SelectTrigger>
                   <SelectContent>
                     {getStatusOptions("subsidy").map(({ value, label }) => {
-                      const restriction = getSubsidyStatusTargetRestriction(item.status, value as SubsidyItem["status"], item.ledger_mode);
+                      const restriction = getSubsidyStatusTargetRestriction(item.status, value as SubsidyItem["status"], item.ledger_mode, getLinkedContext(item));
                       return <SelectItem key={value} value={value} disabled={restriction !== null}>
                         {label}{restriction === "consult" ? "（会計確認）" : restriction === "forbidden" ? "（変更不可）" : ""}
                       </SelectItem>;
                     })}
                   </SelectContent>
                 </Select>
-                {item.ledger_mode === "linked" && <p className="mt-1 text-xs text-muted-foreground">購入連携のある申請は、PR2では状況変更できません。</p>}
-                {item.status === "paid" && <p className="mt-1 text-xs text-muted-foreground">受領済からの変更は、会計処理の確認が必要です。</p>}
-                {item.status !== "receipt_submitted" && item.status !== "paid" && <p className="mt-1 text-xs text-muted-foreground">受領済にできるのは領収書提出済からのみです。</p>}
+                {item.ledger_mode === "linked" && <p className="mt-1 text-xs text-muted-foreground">受領済への変更は、入金処理の対応後に利用できます。</p>}
+                {item.ledger_mode !== "linked" && item.status === "paid" && <p className="mt-1 text-xs text-muted-foreground">受領済からの変更は、会計処理の確認が必要です。</p>}
+                {item.ledger_mode !== "linked" && item.status !== "receipt_submitted" && item.status !== "paid" && <p className="mt-1 text-xs text-muted-foreground">受領済にできるのは領収書提出済からのみです。</p>}
               </div>
 
               <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
@@ -217,6 +224,8 @@ export function ManageMobileCardList({
                   </span>
                 </div>
               )}
+
+              {item.ledger_mode === "linked" && <div className="border-t pt-2">{renderLinkedDetail(item)}</div>}
 
               {!isReadOnly && (
                 <div className="flex items-center gap-2 pt-1">

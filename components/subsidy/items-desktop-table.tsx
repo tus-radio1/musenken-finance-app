@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/status-badge";
+import { FiledBadge, isFiledLinkedItem } from "./filed-badge";
 import { Button } from "@/components/ui/button";
 import { formatStoredDate } from "@/lib/date";
 import { formatCurrency } from "@/lib/format";
@@ -146,7 +147,10 @@ export function ItemsDesktopTable({
                       ? formatCurrency(item.approved_amount)
                       : "-"}
                   </TableCell>
-                  <TableCell><StatusBadge status={item.status} domain="subsidy" /></TableCell>
+                  <TableCell>
+                    <StatusBadge status={item.status} domain="subsidy" />
+                    {isFiledLinkedItem(item) && <FiledBadge />}
+                  </TableCell>
                   <TableCell className="w-[120px]">
                     <div className="flex flex-col gap-1">
                       {item.receipt_public_url ? (

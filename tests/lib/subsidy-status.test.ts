@@ -64,7 +64,7 @@ describe("subsidy status error and warning mapping", () => {
     expect(getSubsidyStatusErrorKey({ code: "42501", message: "not a stable key" })).toBe("unknown");
     expect(getSubsidyStatusErrorKey({ code: "55000", message: "subsidy_status_conflict" })).toBe("subsidy_status_conflict");
     expect(getSubsidyStatusErrorKey({ code: "40P01", message: "deadlock" })).toBe("concurrency");
-    expect(mapSubsidyStatusError("linked_lifecycle_not_available")).toContain("購入・提出・入金処理");
+    expect(mapSubsidyStatusError("linked_lifecycle_not_available")).toContain("支援課からの入金処理");
     expect(mapSubsidyStatusError("unknown")).toBe("ステータスの更新に失敗しました");
     expect(mapSubsidyStatusWarning("transactions_preserved")).toContain("変更・削除されず");
     expect(subsidyStatusBlockerMessage("subsidy_reason_required")).toBe("変更理由を入力してください");

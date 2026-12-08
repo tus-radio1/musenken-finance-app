@@ -2,30 +2,114 @@ import { z } from "zod";
 import { Constants, type Database } from "@/lib/database.types";
 import { getStatusDisplay } from "@/lib/status-display";
 
+/**
+ * Every warning key `set_subsidy_status` can return: the PR2 legacy keys and
+ * the PR6 linked keys (migration 20261208160000). A key outside this list is
+ * an unknown contract and fails closed.
+ */
 export const SUBSIDY_STATUS_WARNINGS = [
   "legacy_ledger_recalculated",
   "legacy_subsidy_income_removed",
   "legacy_expense_may_disappear",
   "reopen_item",
   "transactions_preserved",
+  "linked_purchases_preserved",
+  "partial_purchase",
+  "filing_lock_set",
+  "filing_snapshot_recorded",
+  "filing_lock_retained",
+  "linked_purchases_counted_as_group_expense",
+  "linked_pending_purchases_remain",
+] as const;
+
+/** Blocker fields of both classifiers; `null` marks a non-field blocker. */
+export const SUBSIDY_STATUS_BLOCKER_FIELDS = [
+  "reason",
+  "approved_amount",
+  "receipt_url",
+  "actual_amount",
+  "partial_purchase_confirmed",
 ] as const;
 
 export type SubsidyStatusWarning = (typeof SUBSIDY_STATUS_WARNINGS)[number];
 export type SubsidyTransitionClass = "allow" | "warn" | "consult" | "forbidden";
 export type SubsidyStatus = Database["public"]["Enums"]["subsidy_status"];
 
-/** UI hard stops mirror only the RPC's explicit PR2 lifecycle boundary. */
+export type SubsidyStatusRestriction = "consult" | "forbidden" | null;
+
+/** Link facts of one linked item that the UI hint needs (spec 4.3). */
+export type LinkedStatusContext = {
+  filingLocked: boolean;
+  hasPurchaseLinks: boolean;
+  hasGrantLinks: boolean;
+};
+
+const PRE_APPROVAL_STATUSES: readonly SubsidyStatus[] = [
+  "pending", "accounting_received", "application_in_progress", "rejected", "application_rejected",
+];
+const RECEIPT_STAGE_STATUSES: readonly SubsidyStatus[] = ["receipt_received", "receipt_submitted"];
+
+/**
+ * UI hint for a linked item, mirroring only the evidence-independent cells
+ * of the PR6 linked matrix (overlays O1, O2, O4, O5, O6 and the S row).
+ * Evidence-dependent outcomes are left to the dry-run, which is authoritative.
+ */
+export function getLinkedSubsidyStatusTargetRestriction(
+  from: SubsidyStatus,
+  to: SubsidyStatus,
+  context: LinkedStatusContext,
+): SubsidyStatusRestriction {
+  if (from === to) return null;
+  if (to === "rejected" && from !== "accounting_received") return "forbidden";
+  if (context.hasGrantLinks) return "consult";
+  if (context.filingLocked && PRE_APPROVAL_STATUSES.includes(to)) return "consult";
+  if (from === "paid" || to === "paid") return "consult";
+  if (PRE_APPROVAL_STATUSES.includes(from) && RECEIPT_STAGE_STATUSES.includes(to)) return "consult";
+  if (to === "pending" && context.hasPurchaseLinks) return "consult";
+  if (from === "receipt_submitted" && PRE_APPROVAL_STATUSES.includes(to)) return "consult";
+  return null;
+}
+
+/**
+ * UI hard stops. Legacy items mirror the PR2 lifecycle boundary. A linked
+ * item uses the linked matrix when its link facts are known; without them
+ * every linked change stays a consult hint (fail closed).
+ */
 export function getSubsidyStatusTargetRestriction(
   from: SubsidyStatus,
   to: SubsidyStatus,
   ledgerMode: "legacy_virtual" | "linked",
-): "consult" | "forbidden" | null {
+  linkedContext?: LinkedStatusContext | null,
+): SubsidyStatusRestriction {
   if (from === to) return null;
   if (to === "rejected" && from !== "accounting_received") return "forbidden";
-  if (ledgerMode === "linked") return "consult";
+  if (ledgerMode === "linked") {
+    return linkedContext ? getLinkedSubsidyStatusTargetRestriction(from, to, linkedContext) : "consult";
+  }
   if ((from === "paid" || to === "paid") && !(from === "receipt_submitted" && to === "paid")) return "consult";
   return null;
 }
+
+const nonNegativeInt = z.number().int().min(0);
+
+/** Aggregates the linked classifier returns; never transaction rows. */
+const linkedEvidenceSchema = z.object({
+  purchase_link_count: nonNegativeInt,
+  confirmed_count: nonNegativeInt,
+  confirmed_total: nonNegativeInt,
+  pending_count: nonNegativeInt,
+  invalid_count: nonNegativeInt,
+  rejected_count: nonNegativeInt,
+  requested_amount: z.number().int().nullable(),
+  approved_amount: z.number().int().nullable(),
+  partial_purchase: z.boolean(),
+  partial_acknowledgement_required: z.boolean(),
+  grant_link_count: nonNegativeInt,
+  filing_count: nonNegativeInt,
+  next_filing_no: z.number().int().positive(),
+});
+
+export type SubsidyLinkedEvidence = z.infer<typeof linkedEvidenceSchema>;
 
 const statusResultSchema = z.object({
   schema_version: z.literal(1),
@@ -49,12 +133,14 @@ const statusResultSchema = z.object({
     filing_locked_before: z.boolean(),
     filing_locked_after: z.boolean(),
     legacy_ledger_may_change: z.boolean(),
+    filing_snapshot: z.enum(["none", "created"]).optional(),
   }),
   warnings: z.array(z.enum(SUBSIDY_STATUS_WARNINGS)),
   blockers: z.array(z.object({
     code: z.string().min(1),
-    field: z.enum(["reason", "approved_amount", "receipt_url", "actual_amount"]).nullable(),
+    field: z.enum(SUBSIDY_STATUS_BLOCKER_FIELDS).nullable(),
   })),
+  linked: linkedEvidenceSchema.optional(),
 });
 
 export type SubsidyStatusResult = z.infer<typeof statusResultSchema>;
@@ -79,7 +165,12 @@ const STATUS_ERROR_MESSAGES = {
   subsidy_actual_amount_required: "実経費額を入力してから変更してください",
   subsidy_rejected_from_invalid: "却下にできるのは受付済の申請のみです",
   subsidy_transition_consult_required: "この変更には会計処理の確認が必要です。現在は実行できません",
-  linked_lifecycle_not_available: "この申請の状況変更は、購入・提出・入金処理の対応後に利用できます",
+  linked_lifecycle_not_available: "受領済への変更・受領済からの変更は、支援課からの入金処理の対応後に利用できます",
+  subsidy_purchase_confirmation_incomplete: "未承認の購入または購入内容を確認してください",
+  subsidy_purchase_partial_confirmation_required: "一部購入であることを確認してください",
+  subsidy_item_filing_locked: "支援課へ提出済みの申請内容は変更・削除できません（備考を除く）",
+  subsidy_item_linked_content_locked: "購入が紐付いている申請の会計グループ・申請額・申請者・年度は変更できません",
+  subsidy_filing_immutable: "提出記録は変更・削除できません",
   subsidy_status_rpc_required: "画面を再読み込みして、状況変更から操作してください",
   subsidy_version_managed_by_database: "申請の更新情報が不正です。再読み込みしてください",
 } as const;
@@ -103,6 +194,11 @@ const EXPECTED_SQLSTATES: Record<SubsidyStatusErrorKey, readonly string[]> = {
   subsidy_rejected_from_invalid: ["42501"],
   subsidy_transition_consult_required: ["42501"],
   linked_lifecycle_not_available: ["42501"],
+  subsidy_purchase_confirmation_incomplete: ["22023"],
+  subsidy_purchase_partial_confirmation_required: ["22023"],
+  subsidy_item_filing_locked: ["42501"],
+  subsidy_item_linked_content_locked: ["42501"],
+  subsidy_filing_immutable: ["42501"],
   subsidy_status_rpc_required: ["42501"],
   subsidy_version_managed_by_database: ["42501"],
 };
@@ -132,6 +228,13 @@ const WARNING_MESSAGES: Record<SubsidyStatusWarning, string> = {
   legacy_expense_may_disappear: "支援金に含まれる支出が表示から外れる場合があります。",
   reopen_item: "申請の状況が前の段階に戻ります。",
   transactions_preserved: "取引は変更・削除されず、そのまま残ります。",
+  linked_purchases_preserved: "紐付いている購入（経費申請）は変更・削除されず、そのまま残ります。",
+  partial_purchase: "購入合計が申請額より少ない一部購入です。",
+  filing_lock_set: "提出すると、この品目の購入内容は変更できなくなります。",
+  filing_snapshot_recorded: "提出時点の品目と購入の内容を提出記録として保存します。",
+  filing_lock_retained: "支援課へ提出済みのため、状況を戻しても購入内容は変更できないままです。",
+  linked_purchases_counted_as_group_expense: "購入は班の支出として残り、支援金の対象外になります。",
+  linked_pending_purchases_remain: "未承認の購入は、通常の経費申請として承認待ちのまま残ります。",
 };
 
 export function mapSubsidyStatusWarning(warning: SubsidyStatusWarning): string {
@@ -143,4 +246,13 @@ export function subsidyStatusBlockerMessage(code: string): string {
     return mapSubsidyStatusError(code as SubsidyStatusErrorKey);
   }
   return "状況変更の条件を満たしていません。入力内容を確認してください";
+}
+
+/** Item-write errors raised by the PR6 DB guards, for the manager item actions. */
+export function getSubsidyItemGuardMessage(error: unknown): string | null {
+  const key = getSubsidyStatusErrorKey(error);
+  if (key === "subsidy_item_filing_locked" || key === "subsidy_item_linked_content_locked") {
+    return STATUS_ERROR_MESSAGES[key];
+  }
+  return null;
 }

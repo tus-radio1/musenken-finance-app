@@ -101,6 +101,7 @@ export function ItemsEditDialog({
                 dropzoneClassName="lg:min-h-56"
               />}
               {editingItem.ledger_mode === "linked" && <p>領収書は品目ではなく経費申請に登録してください</p>}
+              {editingItem.filing_locked && <p className="rounded-md border border-warning/50 bg-warning px-3 py-2 text-sm text-warning-foreground lg:col-span-2">支援課へ提出済みのため、備考以外は変更できません。</p>}
               <div className="space-y-2">
                 <Label htmlFor="items-edit-approved-remarks">備考</Label>
                 <Textarea

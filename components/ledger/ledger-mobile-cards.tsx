@@ -10,7 +10,7 @@ import { formatStoredDate } from "@/lib/date";
 import { TransactionRowActions } from "@/components/transaction-row-actions";
 import { StatusBadge } from "@/components/status-badge";
 import { EmptyState } from "@/components/feedback/empty-state";
-import { canDecideLinkedPurchase } from "@/lib/roles/permissions";
+import { canCorrectLinkedPurchase, canDecideLinkedPurchase } from "@/lib/roles/permissions";
 import { ApprovalActions } from "@/components/approval-actions";
 import { SubsidyRowBadge } from "./subsidy-row-badge";
 import { Button } from "@/components/ui/button";
@@ -140,6 +140,7 @@ export function LedgerMobileCards({
                         transactionVersion={r.version}
                         subsidyLink={r.subsidy_link}
                         canDecideLinked={!isReadOnly && !!currentProfileId && canDecideLinkedPurchase(access, r, currentProfileId)}
+                        canCorrectLinked={!isReadOnly && canCorrectLinkedPurchase(access, r)}
                         status={r.approval_status || "pending"}
                         canApprove={canApprove}
                         isMyTransaction={isOwner}

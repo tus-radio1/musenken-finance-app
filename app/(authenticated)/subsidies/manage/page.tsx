@@ -4,7 +4,9 @@ import { LinkExistingPurchaseDialog } from "@/components/subsidy/link-existing-p
 import { SubsidyPurchaseEntry } from "@/components/subsidy/purchase-entry";
 import { readAllSubsidies, readProfilesList } from "@/lib/subsidies-data";
 import { readEligibleManagerPurchaseItems } from "@/lib/subsidy-purchase-data";
+import { readItemFilings, readLinkedItemDetails, type ItemFiling, type LinkedItemDetail } from "@/lib/subsidy-filing-data";
 import { getCurrentUser, getCurrentRoles } from "@/lib/auth/context";
+import type { AuthContext } from "@/lib/auth/types";
 import { redirect } from "next/navigation";
 import { SubsidiesManageClientPage } from "./client-page";
 import { FiscalYearSelector } from "@/components/fiscal-year-selector";
@@ -63,6 +65,7 @@ export default async function SubsidiesManagePage({
 
   const isAdmin = result.isAdmin || false;
   const isReadOnly = !isCurrentFY && !isAdmin;
+  const linked = result.error ? { details: null, filings: null } : await readLinkedData(auth, result.data ?? []);
 
   if (result.error) {
     return (
@@ -110,7 +113,28 @@ export default async function SubsidiesManagePage({
           accountingGroups={groupsResult.data || []}
           isAdmin={isAdmin}
           isReadOnly={isReadOnly}
+          linkedDetails={linked.details}
+          linkedFilings={linked.filings}
         />
     </PageShell>
   );
+}
+
+/**
+ * Purchases and filing history of the listed linked items only. Legacy rows
+ * read nothing new; a failed read becomes an error state per section.
+ */
+async function readLinkedData(
+  auth: AuthContext,
+  items: { id: string; ledger_mode: string }[],
+): Promise<{ details: Record<string, LinkedItemDetail> | null; filings: Record<string, ItemFiling[]> | null }> {
+  const ids = items.filter((item) => item.ledger_mode === "linked").map((item) => item.id);
+  if (!ids.length) return { details: {}, filings: {} };
+  const [details, filings] = await Promise.allSettled([readLinkedItemDetails(auth, ids), readItemFilings(auth, ids)]);
+  if (details.status === "rejected") console.error("[subsidies/manage] Linked purchase read failed", details.reason);
+  if (filings.status === "rejected") console.error("[subsidies/manage] Filing read failed", filings.reason);
+  return {
+    details: details.status === "fulfilled" ? details.value : null,
+    filings: filings.status === "fulfilled" ? filings.value : null,
+  };
 }

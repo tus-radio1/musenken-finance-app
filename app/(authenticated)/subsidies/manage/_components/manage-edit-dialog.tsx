@@ -46,6 +46,8 @@ type ManageEditDialogProps = {
   uploadError?: string | null;
   evidenceUploadError?: string | null;
   isAdmin: boolean;
+  /** Linked item with purchase links: group, applicant and amount stay fixed (PR6). */
+  linkedContentLocked?: boolean;
   profiles: Profile[];
   accountingGroups: AccountingGroup[];
   file: File | null;
@@ -65,6 +67,7 @@ export function ManageEditDialog({
   uploadError,
   evidenceUploadError,
   isAdmin,
+  linkedContentLocked = false,
   profiles,
   accountingGroups,
   file,
@@ -72,6 +75,18 @@ export function ManageEditDialog({
   evidenceFile,
   onEvidenceFileChange,
 }: ManageEditDialogProps) {
+  if (editingItem?.filing_locked) {
+    return (
+      <FiledItemEditDialog
+        editingItem={editingItem}
+        remarks={editForm.remarks}
+        onRemarksChange={(remarks) => onEditFormChange({ ...editForm, remarks })}
+        onClose={onClose}
+        onSubmit={onSubmit}
+        isSubmitting={isSubmitting}
+      />
+    );
+  }
   return (
     <Dialog
       open={editingItem !== null}
@@ -100,6 +115,7 @@ export function ManageEditDialog({
                   <Label htmlFor="manage-edit-applicant">申請者</Label>
                   <div className="col-span-3">
                     <Select
+                      disabled={linkedContentLocked}
                       value={editForm.applicant_id}
                       onValueChange={(val) =>
                         onEditFormChange({ ...editForm, applicant_id: val })
@@ -191,6 +207,12 @@ export function ManageEditDialog({
               </>
             )}
 
+            {linkedContentLocked && (
+              <p className="rounded-md border border-warning/50 bg-warning px-3 py-2 text-sm text-warning-foreground md:col-span-2">
+                購入が紐付いているため、申請者・会計区分・申請額は変更できません。
+              </p>
+            )}
+
             {/* 共通フィールド */}
             <div className="space-y-2">
               <Label htmlFor="manage-edit-category">カテゴリ</Label>
@@ -240,6 +262,7 @@ export function ManageEditDialog({
               <Label htmlFor="manage-edit-accounting-group">会計区分</Label>
               <div className="col-span-3">
                 <Select
+                  disabled={linkedContentLocked}
                   value={editForm.accounting_group_id}
                   onValueChange={(val) =>
                     onEditFormChange({ ...editForm, accounting_group_id: val })
@@ -278,6 +301,7 @@ export function ManageEditDialog({
                 <Input
                   id="manage-edit-requested-amount"
                   type="number"
+                  disabled={linkedContentLocked}
                   value={editForm.requested_amount}
                   onChange={(e) =>
                     onEditFormChange({
@@ -406,6 +430,63 @@ export function ManageEditDialog({
             </Button>
           </DialogFooter>
         </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** 支援課へ提出済みの申請: 備考だけを編集できる (PR6 filing freeze)。 */
+function FiledItemEditDialog({
+  editingItem,
+  remarks,
+  onRemarksChange,
+  onClose,
+  onSubmit,
+  isSubmitting,
+}: {
+  editingItem: SubsidyItem;
+  remarks: string;
+  onRemarksChange: (remarks: string) => void;
+  onClose: () => void;
+  onSubmit: () => void;
+  isSubmitting: boolean;
+}) {
+  return (
+    <Dialog open onOpenChange={(open) => !open && !isSubmitting && onClose()}>
+      <DialogContent className={`${DIALOG_WIDTH_CLASS.form} max-h-[90vh] overflow-y-auto`}>
+        <DialogHeader>
+          <DialogTitle>申請情報の編集</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3 py-3">
+          <p className="rounded-md border border-warning/50 bg-warning px-3 py-2 text-sm text-warning-foreground">
+            「{editingItem.name}」は支援課へ提出済みのため、備考以外は変更・削除できません。
+          </p>
+          <div className="space-y-2">
+            <Label htmlFor="manage-edit-remarks">備考</Label>
+            <Input
+              id="manage-edit-remarks"
+              value={remarks}
+              disabled={isSubmitting}
+              onChange={(event) => onRemarksChange(event.target.value)}
+              placeholder="備考を入力"
+            />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" className="w-full md:w-auto" onClick={onClose} disabled={isSubmitting}>
+            キャンセル
+          </Button>
+          <Button className="w-full md:w-auto" onClick={onSubmit} disabled={isSubmitting}>
+            {isSubmitting ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                保存中...
+              </>
+            ) : (
+              "保存"
+            )}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

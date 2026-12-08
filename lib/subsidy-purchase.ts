@@ -57,6 +57,44 @@ export const purchaseResultSchema = z.strictObject({
   old_receipt_url: z.string().nullable(), new_receipt_url: z.string().nullable(),
 });
 export type PurchaseResult = z.infer<typeof purchaseResultSchema>;
+/** Correction (PR6): the complete intended set; an empty array unlinks all. */
+export const correctionAllocationsSchema = z.array(purchaseAllocationSchema).min(0).max(100)
+  .refine((rows) => new Set(rows.map((r) => r.subsidy_item_id)).size === rows.length)
+  .transform((rows) => [...rows].sort((a, b) => a.subsidy_item_id.localeCompare(b.subsidy_item_id)));
+export const correctLinkedPurchaseAllocationSchema = z.strictObject({
+  ...existing, allocations: correctionAllocationsSchema,
+  reason: z.string().trim().min(1).max(1000), dry_run: z.boolean(),
+}).refine((v) => v.allocations.every((a) => v.expected_items.some((i) => i.id === a.subsidy_item_id)));
+export type CorrectLinkedPurchaseAllocationInput = z.input<typeof correctLinkedPurchaseAllocationSchema>;
+export const CORRECTION_ITEM_WARNINGS = ["item_without_confirmed_purchase", "item_now_below_requested_amount"] as const;
+const previewAllocationSchema = z.strictObject({
+  subsidy_item_id: uuid, allocated_amount: z.number().int(),
+  actual_quantity: z.number().nullable(), actual_unit_price: z.number().int().nullable(), purchase_note: z.string().nullable(),
+});
+export const correctionResultSchema = z.strictObject({
+  schema_version: z.literal(1), operation: z.literal("correct_linked_purchase_allocation"), transaction_id: uuid,
+  transaction_version: version, approval_status: z.enum(Constants.public.Enums.approval_status),
+  items: expectedPurchaseItemsSchema, noop: z.boolean(), replayed: z.boolean(),
+  old_receipt_url: z.string().nullable(), new_receipt_url: z.string().nullable(),
+  dry_run: z.boolean(), applied: z.boolean(), self_involved: z.boolean(),
+  preview: z.strictObject({
+    allocations_before: z.array(previewAllocationSchema), allocations_after: z.array(previewAllocationSchema),
+    unallocated_before: z.number().int(), unallocated_after: z.number().int(),
+    items: z.array(z.strictObject({
+      id: uuid, status: z.enum(Constants.public.Enums.subsidy_status),
+      confirmed_total_before: z.number().int(), confirmed_total_after: z.number().int(),
+      warnings: z.array(z.enum(CORRECTION_ITEM_WARNINGS)),
+    })),
+  }),
+});
+export type CorrectionResult = z.infer<typeof correctionResultSchema>;
+export type CorrectionActionResult = { success: true; data: CorrectionResult } | { error: string; errorKey?: string; uncertain?: boolean };
+export function correctionItemWarningMessage(key: typeof CORRECTION_ITEM_WARNINGS[number]): string {
+  return key === "item_without_confirmed_purchase"
+    ? "この品目の確認済みの購入がなくなります"
+    : "この品目の確認済み購入額が申請額を下回ります";
+}
+
 export type PurchaseActionResult = { success: true; data: PurchaseResult } | { error: string; errorKey?: string; uncertain?: boolean };
 export type EligiblePurchaseItem = ExpectedPurchaseItem & {
   name: string; accounting_group_id: string; requested_amount: number; approved_amount: number | null;
@@ -115,6 +153,9 @@ export const PURCHASE_ERROR_MESSAGES = {
   subsidy_purchase_partial_confirmation_required: "一部購入であることを確認してください",
   subsidy_wallet_invalid: "有効な財布を選択してください",
   subsidy_purchase_fiscal_year_invalid: "購入日に対応する会計年度を確認してください",
+  subsidy_item_filing_locked: "支援課へ提出済みの申請内容は変更・削除できません（備考を除く）",
+  subsidy_item_linked_content_locked: "購入が紐付いている申請の会計グループ・申請額・申請者・年度は変更できません",
+  subsidy_filing_immutable: "提出記録は変更・削除できません",
 } as const;
 export type PurchaseErrorKey = keyof typeof PURCHASE_ERROR_MESSAGES | "invariant" | "unknown";
 export function purchaseErrorKey(error: unknown): PurchaseErrorKey {
