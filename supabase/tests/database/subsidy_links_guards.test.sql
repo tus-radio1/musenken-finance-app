@@ -311,8 +311,9 @@ SELECT throws_ok($$UPDATE public.transactions SET date = DATE '2091-06-01' WHERE
   '42501', 'transactions: linked subsidy transaction must be changed through its RPC', 'T4: member owner cannot change date');
 SELECT throws_ok($$UPDATE public.transactions SET receipt_url = 'f9040000-0000-4000-8000-000000000001/r.jpg' WHERE id = 'f9040500-0000-4000-8000-000000000031'$$,
   '42501', 'transactions: linked subsidy transaction must be changed through its RPC', 'T4: member owner cannot change receipt_url');
-SELECT lives_ok($$UPDATE public.transactions SET description = 'purchase 31 renamed', remarks = 'note' WHERE id = 'f9040500-0000-4000-8000-000000000031'$$,
-  'T4: member owner may edit description and remarks');
+-- PR5c: description/remarks of a linked purchase now go through update_linked_purchase.
+SELECT throws_ok($$UPDATE public.transactions SET description = 'purchase 31 renamed', remarks = 'note' WHERE id = 'f9040500-0000-4000-8000-000000000031'$$,
+  '42501', 'subsidy_purchase_rpc_required', 'T4 + PR5c: member owner cannot edit description and remarks directly');
 RESET ROLE;
 
 SET LOCAL ROLE authenticated;
@@ -333,8 +334,9 @@ SELECT throws_ok($$UPDATE public.transactions SET receipt_url = 'x/r.jpg' WHERE 
   '42501', 'transactions: linked subsidy transaction must be changed through its RPC', 'T4: 会計 cannot change receipt_url');
 SELECT throws_ok($$UPDATE public.transactions SET deleted_at = now() WHERE id = 'f9040500-0000-4000-8000-000000000031'$$,
   '42501', 'transactions: linked subsidy transaction must be changed through its RPC', 'T4: 会計 cannot soft-delete');
-SELECT lives_ok($$UPDATE public.transactions SET description = 'purchase 31 by accounting', remarks = 'accounting note' WHERE id = 'f9040500-0000-4000-8000-000000000031'$$,
-  'T4: 会計 may edit description and remarks');
+-- PR5c: description/remarks of a linked purchase now go through update_linked_purchase.
+SELECT throws_ok($$UPDATE public.transactions SET description = 'purchase 31 by accounting', remarks = 'accounting note' WHERE id = 'f9040500-0000-4000-8000-000000000031'$$,
+  '42501', 'subsidy_purchase_rpc_required', 'T4 + PR5c: 会計 cannot edit description and remarks directly');
 RESET ROLE;
 
 SET LOCAL ROLE authenticated;
@@ -355,8 +357,9 @@ SELECT throws_ok($$UPDATE public.transactions SET receipt_url = 'x/r.jpg' WHERE 
   '42501', 'transactions: linked subsidy transaction must be changed through its RPC', 'T4: admin cannot change receipt_url');
 SELECT throws_ok($$UPDATE public.transactions SET deleted_at = now() WHERE id = 'f9040500-0000-4000-8000-000000000031'$$,
   '42501', 'transactions: linked subsidy transaction must be changed through its RPC', 'T4: admin cannot soft-delete');
-SELECT lives_ok($$UPDATE public.transactions SET description = 'purchase 31 by admin', remarks = 'admin note' WHERE id = 'f9040500-0000-4000-8000-000000000031'$$,
-  'T4: admin may edit description and remarks');
+-- PR5c: description/remarks of a linked purchase now go through update_linked_purchase.
+SELECT throws_ok($$UPDATE public.transactions SET description = 'purchase 31 by admin', remarks = 'admin note' WHERE id = 'f9040500-0000-4000-8000-000000000031'$$,
+  '42501', 'subsidy_purchase_rpc_required', 'T4 + PR5c: admin cannot edit description and remarks directly');
 RESET ROLE;
 
 -- ---------------------------------------------------------------------------
@@ -364,12 +367,15 @@ RESET ROLE;
 -- ---------------------------------------------------------------------------
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"f9040000-0000-4000-8000-000000000002","role":"authenticated"}', true);
-SELECT lives_ok(
+-- PR5c: linked purchase decisions go through decide_linked_purchase
+-- (covered by subsidy_purchase_rpc.test.sql); the direct path is closed.
+SELECT throws_ok(
   $$UPDATE public.transactions SET approval_status = 'approved', approved_by = auth.uid(), approved_at = now()
     WHERE id = 'f9040500-0000-4000-8000-000000000031'$$,
-  '会計 may approve another user''s linked purchase'
+  '42501', 'subsidy_purchase_rpc_required',
+  'PR5c: 会計 cannot approve another user''s linked purchase directly'
 );
-SELECT is((SELECT approval_status::text FROM public.transactions WHERE id = 'f9040500-0000-4000-8000-000000000031'), 'approved', 'linked purchase approval is persisted');
+SELECT is((SELECT approval_status::text FROM public.transactions WHERE id = 'f9040500-0000-4000-8000-000000000031'), 'pending', 'the refused direct approval leaves the purchase pending');
 SELECT throws_ok(
   $$UPDATE public.transactions SET approval_status = 'approved', approved_by = auth.uid(), approved_at = now()
     WHERE id = 'f9040500-0000-4000-8000-000000000032'$$,
@@ -404,34 +410,52 @@ SELECT throws_ok($$UPDATE public.transactions SET approval_status = 'rejected' W
   '42501', 'transactions: linked subsidy transaction is locked', 'T7: owner cannot reject a purchase on a filed item');
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"f9040000-0000-4000-8000-000000000002","role":"authenticated"}', true);
-SELECT lives_ok($$UPDATE public.transactions SET approval_status = 'refunded' WHERE id = 'f9040500-0000-4000-8000-000000000034'$$,
-  'T7: 会計 may still reimburse (approved -> refunded) a purchase on a filed item');
+-- PR5c: reimbursement is decide_linked_purchase(refund); the direct API path
+-- is closed. T7's exception itself is retained and is re-checked below
+-- through a trusted (owner) write.
+SELECT throws_ok($$UPDATE public.transactions SET approval_status = 'refunded' WHERE id = 'f9040500-0000-4000-8000-000000000034'$$,
+  '42501', 'subsidy_purchase_rpc_required', 'PR5c: 会計 cannot reimburse a purchase on a filed item directly');
 SELECT throws_ok(
   $$UPDATE public.transactions SET approval_status = 'rejected', approved_by = auth.uid(), approved_at = now()
     WHERE id = 'f9040500-0000-4000-8000-000000000035'$$,
   '42501', 'transactions: linked subsidy transaction is locked', 'T7: 会計 cannot reject a purchase on a filed item'
 );
-SELECT lives_ok($$UPDATE public.transactions SET remarks = 'filed note' WHERE id = 'f9040500-0000-4000-8000-000000000035'$$,
-  'T7: remarks stay editable on a filed item');
+-- PR5c: remarks of a linked purchase are no longer a direct write.
+SELECT throws_ok($$UPDATE public.transactions SET remarks = 'filed note' WHERE id = 'f9040500-0000-4000-8000-000000000035'$$,
+  '42501', 'subsidy_purchase_rpc_required', 'PR5c: remarks of a purchase on a filed item cannot be changed directly');
 
 SELECT throws_ok($$UPDATE public.transactions SET amount = -700 WHERE id = 'f9040500-0000-4000-8000-000000000036'$$,
   '42501', NULL, 'T6: 会計 cannot change the amount on a paid item');
-SELECT lives_ok($$UPDATE public.transactions SET approval_status = 'refunded' WHERE id = 'f9040500-0000-4000-8000-000000000036'$$,
-  'T7: 会計 may reimburse a purchase on a paid item');
+-- PR5c: reimbursement is decide_linked_purchase(refund); the direct API path
+-- is closed. T7's exception itself is retained and is re-checked below
+-- through a trusted (owner) write.
+SELECT throws_ok($$UPDATE public.transactions SET approval_status = 'refunded' WHERE id = 'f9040500-0000-4000-8000-000000000036'$$,
+  '42501', 'subsidy_purchase_rpc_required', 'PR5c: 会計 cannot reimburse a purchase on a paid item directly');
 SELECT throws_ok(
   $$UPDATE public.transactions SET approval_status = 'rejected', approved_by = auth.uid(), approved_at = now()
     WHERE id = 'f9040500-0000-4000-8000-000000000037'$$,
   '42501', 'transactions: linked subsidy transaction is locked', 'T7: 会計 cannot reject a purchase on a paid item'
 );
 
-SELECT lives_ok($$UPDATE public.transactions SET approval_status = 'refunded' WHERE id = 'f9040500-0000-4000-8000-000000000039'$$,
-  'T7: 会計 may reimburse a purchase on an item with a received grant');
+-- PR5c: reimbursement is decide_linked_purchase(refund); the direct API path
+-- is closed. T7's exception itself is retained and is re-checked below
+-- through a trusted (owner) write.
+SELECT throws_ok($$UPDATE public.transactions SET approval_status = 'refunded' WHERE id = 'f9040500-0000-4000-8000-000000000039'$$,
+  '42501', 'subsidy_purchase_rpc_required', 'PR5c: 会計 cannot reimburse a purchase on an item with a received grant directly');
 SELECT throws_ok(
   $$UPDATE public.transactions SET approval_status = 'rejected', approved_by = auth.uid(), approved_at = now()
     WHERE id = 'f9040500-0000-4000-8000-000000000040'$$,
   '42501', 'transactions: linked subsidy transaction is locked', 'T7: 会計 cannot reject a purchase on an item with a received grant'
 );
 RESET ROLE;
+-- T7 reimbursement exception, retained for trusted writers (the refund RPC
+-- runs as the owner): approved -> refunded still passes on locked items.
+SELECT lives_ok($$UPDATE public.transactions SET approval_status = 'refunded' WHERE id = 'f9040500-0000-4000-8000-000000000034'$$,
+  'T7: a trusted writer may still reimburse a purchase on a filed item');
+SELECT lives_ok($$UPDATE public.transactions SET approval_status = 'refunded' WHERE id = 'f9040500-0000-4000-8000-000000000036'$$,
+  'T7: a trusted writer may still reimburse a purchase on a paid item');
+SELECT lives_ok($$UPDATE public.transactions SET approval_status = 'refunded' WHERE id = 'f9040500-0000-4000-8000-000000000039'$$,
+  'T7: a trusted writer may still reimburse a purchase on an item with a received grant');
 SELECT throws_ok($$UPDATE public.transactions SET amount = -700 WHERE id = 'f9040500-0000-4000-8000-000000000036'$$,
   '42501', 'transactions: linked subsidy transaction is locked', 'T6: owner cannot change the amount on a paid item');
 SELECT throws_ok($$DELETE FROM public.transactions WHERE id = 'f9040500-0000-4000-8000-000000000037'$$,
