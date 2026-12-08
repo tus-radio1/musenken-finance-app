@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/status-badge";
+import { FiledBadge, isFiledLinkedItem } from "./filed-badge";
 import { Button } from "@/components/ui/button";
 import { formatStoredDate } from "@/lib/date";
 import { formatCurrency } from "@/lib/format";
@@ -100,6 +101,7 @@ export function ItemsMobileCardList({
                     {item.term}期
                   </span>
                   <StatusBadge status={item.status} domain="subsidy" />
+                  {isFiledLinkedItem(item) && <FiledBadge />}
                 </div>
                 <CollapsibleTrigger asChild>
                   <Button variant="ghost" size="sm" className="h-8 px-2">

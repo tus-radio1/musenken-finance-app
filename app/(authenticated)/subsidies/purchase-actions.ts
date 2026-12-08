@@ -3,13 +3,15 @@
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { resolveAuthWithRoles } from "@/lib/auth/context";
-import { isTier7 } from "@/lib/roles/permissions";
+import { isAdmin, isTier7 } from "@/lib/roles/permissions";
 import { removeReplacedReceipt } from "@/lib/receipt-storage";
 import type { Json, Database } from "@/lib/database.types";
 import {
   recordSubsidyPurchaseSchema, linkExistingSubsidyPurchaseSchema, updateLinkedPurchaseSchema,
   deleteLinkedPurchaseSchema, decideLinkedPurchaseSchema, purchaseResultSchema,
   purchaseErrorKey, purchaseErrorMessage, type PurchaseActionResult, type PURCHASE_OPERATIONS,
+  correctLinkedPurchaseAllocationSchema, correctionResultSchema, type CorrectionActionResult,
+  type CorrectLinkedPurchaseAllocationInput,
 } from "@/lib/subsidy-purchase";
 
 type Operation = typeof PURCHASE_OPERATIONS[number];
@@ -61,4 +63,42 @@ export async function deleteLinkedPurchase(input: z.infer<typeof deleteLinkedPur
 }
 export async function decideLinkedPurchase(input: z.infer<typeof decideLinkedPurchaseSchema>): Promise<PurchaseActionResult> {
   return executePurchase(decideLinkedPurchaseSchema, input, "decide_linked_purchase");
+}
+
+const AFFECTED_PATHS = ["/applications", "/ledger", "/budget", "/subsidies", "/subsidies/manage", "/"] as const;
+
+/** Admin-only correction of a refunded linked purchase (PR6 section 5). */
+export async function correctLinkedPurchaseAllocation(input: CorrectLinkedPurchaseAllocationInput): Promise<CorrectionActionResult> {
+  const authResult = await resolveAuthWithRoles();
+  if (!authResult.ok) return { error: authResult.error };
+  if (!isAdmin(authResult.access)) {
+    return { error: purchaseErrorMessage("subsidy_purchase_permission_denied"), errorKey: "subsidy_purchase_permission_denied" };
+  }
+  const parsed = correctLinkedPurchaseAllocationSchema.safeParse(input);
+  if (!parsed.success) return { error: purchaseErrorMessage("subsidy_invalid_input"), errorKey: "subsidy_invalid_input" };
+  const value = parsed.data;
+  try {
+    const { data, error } = await authResult.context.supabase.rpc("correct_linked_purchase_allocation", {
+      p_transaction_id: value.transaction_id, p_expected_tx_version: value.expected_tx_version,
+      p_allocations: value.allocations as Json, p_expected_items: value.expected_items as Json,
+      p_reason: value.reason, p_dry_run: value.dry_run,
+    });
+    if (error) {
+      const key = purchaseErrorKey(error);
+      if (key === "unknown") console.error("[purchase RPC] correct_linked_purchase_allocation", error);
+      return { error: purchaseErrorMessage(key), errorKey: key, uncertain: key === "unknown" && !value.dry_run };
+    }
+    const result = correctionResultSchema.safeParse(data);
+    if (!result.success || result.data.transaction_id !== value.transaction_id || result.data.dry_run !== value.dry_run) {
+      console.error("[purchase RPC] Invalid correction result", result.success ? "identity mismatch" : result.error);
+      return { error: purchaseErrorMessage("unknown"), errorKey: "unknown", uncertain: !value.dry_run };
+    }
+    if (result.data.applied && !result.data.noop) {
+      for (const path of AFFECTED_PATHS) revalidatePath(path);
+    }
+    return { success: true, data: result.data };
+  } catch (error) {
+    console.error("[purchase RPC] Correction request failed", error);
+    return { error: purchaseErrorMessage("unknown"), errorKey: "unknown", uncertain: !value.dry_run };
+  }
 }

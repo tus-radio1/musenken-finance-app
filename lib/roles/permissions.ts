@@ -379,3 +379,11 @@ export function canDeleteLinkedPurchase(access: RoleAccessContext, tx: Transacti
 export function canLinkExistingPurchase(access: RoleAccessContext): boolean {
   return isAdminOrAccounting(access);
 }
+/**
+ * Admin-only correction of a refunded linked purchase (PR6). Self-involvement
+ * is allowed (PR6 Q2 = B); the RPC flags it in the audit and the dry-run.
+ */
+export function canCorrectLinkedPurchase(access: RoleAccessContext, tx: TransactionRef): boolean {
+  return isAdmin(access) && tx.transaction_kind !== "transfer" && tx.approval_status === "refunded"
+    && tx.subsidy_link?.role === "purchase";
+}

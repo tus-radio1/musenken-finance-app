@@ -21,6 +21,18 @@ async function isReceiptStillReferenced(admin: AdminClient, path: string): Promi
       if (data.length < PAGE_SIZE) break;
     }
   }
+  // Filing snapshots keep the receipts that were submitted (PR6). Paths are
+  // stored in receipt_reference_name form; any read error keeps the file.
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const { data, error } = await admin.from("subsidy_item_filings")
+      .select("id, receipt_paths").order("id").range(offset, offset + PAGE_SIZE - 1);
+    if (error || !data) {
+      console.error("[receipt cleanup] Filing check failed:", error);
+      return true;
+    }
+    if (data.some((row) => Array.isArray(row.receipt_paths) && row.receipt_paths.some((stored) => receiptObjectName(stored) === path))) return true;
+    if (data.length < PAGE_SIZE) break;
+  }
   // Hard-deleted rows are absent above. Preserve their evidence even if the
   // caller knows an old path. UPDATE audit references alone allow replacement.
   for (let offset = 0; ; offset += PAGE_SIZE) {

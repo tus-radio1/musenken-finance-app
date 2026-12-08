@@ -43,12 +43,15 @@ import {
 } from "@/components/ui/select";
 
 import { LinkedDecisionDialog } from "@/components/transaction/linked-decision-dialog";
+import { CorrectAllocationDialog } from "@/components/subsidy/correct-allocation-dialog";
 import type { TransactionSubsidyLink } from "@/lib/ledger";
 
 type Props = {
   transactionVersion?: number;
   subsidyLink?: TransactionSubsidyLink | null;
   canDecideLinked?: boolean;
+  /** Admin correction of a refunded linked purchase (PR6). */
+  canCorrectLinked?: boolean;
   transactionId: string;
   status: string;
   canApprove: boolean;
@@ -63,12 +66,11 @@ type Props = {
 
 export function ApprovalActions({
   transactionId,
-  transactionVersion, subsidyLink, canDecideLinked,
+  transactionVersion, subsidyLink, canDecideLinked, canCorrectLinked,
   status,
   canApprove,
   isMyTransaction,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  amount: _amount,
+  amount,
   currentFinancialAccountId,
   currentFinancialAccountName,
   walletAccounts = [],
@@ -134,6 +136,12 @@ export function ApprovalActions({
   };
 
   if (subsidyLink?.role === "purchase") {
+    if (status === "refunded" && canCorrectLinked && transactionVersion && amount !== undefined) {
+      return <div className="flex flex-wrap items-center gap-1">
+        <StatusBadge status={status} />
+        <CorrectAllocationDialog transactionId={transactionId} version={transactionVersion} receiptAmount={Math.abs(amount)} link={subsidyLink} />
+      </div>;
+    }
     if (isMyTransaction || !canDecideLinked || !transactionVersion || !["pending", "approved"].includes(status)) return <StatusBadge status={status} />;
     return <LinkedDecisionDialog transactionId={transactionId} version={transactionVersion} status={status} link={subsidyLink} currentFinancialAccountId={currentFinancialAccountId} walletAccounts={walletAccounts} walletLoadError={walletLoadError} />;
   }

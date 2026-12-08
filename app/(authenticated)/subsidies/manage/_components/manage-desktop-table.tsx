@@ -5,7 +5,7 @@
  * 申請一覧をテーブル形式で表示し、ステータス変更・詳細展開・編集を行う。
  */
 
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { Receipt, FileText, ChevronDown, ArrowUpDown } from "lucide-react";
 import {
   Select,
@@ -23,7 +23,7 @@ import {
 } from "@/lib/constants/subsidy";
 import { getReceiptViewUrl } from "@/lib/receipt-url";
 import { getStatusOptions } from "@/lib/status-display";
-import { getSubsidyStatusTargetRestriction } from "@/lib/subsidy-status";
+import { getSubsidyStatusTargetRestriction, type LinkedStatusContext } from "@/lib/subsidy-status";
 import { EmptyState } from "@/components/feedback/empty-state";
 import type { SubsidyItem, SortKey, SortOrder } from "./types";
 
@@ -37,7 +37,14 @@ type ManageDesktopTableProps = {
   sortKey: SortKey;
   sortOrder: SortOrder;
   isReadOnly: boolean;
+  getLinkedContext: (item: SubsidyItem) => LinkedStatusContext | null;
+  renderLinkedDetail: (item: SubsidyItem) => ReactNode;
 };
+
+/** 支援課へ提出済みでロックされた申請 (PR6)。 */
+export function FilingLockBadge() {
+  return <span className="inline-block rounded border border-warning/50 bg-warning px-1.5 text-[11px] text-warning-foreground">提出済（ロック）</span>;
+}
 
 export function ManageDesktopTable({
   filteredItems,
@@ -49,6 +56,8 @@ export function ManageDesktopTable({
   sortKey,
   sortOrder,
   isReadOnly,
+  getLinkedContext,
+  renderLinkedDetail,
 }: ManageDesktopTableProps) {
   return (
     <div className="border rounded-lg overflow-x-auto bg-card hidden xl:block">
@@ -161,16 +170,17 @@ export function ManageDesktopTable({
                       </SelectTrigger>
                       <SelectContent>
                         {getStatusOptions("subsidy").map(({ value, label }) => {
-                          const restriction = getSubsidyStatusTargetRestriction(item.status, value as SubsidyItem["status"], item.ledger_mode);
+                          const restriction = getSubsidyStatusTargetRestriction(item.status, value as SubsidyItem["status"], item.ledger_mode, getLinkedContext(item));
                           return <SelectItem key={value} value={value} disabled={isReadOnly || restriction !== null}>
                             {label}{restriction === "consult" ? "（会計確認）" : restriction === "forbidden" ? "（変更不可）" : ""}
                           </SelectItem>;
                         })}
                       </SelectContent>
                     </Select>
-                    {item.ledger_mode === "linked" && <p className="max-w-[150px] text-[10px] text-muted-foreground">購入連携のある申請は、PR2では状況変更できません。</p>}
-                    {item.status === "paid" && <p className="max-w-[150px] text-[10px] text-muted-foreground">受領済からの変更は、会計処理の確認が必要です。</p>}
-                    {item.status !== "receipt_submitted" && item.status !== "paid" && <p className="max-w-[150px] text-[10px] text-muted-foreground">受領済にできるのは領収書提出済からのみです。</p>}
+                    {item.filing_locked && <FilingLockBadge />}
+                    {item.ledger_mode === "linked" && <p className="max-w-[150px] text-[10px] text-muted-foreground">受領済への変更は、入金処理の対応後に利用できます。</p>}
+                    {item.ledger_mode !== "linked" && item.status === "paid" && <p className="max-w-[150px] text-[10px] text-muted-foreground">受領済からの変更は、会計処理の確認が必要です。</p>}
+                    {item.ledger_mode !== "linked" && item.status !== "receipt_submitted" && item.status !== "paid" && <p className="max-w-[150px] text-[10px] text-muted-foreground">受領済にできるのは領収書提出済からのみです。</p>}
                   </div>
                 </td>
 
@@ -225,6 +235,8 @@ export function ManageDesktopTable({
                     variant="ghost"
                     size="sm"
                     className="h-8 px-2"
+                    aria-label={`詳細（${item.name}）`}
+                    aria-expanded={openDetailRows.has(item.id)}
                     onClick={() => onToggleDetailRow(item.id)}
                   >
                     <ChevronDown
@@ -280,6 +292,7 @@ export function ManageDesktopTable({
                         <span className="font-medium text-muted-foreground">備考: </span>
                         <span className="whitespace-pre-wrap break-words">{item.remarks || "-"}</span>
                       </div>
+                      {item.ledger_mode === "linked" && <div className="col-span-3 border-t pt-2">{renderLinkedDetail(item)}</div>}
                     </div>
                   </td>
                 </tr>

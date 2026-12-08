@@ -95,6 +95,14 @@ export function auditValueText(value: Json | undefined): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+/** PR6 linked status metadata: filing record and partial acknowledgement. */
+function linkedStatusDetails(rpc: Record<string, Json | undefined>): string {
+  const details: string[] = [];
+  if (typeof rpc.filing_no === "number") details.push(`提出記録 第${rpc.filing_no}回`);
+  if (rpc.partial_purchase_confirmed === true) details.push("一部購入を確認");
+  return details.map((detail) => ` / ${detail}`).join("");
+}
+
 export function auditRecordSummary(table: string, oldData: Json, newData: Json, recordId: string): string {
   const after = asRecord(newData);
   if (
@@ -116,7 +124,8 @@ export function auditRecordSummary(table: string, oldData: Json, newData: Json, 
         : "状況変更";
       const classLabel = rpc.transition_class === "warn" ? "確認付き" : rpc.transition_class === "allow" ? "通常" : "要確認";
       const reason = typeof rpc.reason === "string" && rpc.reason ? ` / 理由: ${rpc.reason}` : "";
-      return `${typeof data.name === "string" && data.name ? data.name : "支援金"} / ${transition} / ${classLabel}${reason}`;
+      const linked = rpc.ledger_mode === "linked" ? linkedStatusDetails(rpc) : "";
+      return `${typeof data.name === "string" && data.name ? data.name : "支援金"} / ${transition} / ${classLabel}${linked}${reason}`;
     }
   }
   if (table === "transactions" && after._rpc && typeof after._rpc === "object" && !Array.isArray(after._rpc)) {
@@ -124,6 +133,7 @@ export function auditRecordSummary(table: string, oldData: Json, newData: Json, 
     const labels: Record<string, string> = {
       record_subsidy_purchase: "支援金の購入登録", link_existing_subsidy_purchase: "既存経費の紐付け",
       update_linked_purchase: "購入内容の変更", delete_linked_purchase: "購入の削除", decide_linked_purchase: "購入の承認・却下・返金",
+      correct_linked_purchase_allocation: "返金済み購入の紐付け訂正（管理者）",
     };
     const operation = typeof rpc.name === "string" ? labels[rpc.name] : undefined;
     if (operation) {
@@ -133,6 +143,7 @@ export function auditRecordSummary(table: string, oldData: Json, newData: Json, 
       if (rpc.reapproval_required === true || rpc.approval_reset === true) details.push("受付中へ戻し、再承認が必要");
       if (JSON.stringify(asRecord(oldData).allocations) !== JSON.stringify(after.allocations)) details.push("購入内訳の変更");
       if (Array.isArray(rpc.receipt_confirmations) && rpc.receipt_confirmations.length) details.push("領収書の同時確認");
+      if (rpc.self_involved === true) details.push("本人が関係する訂正");
       return details.join(" / ");
     }
   }

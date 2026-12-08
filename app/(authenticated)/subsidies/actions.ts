@@ -32,6 +32,7 @@ import {
   deleteSubsidyItemSchema,
   validateInput,
 } from "@/lib/validations";
+import { getSubsidyItemGuardMessage } from "@/lib/subsidy-status";
 
 const SUBSIDY_STALE_ERROR =
   "申請の状態が変更されたため削除できませんでした。再読み込みしてください";
@@ -263,6 +264,8 @@ export async function updateMySubsidyItem(
     if (updateError.code === "P0002") {
       return { error: "申請の状態が変更されたため更新できませんでした。再読み込みしてください" };
     }
+    const guardMessage = getSubsidyItemGuardMessage(updateError);
+    if (guardMessage) return { error: guardMessage };
     if (updateError.code === "42501") {
       return {
         error: updateError.message.includes("owner")
