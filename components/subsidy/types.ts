@@ -3,6 +3,9 @@
  */
 
 export type SubsidyItem = {
+  ledger_mode?: string;
+  version?: number;
+  filing_locked?: boolean;
   id: string;
   category: string;
   term: number;

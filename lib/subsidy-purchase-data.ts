@@ -1,0 +1,39 @@
+import "server-only";
+import type { AuthContext } from "@/lib/auth/types";
+import type { EligiblePurchaseItem } from "@/lib/subsidy-purchase";
+import { summarizeTransactionSubsidyLinks } from "@/lib/ledger-subsidy";
+
+async function readEligibleItems(auth: AuthContext, managerContext: boolean): Promise<EligiblePurchaseItem[]> {
+  let query = auth.supabase.from("subsidy_items")
+    .select("id, name, status, version, accounting_group_id, requested_amount, approved_amount")
+    .eq("ledger_mode", "linked").eq("status", "approved")
+    .eq("filing_locked", false).is("deleted_at", null);
+  if (!managerContext) query = query.eq("applicant_id", auth.profileId);
+  const { data, error } = await query;
+  if (error) throw new Error("支援金品目の取得に失敗しました");
+  return (data ?? []).filter((i): i is typeof i & { accounting_group_id: string } => i.accounting_group_id !== null);
+}
+
+/** Applicant entry point: only the actor's own approved linked items. */
+export async function readEligiblePurchaseItems(auth: AuthContext): Promise<EligiblePurchaseItem[]> {
+  return readEligibleItems(auth, false);
+}
+
+/** Manager entry point: RLS-readable approved linked items across applicants. */
+export async function readEligibleManagerPurchaseItems(auth: AuthContext): Promise<EligiblePurchaseItem[]> {
+  return readEligibleItems(auth, true);
+}
+
+/** Page all links for these readable transactions; hidden item embeds remain null. */
+export async function readPurchaseLinks(auth: AuthContext, transactionIds: string[]) {
+  if (!transactionIds.length) return summarizeTransactionSubsidyLinks([]);
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await auth.supabase.from("subsidy_item_links")
+      .select("id, transaction_id, role, subsidy_item_id, allocated_amount, actual_quantity, actual_unit_price, purchase_note, subsidy_items(name, status, version, requested_amount)")
+      .in("transaction_id", transactionIds).order("id").range(from, from + 999);
+    if (error) throw new Error("購入内訳の取得に失敗しました。再読み込みしてください");
+    rows.push(...data ?? []);
+    if ((data?.length ?? 0) < 1000) return summarizeTransactionSubsidyLinks(rows);
+  }
+}

@@ -42,7 +42,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+import { LinkedDecisionDialog } from "@/components/transaction/linked-decision-dialog";
+import type { TransactionSubsidyLink } from "@/lib/ledger";
+
 type Props = {
+  transactionVersion?: number;
+  subsidyLink?: TransactionSubsidyLink | null;
+  canDecideLinked?: boolean;
   transactionId: string;
   status: string;
   canApprove: boolean;
@@ -57,6 +63,7 @@ type Props = {
 
 export function ApprovalActions({
   transactionId,
+  transactionVersion, subsidyLink, canDecideLinked,
   status,
   canApprove,
   isMyTransaction,
@@ -125,6 +132,11 @@ export function ApprovalActions({
       setLoading(false);
     }
   };
+
+  if (subsidyLink?.role === "purchase") {
+    if (isMyTransaction || !canDecideLinked || !transactionVersion || !["pending", "approved"].includes(status)) return <StatusBadge status={status} />;
+    return <LinkedDecisionDialog transactionId={transactionId} version={transactionVersion} status={status} link={subsidyLink} currentFinancialAccountId={currentFinancialAccountId} walletAccounts={walletAccounts} walletLoadError={walletLoadError} />;
+  }
 
   if (status !== "pending" || !canApprove || isMyTransaction) {
     return <StatusBadge status={status} />;

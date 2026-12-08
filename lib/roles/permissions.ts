@@ -24,6 +24,7 @@ export type TransactionRef = {
   approval_status: string | null;
   accounting_group_type?: string | null;
   transaction_kind?: string | null;
+  subsidy_link?: { role: string } | null;
 };
 
 const PENDING = "pending";
@@ -349,17 +350,32 @@ export function getTransactionRowPermissions(
   }
   const actorId = context.actorId;
   return {
-    canEdit: canEditTransaction(access, tx, actorId),
-    canDelete: isAdminOrAccounting(access),
+    canEdit: tx.subsidy_link?.role === "purchase" ? canEditLinkedPurchase(access, tx, actorId) : canEditTransaction(access, tx, actorId),
+    canDelete: isAdminOrAccounting(access) && (tx.subsidy_link?.role !== "purchase" || canDeleteLinkedPurchase(access, tx, actorId)),
     canApprove: canApproveTransaction(
       access,
       tx,
       actorId,
       context.isCurrentFiscalYear,
     ),
-    canChangeApprovalStatus: canSetApprovalFieldsDirectly(access, {
+    canChangeApprovalStatus: tx.subsidy_link?.role !== "purchase" && canSetApprovalFieldsDirectly(access, {
       isOwnRow: tx.created_by === actorId,
       isCurrentFiscalYear: context.isCurrentFiscalYear,
     }),
   };
+}
+
+/** Linked decisions never permit administrative self-approval. SQL rechecks FY/state. */
+export function canDecideLinkedPurchase(access: RoleAccessContext, tx: TransactionRef, actorId: string): boolean {
+  return isAdminOrAccounting(access) && tx.created_by !== actorId &&
+    tx.transaction_kind !== "transfer" && ["pending", "approved"].includes(tx.approval_status ?? "");
+}
+export function canEditLinkedPurchase(access: RoleAccessContext, tx: TransactionRef, actorId: string): boolean {
+  return !["refunded", "rejected", "received"].includes(tx.approval_status ?? "") && canEditTransaction(access, tx, actorId);
+}
+export function canDeleteLinkedPurchase(access: RoleAccessContext, tx: TransactionRef, actorId: string): boolean {
+  return tx.approval_status !== "refunded" && canDeleteTransaction(access, tx, actorId);
+}
+export function canLinkExistingPurchase(access: RoleAccessContext): boolean {
+  return isAdminOrAccounting(access);
 }

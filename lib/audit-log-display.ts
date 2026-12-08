@@ -119,6 +119,23 @@ export function auditRecordSummary(table: string, oldData: Json, newData: Json, 
       return `${typeof data.name === "string" && data.name ? data.name : "支援金"} / ${transition} / ${classLabel}${reason}`;
     }
   }
+  if (table === "transactions" && after._rpc && typeof after._rpc === "object" && !Array.isArray(after._rpc)) {
+    const rpc = after._rpc;
+    const labels: Record<string, string> = {
+      record_subsidy_purchase: "支援金の購入登録", link_existing_subsidy_purchase: "既存経費の紐付け",
+      update_linked_purchase: "購入内容の変更", delete_linked_purchase: "購入の削除", decide_linked_purchase: "購入の承認・却下・返金",
+    };
+    const operation = typeof rpc.name === "string" ? labels[rpc.name] : undefined;
+    if (operation) {
+      const details = [operation];
+      if (typeof rpc.reason === "string" && rpc.reason) details.push(`理由: ${rpc.reason}`);
+      if (typeof rpc.decision === "string") details.push(rpc.decision === "approve" ? "承認" : rpc.decision === "reject" ? "却下" : "返金済み");
+      if (rpc.reapproval_required === true || rpc.approval_reset === true) details.push("受付中へ戻し、再承認が必要");
+      if (JSON.stringify(asRecord(oldData).allocations) !== JSON.stringify(after.allocations)) details.push("購入内訳の変更");
+      if (Array.isArray(rpc.receipt_confirmations) && rpc.receipt_confirmations.length) details.push("領収書の同時確認");
+      return details.join(" / ");
+    }
+  }
   if (table === "transactions") {
     return [data.date, data.description, typeof data.amount === "number" ? formatCurrency(data.amount) : undefined]
       .filter((value) => value !== undefined && value !== null && value !== "").join(" / ") || recordId;

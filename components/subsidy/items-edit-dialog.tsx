@@ -90,7 +90,7 @@ export function ItemsEditDialog({
           {editingItem?.status === "approved" ? (
             /* Approved status: receipt and remarks only. */
             <div className="grid gap-4 px-1 lg:col-span-2 lg:grid-cols-2">
-              <FileDropzone
+              {editingItem.ledger_mode !== "linked" && <FileDropzone
                 label="領収書画像"
                 file={file}
                 onFileChange={onFileChange}
@@ -99,7 +99,8 @@ export function ItemsEditDialog({
                 error={uploadError}
                 className="flex flex-col"
                 dropzoneClassName="lg:min-h-56"
-              />
+              />}
+              {editingItem.ledger_mode === "linked" && <p>領収書は品目ではなく経費申請に登録してください</p>}
               <div className="space-y-2">
                 <Label htmlFor="items-edit-approved-remarks">備考</Label>
                 <Textarea

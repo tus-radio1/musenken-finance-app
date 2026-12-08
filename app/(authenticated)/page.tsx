@@ -63,6 +63,7 @@ export default async function Home() {
   let myTxQuery = supabase
     .from("transactions")
     .select("id, date, description, amount, approval_status, created_at")
+    .is("deleted_at", null)
     .order("created_at", { ascending: false });
 
   if (profileId) myTxQuery = myTxQuery.eq("created_by", profileId);
