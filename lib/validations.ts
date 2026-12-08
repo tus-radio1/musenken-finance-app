@@ -114,6 +114,8 @@ export const updateSubsidyStatusSchema = z.object({
   to: z.enum(Constants.public.Enums.subsidy_status),
   reason: z.string().max(1000).optional(),
   approvedAmount: z.number().int().min(0).max(2_147_483_647).optional(),
+  // Linked receipt-stage targets only; the RPC rejects it anywhere else.
+  partialPurchaseConfirmed: z.boolean().optional(),
   dryRun: z.boolean(),
 });
 

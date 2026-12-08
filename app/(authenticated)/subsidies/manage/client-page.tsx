@@ -24,6 +24,9 @@ import type { SubsidyItem, SortKey, SortOrder, EditFormState } from "./_componen
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
 import { SubsidyStatusGuide } from "@/components/subsidy/subsidy-status-guide";
 import { StatusChangeDialog, type StatusChangeTarget } from "./_components/status-change-dialog";
+import { LinkedItemDetail } from "./_components/linked-item-detail";
+import type { ItemFiling, LinkedItemDetail as LinkedItemDetailData } from "@/lib/subsidy-filing-data";
+import type { LinkedStatusContext } from "@/lib/subsidy-status";
 
 export function SubsidiesManageClientPage({
   initialData,
@@ -31,12 +34,17 @@ export function SubsidiesManageClientPage({
   accountingGroups = [],
   isAdmin = false,
   isReadOnly = false,
+  linkedDetails = {},
+  linkedFilings = {},
 }: {
   initialData: SubsidyItem[];
   profiles: { id: string; name: string }[];
   accountingGroups?: { id: string; name: string }[];
   isAdmin?: boolean;
   isReadOnly?: boolean;
+  /** Linked items only; null when the read failed. */
+  linkedDetails?: Record<string, LinkedItemDetailData> | null;
+  linkedFilings?: Record<string, ItemFiling[]> | null;
 }) {
   const ACCOUNTING_USER_ID =
     process.env.NEXT_PUBLIC_ACCOUNTING_SYSTEM_USER_ID ??
@@ -171,6 +179,29 @@ export function SubsidiesManageClientPage({
     sortOrder,
   ]);
 
+  // --- 購入連携 (PR6) ---
+  // Unknown link facts leave every linked target as a consult hint (fail closed).
+  const getLinkedContext = (item: SubsidyItem): LinkedStatusContext | null => {
+    if (item.ledger_mode !== "linked") return null;
+    const detail = linkedDetails?.[item.id];
+    if (!detail) return null;
+    return {
+      filingLocked: item.filing_locked,
+      hasPurchaseLinks: detail.purchaseLinkCount > 0,
+      hasGrantLinks: detail.grantLinkCount > 0,
+    };
+  };
+  const hasPurchaseLinks = (item: SubsidyItem): boolean =>
+    item.ledger_mode === "linked" && (linkedDetails?.[item.id]?.purchaseLinkCount ?? 1) > 0;
+  const renderLinkedDetail = (item: SubsidyItem) => item.ledger_mode !== "linked" ? null : (
+    <LinkedItemDetail
+      itemName={item.name}
+      detail={linkedDetails?.[item.id] ?? null}
+      filings={linkedFilings ? linkedFilings[item.id] ?? [] : null}
+      canCorrect={isAdmin && !isReadOnly}
+    />
+  );
+
   // --- ステータス変更 ---
   const handleStatusChange = (id: string, newStatus: SubsidyItem["status"]) => {
     const item = items.find((currentItem) => currentItem.id === id);
@@ -237,7 +268,8 @@ export function SubsidiesManageClientPage({
       uploadedEvidenceUrl = uploaded.filePath;
     }
 
-    const result = await updateSubsidyItem(editingItem.id, {
+    // A filed item accepts only 備考 (PR6 filing freeze).
+    const result = editingItem.filing_locked ? await updateSubsidyItem(editingItem.id, { remarks: editForm.remarks }) : await updateSubsidyItem(editingItem.id, {
       category: editForm.category,
       term: parseInt(editForm.term, 10),
       accounting_group_id: editForm.accounting_group_id || undefined,
@@ -262,6 +294,12 @@ export function SubsidiesManageClientPage({
 
     if (result.error) {
       toast.error(result.error);
+    } else if (editingItem.filing_locked) {
+      toast.success("申請情報を更新しました");
+      setItems((prev) => prev.map((i) => i.id === editingItem.id
+        ? { ...i, version: result.version ?? i.version, remarks: editForm.remarks }
+        : i));
+      setEditingItem(null);
     } else {
       toast.success("申請情報を更新しました");
       const updatedProfile = augmentedProfiles.find(
@@ -384,6 +422,8 @@ export function SubsidiesManageClientPage({
       <div className="xl:hidden space-y-3">
         <ManageMobileCardList
           filteredItems={filteredItems}
+          getLinkedContext={getLinkedContext}
+          renderLinkedDetail={renderLinkedDetail}
           openCards={openCards}
           onToggleCard={toggleCard}
           onStatusChange={handleStatusChange}
@@ -395,6 +435,8 @@ export function SubsidiesManageClientPage({
       {/* デスクトップテーブル (xl以上) */}
       <ManageDesktopTable
         filteredItems={filteredItems}
+        getLinkedContext={getLinkedContext}
+        renderLinkedDetail={renderLinkedDetail}
         openDetailRows={openDetailRows}
         onToggleDetailRow={toggleDetailRow}
         onStatusChange={handleStatusChange}
@@ -417,6 +459,7 @@ export function SubsidiesManageClientPage({
         uploadError={uploadError}
         evidenceUploadError={evidenceUploadError}
         isAdmin={isAdmin}
+        linkedContentLocked={editingItem ? hasPurchaseLinks(editingItem) : false}
         profiles={augmentedProfiles}
         accountingGroups={accountingGroups}
         file={file}
