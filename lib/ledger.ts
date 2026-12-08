@@ -21,11 +21,15 @@ export type SubsidyLedgerMode = "legacy_virtual" | "linked";
 /** Subsidy items linked to one real transaction (Issue #90). */
 export type TransactionSubsidyLink = {
   role: "purchase" | "grant";
-  items: { id: string; name: string | null; status: string | null }[];
+  items: { id: string; name: string | null; status: string | null; version?: number;
+    requested_amount?: number; allocated_amount?: number; confirmed_allocation_total?: string;
+    actual_quantity?: number | null; actual_unit_price?: number | null; purchase_note?: string | null }[];
 };
 
 export type TransactionRow = {
   id: string;
+  version?: number;
+  approved_at?: string | null;
   date: string | null;
   amount: number;
   description: string | null;
@@ -56,6 +60,8 @@ export type TransactionRow = {
 export type LedgerTransaction = {
   accounting_group_type?: string | null;
   id: string;
+  version?: number;
+  approved_at?: string | null;
   date: string | null;
   created_by: string | null;
   created_by_name?: string | null;

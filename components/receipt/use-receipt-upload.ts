@@ -10,6 +10,7 @@ export function useReceiptUpload() {
   return {
     ...state,
     setFile: controller.setFile,
+    retain: controller.retain,
     upload: controller.upload,
     withSubmission: controller.withSubmission,
     isUploading: state.status === "preparing" || state.status === "uploading",

@@ -44,6 +44,7 @@ export function createReceiptUploadController() {
   };
 
   return {
+    retain: (path: string): void => { pendingPaths.delete(path); },
     // Keep cleanup behind the save request: closing a dialog must not delete
     // an upload that an in-flight create/update is about to reference.
     withSubmission: async <T>(save: () => Promise<T>): Promise<T> => {

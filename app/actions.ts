@@ -1,5 +1,7 @@
 "use server";
 
+import { purchaseErrorMessage } from "@/lib/subsidy-purchase";
+
 /**
  * 取引関連の Server Actions。
  *
@@ -467,6 +469,14 @@ export async function updateTransactionStatus(
     return { error: "対象のデータが見つかりません" };
   }
 
+  const links = await auth.supabase.from("subsidy_item_links").select("id")
+    .eq("transaction_id", transactionId).eq("role", "purchase").limit(1);
+  if (links.error) {
+    console.error("[updateTransactionStatus] Purchase links read failed", links.error);
+    return { error: "購入情報の取得に失敗しました。再読み込みしてください" };
+  }
+  if (links.data?.length) return { error: purchaseErrorMessage("subsidy_purchase_rpc_required") };
+
   // 承認者は管理者と会計のみ。自分の申請は誰も承認できない（管理者を含む）。
   // 過年度の取引は管理者のみ。
   const isCurrentYear = isAdmin(access)
@@ -587,6 +597,14 @@ export async function updateTransaction(
     console.error("[updateTransaction] Fetch error:", txFetchError);
     return { error: "対象のデータが見つかりません" };
   }
+
+  const links = await auth.supabase.from("subsidy_item_links").select("id")
+    .eq("transaction_id", id).eq("role", "purchase").limit(1);
+  if (links.error) {
+    console.error("[updateTransaction] Purchase links read failed", links.error);
+    return { error: "購入情報の取得に失敗しました。再読み込みしてください" };
+  }
+  if (links.data?.length) return { error: purchaseErrorMessage("subsidy_purchase_rpc_required") };
 
   const requestedWalletId = values.financial_account_id || undefined;
   const walletChanged =
@@ -891,6 +909,14 @@ export async function deleteTransaction(id: string) {
     console.error("[deleteTransaction] Fetch error:", txFetchError);
     return { error: "対象のデータが見つかりません" };
   }
+
+  const links = await auth.supabase.from("subsidy_item_links").select("id")
+    .eq("transaction_id", id).eq("role", "purchase").limit(1);
+  if (links.error) {
+    console.error("[deleteTransaction] Purchase links read failed", links.error);
+    return { error: "購入情報の取得に失敗しました。再読み込みしてください" };
+  }
+  if (links.data?.length) return { error: purchaseErrorMessage("subsidy_purchase_rpc_required") };
 
   const clubWrite = await checkExistingClubWrite(
     auth.supabase,

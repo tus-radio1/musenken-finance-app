@@ -140,6 +140,11 @@ describe("subsidy links in the shared ledger reader (Issue #90 PR4)", () => {
       if (call.table === "accounting_groups") return groupRow;
       if (call.table === "transactions") return { data: [purchaseTx, plainTx] };
       if (call.table === "subsidy_item_links") {
+        if (call.filters.some((filter) => filter.method === "is" && filter.args[0] === "transactions.deleted_at")) {
+          return { data: [
+            { subsidy_item_id: "x", allocated_amount: 12000, transactions: { approval_status: "approved", approved_by: "accountant", approved_at: "2026-10-08T00:00:00Z" } },
+          ] };
+        }
         return {
           data: [
             { transaction_id: "tx-purchase", role: "purchase", subsidy_item_id: "y", subsidy_items: { name: "Y", status: "approved" } },
@@ -159,12 +164,37 @@ describe("subsidy links in the shared ledger reader (Issue #90 PR4)", () => {
     expect(purchase?.subsidy_link).toEqual({
       role: "purchase",
       items: [
-        { id: "x", name: "X", status: "approved" },
-        { id: "y", name: "Y", status: "approved" },
+        { id: "x", name: "X", status: "approved", confirmed_allocation_total: "12000" },
+        { id: "y", name: "Y", status: "approved", confirmed_allocation_total: "0" },
       ],
     });
     expect(result.data?.filter((row) => row.id === "tx-purchase")).toHaveLength(1);
     expect(result.data?.find((row) => row.id === "tx-plain")).not.toHaveProperty("subsidy_link");
+  });
+
+  it("adds the pending transaction's allocation to prior confirmed item purchases", async () => {
+    const { client } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return groupRow;
+      if (call.table === "transactions") return { data: [{ ...purchaseTx, approval_status: "pending" }] };
+      if (call.table === "subsidy_item_links" && call.filters.some(
+        (filter) => filter.method === "is" && filter.args[0] === "transactions.deleted_at",
+      )) {
+        return { data: [{
+          subsidy_item_id: "item-a", allocated_amount: 5000,
+          transactions: { approval_status: "approved", approved_by: "accountant", approved_at: "2026-10-08T00:00:00Z" },
+        }] };
+      }
+      if (call.table === "subsidy_item_links") return { data: [{
+        transaction_id: "tx-purchase", role: "purchase", subsidy_item_id: "item-a", allocated_amount: 3000,
+        subsidy_items: { name: "Mic", status: "approved" },
+      }] };
+      return { data: [] };
+    });
+
+    const result = await readLedgerTransactions({ supabase: client } as unknown as AuthContext, access, params, lookups);
+
+    expect(result.data?.find((row) => row.id === "tx-purchase")?.subsidy_link?.items[0])
+      .toMatchObject({ id: "item-a", confirmed_allocation_total: "8000" });
   });
 
   it("omits the fiscal-year link filter when no fiscal year is requested", async () => {
@@ -195,6 +225,9 @@ describe("subsidy links in the shared ledger reader (Issue #90 PR4)", () => {
       if (call.table === "accounting_groups") return groupRow;
       if (call.table === "transactions") return { data: [grantTx] };
       if (call.table === "subsidy_item_links") {
+        if (call.filters.some((filter) => filter.method === "is" && filter.args[0] === "transactions.deleted_at")) {
+          return { data: [] };
+        }
         const range = call.filters.find((filter) => filter.method === "range")?.args;
         if (range?.[0] === 0) return { data: fullPage };
         return {
@@ -206,7 +239,8 @@ describe("subsidy links in the shared ledger reader (Issue #90 PR4)", () => {
 
     const result = await readLedgerTransactions({ supabase: client } as unknown as AuthContext, access, params, lookups);
 
-    const linkCalls = calls.filter((call) => call.table === "subsidy_item_links");
+    const linkCalls = calls.filter((call) => call.table === "subsidy_item_links"
+      && !call.filters.some((filter) => filter.method === "is" && filter.args[0] === "transactions.deleted_at"));
     expect(linkCalls.map((call) => call.filters.find((filter) => filter.method === "range")?.args)).toEqual([
       [0, 999], [1000, 1999],
     ]);

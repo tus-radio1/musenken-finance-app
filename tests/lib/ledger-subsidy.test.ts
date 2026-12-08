@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  summarizeConfirmedPurchaseAllocations,
   summarizeTransactionSubsidyLinks,
+  type ConfirmedPurchaseAllocationRecord,
   type SubsidyItemLinkRecord,
 } from "@/lib/ledger-subsidy";
 
@@ -72,5 +74,22 @@ describe("summarizeTransactionSubsidyLinks", () => {
 
     expect(result.get("tx-1")?.role).toBe("grant");
     expect(result.get("tx-2")?.role).toBe("grant");
+  });
+});
+
+describe("summarizeConfirmedPurchaseAllocations", () => {
+  it("sums only RPC-confirmed allocations separately for each item", () => {
+    const records: ConfirmedPurchaseAllocationRecord[] = [
+      { subsidy_item_id: "item-a", allocated_amount: 3000, approval_status: "approved", approved_by: null, approved_at: null },
+      { subsidy_item_id: "item-a", allocated_amount: 2000, approval_status: "refunded", approved_by: null, approved_at: null },
+      { subsidy_item_id: "item-b", allocated_amount: 7000, approval_status: "receipt_received", approved_by: "accountant", approved_at: "2026-12-08T00:00:00Z" },
+      { subsidy_item_id: "item-b", allocated_amount: 9000, approval_status: "receipt_received", approved_by: null, approved_at: "2026-12-08T00:00:00Z" },
+      { subsidy_item_id: "item-a", allocated_amount: 11000, approval_status: "pending", approved_by: null, approved_at: null },
+      { subsidy_item_id: "item-b", allocated_amount: 13000, approval_status: "received", approved_by: "accountant", approved_at: "2026-12-08T00:00:00Z" },
+    ];
+
+    expect(summarizeConfirmedPurchaseAllocations(records, ["item-a", "item-b", "item-c"])).toEqual(
+      new Map([["item-a", "5000"], ["item-b", "7000"], ["item-c", "0"]]),
+    );
   });
 });

@@ -37,3 +37,16 @@ export const getAccountingUserId = unstable_cache(
   ["system_config_accounting_user_id"],
   { revalidate: 3600, tags: ["system_config"] },
 );
+
+/** Server-only flag read; fail closed and never accept a browser override. */
+export async function isSubsidyPurchaseEnabled(): Promise<boolean> {
+  try {
+    const { data, error } = await createAdminClient().from("system_config")
+      .select("value").eq("key", "subsidy_linked_ledger_enabled").single();
+    if (error) { console.error("[subsidy flag] Read failed", error); return false; }
+    return data?.value === "true";
+  } catch (error) {
+    console.error("[subsidy flag] Read failed", error);
+    return false;
+  }
+}

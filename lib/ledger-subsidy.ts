@@ -161,8 +161,42 @@ export type SubsidyItemLinkRecord = {
   role: string;
   subsidy_item_id: string;
   /** Null when the caller cannot read the item through RLS. */
-  subsidy_items: { name: string | null; status: string | null } | null;
+  allocated_amount?: number | null;
+  actual_quantity?: number | null;
+  actual_unit_price?: number | null;
+  purchase_note?: string | null;
+  subsidy_items: { name: string | null; status: string | null; version?: number; requested_amount?: number } | null;
 };
+
+export type ConfirmedPurchaseAllocationRecord = {
+  subsidy_item_id: string;
+  allocated_amount: number | string;
+  approval_status: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+};
+
+/** Match private.subsidy_purchase_is_confirmed() in the PR5 RPC. */
+export function isConfirmedPurchaseAllocation(record: Pick<ConfirmedPurchaseAllocationRecord,
+  "approval_status" | "approved_by" | "approved_at">): boolean {
+  if (record.approval_status === "approved" || record.approval_status === "refunded") return true;
+  return (record.approval_status === "accepted" || record.approval_status === "receipt_received")
+    && record.approved_by !== null && record.approved_at !== null;
+}
+
+/** Sum confirmed purchase allocations by item, keeping yen totals exact. */
+export function summarizeConfirmedPurchaseAllocations(
+  records: readonly ConfirmedPurchaseAllocationRecord[],
+  itemIds: readonly string[] = [],
+): Map<string, string> {
+  const totals = new Map<string, bigint>(itemIds.map((id) => [id, BigInt(0)]));
+  for (const record of records) {
+    if (!isConfirmedPurchaseAllocation(record)) continue;
+    totals.set(record.subsidy_item_id,
+      (totals.get(record.subsidy_item_id) ?? BigInt(0)) + BigInt(record.allocated_amount));
+  }
+  return new Map([...totals].map(([id, total]) => [id, total.toString()]));
+}
 
 function compareLinkItems(
   a: TransactionSubsidyLink["items"][number],
@@ -201,6 +235,12 @@ export function summarizeTransactionSubsidyLinks(
         id: link.subsidy_item_id,
         name: link.subsidy_items?.name ?? null,
         status: link.subsidy_items?.status ?? null,
+        ...(link.subsidy_items?.version !== undefined ? { version: link.subsidy_items.version } : {}),
+        ...(link.subsidy_items?.requested_amount !== undefined ? { requested_amount: link.subsidy_items.requested_amount } : {}),
+        ...(link.allocated_amount != null ? { allocated_amount: link.allocated_amount } : {}),
+        ...(link.actual_quantity != null ? { actual_quantity: link.actual_quantity } : {}),
+        ...(link.actual_unit_price != null ? { actual_unit_price: link.actual_unit_price } : {}),
+        ...(link.purchase_note != null ? { purchase_note: link.purchase_note } : {}),
       });
     }
     grouped.set(link.transaction_id, { role, items });

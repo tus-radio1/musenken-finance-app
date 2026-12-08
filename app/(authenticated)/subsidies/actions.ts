@@ -129,7 +129,7 @@ export async function fetchMySubsidyItems() {
   const { data, error } = await auth.supabase
     .from("subsidy_items")
     .select(
-      "id, category, term, expense_type, name, requested_amount, approved_amount, status, justification, usage_period, evidence_url, receipt_url, created_at, accounting_group_id, accounting_groups(name)",
+      "id, category, term, expense_type, name, requested_amount, approved_amount, status, ledger_mode, version, filing_locked, justification, usage_period, evidence_url, receipt_url, created_at, accounting_group_id, accounting_groups(name)",
     )
     .eq("applicant_id", auth.profileId)
     .is("deleted_at", null)
@@ -199,7 +199,7 @@ export async function updateMySubsidyItem(
   // Ensure the user actually owns this subsidy item and it is currently 'pending'
   const { data: item, error: fetchError } = await auth.supabase
     .from("subsidy_items")
-    .select("status, applicant_id, receipt_url, evidence_url")
+    .select("status, applicant_id, receipt_url, evidence_url, ledger_mode")
     .eq("id", id)
     .is("deleted_at", null)
     .single();
@@ -216,6 +216,10 @@ export async function updateMySubsidyItem(
     return {
       error: `受付中または${getStatusDisplay("subsidy", "approved").label}の申請のみ編集できます`,
     };
+  }
+
+  if (item.ledger_mode === "linked" && Object.hasOwn(values, "receipt_url")) {
+    return { error: "領収書は品目ではなく経費申請に登録してください" };
   }
 
   let updateData: TablesUpdate<"subsidy_items">;
