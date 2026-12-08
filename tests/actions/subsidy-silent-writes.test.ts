@@ -158,7 +158,7 @@ describe("0-row subsidy writes", () => {
     itemWriteError = { code: "42501", message: "subsidy_item_linked_delete_locked" };
 
     expect(await deleteMySubsidyItem(ITEM_ID)).toEqual({
-      error: "購入が紐付いている申請は削除できません。先に購入を削除するか、返金済みの購入は管理者が紐付けを訂正してください",
+      error: "購入や入金が紐付いている申請は削除できません。実際に支出した購入は「未執行」にしてください。誤って紐付けた購入の場合だけ、購入を削除するか、管理者に紐付けの訂正を依頼してください",
     });
     itemWriteError = { code: "42501", message: "something else" };
     expect(await deleteMySubsidyItem(ITEM_ID)).toEqual({ error: "申請の削除に失敗しました" });

@@ -92,6 +92,13 @@ describe("linked item detail", () => {
     expect(detailHtml({})).toContain("一部購入（確認済み）");
   });
 
+  it("does not label a full purchase as partial even when the acknowledgement flag is set (review N1)", () => {
+    expect(partialPurchaseLabel({ partialPurchase: false, partialPurchaseConfirmed: true })).toBe("");
+    const full = { ...filing, totals: { ...filing.totals, partialPurchase: false, partialPurchaseConfirmed: true } };
+    const html = detailHtml({ filings: [full] });
+    expect(html).not.toContain("一部購入");
+  });
+
   it("shows read failures as errors, never as empty lists", () => {
     const html = detailHtml({ detail: null, filings: null });
     expect(html).toContain("購入を取得できませんでした");

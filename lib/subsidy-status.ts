@@ -170,7 +170,7 @@ const STATUS_ERROR_MESSAGES = {
   subsidy_purchase_partial_confirmation_required: "一部購入であることを確認してください",
   subsidy_item_filing_locked: "支援課へ提出済みの申請内容は変更・削除できません（備考を除く）",
   subsidy_item_linked_content_locked: "購入が紐付いている申請の会計グループ・申請額・申請者・年度は変更できません",
-  subsidy_item_linked_delete_locked: "購入が紐付いている申請は削除できません。先に購入を削除するか、返金済みの購入は管理者が紐付けを訂正してください",
+  subsidy_item_linked_delete_locked: `購入や入金が紐付いている申請は削除できません。実際に支出した購入は「${getStatusDisplay("subsidy", "unexecuted").label}」にしてください。誤って紐付けた購入の場合だけ、購入を削除するか、管理者に紐付けの訂正を依頼してください`,
   subsidy_filing_immutable: "提出記録は変更・削除できません",
   subsidy_status_rpc_required: "画面を再読み込みして、状況変更から操作してください",
   subsidy_version_managed_by_database: "申請の更新情報が不正です。再読み込みしてください",

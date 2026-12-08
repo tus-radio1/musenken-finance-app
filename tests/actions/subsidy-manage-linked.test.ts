@@ -141,7 +141,7 @@ describe("manager item edits under the PR6 locks", () => {
     expect(await deleteSubsidyItem(ITEM_ID)).toEqual({ error: "支援課へ提出済みの申請内容は変更・削除できません（備考を除く）" });
     writeError = { code: "42501", message: "subsidy_item_linked_delete_locked" };
     expect(await deleteSubsidyItem(ITEM_ID)).toEqual({
-      error: "購入が紐付いている申請は削除できません。先に購入を削除するか、返金済みの購入は管理者が紐付けを訂正してください",
+      error: "購入や入金が紐付いている申請は削除できません。実際に支出した購入は「未執行」にしてください。誤って紐付けた購入の場合だけ、購入を削除するか、管理者に紐付けの訂正を依頼してください",
     });
     writeError = { code: "42501", message: "something else" };
     expect(await deleteSubsidyItem(ITEM_ID)).toEqual({ error: "申請の削除に失敗しました" });

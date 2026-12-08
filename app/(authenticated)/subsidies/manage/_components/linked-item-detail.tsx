@@ -24,11 +24,10 @@ type Props = {
   canCorrect: boolean;
 };
 
-/** The acknowledgement flag decides the 確認済み wording, not the partial flag. */
+/** 確認済み wording needs both the partial flag and the acknowledgement. */
 export function partialPurchaseLabel(totals: Pick<ItemFiling["totals"], "partialPurchase" | "partialPurchaseConfirmed">): string {
-  if (totals.partialPurchaseConfirmed) return " / 一部購入（確認済み）";
-  if (totals.partialPurchase) return " / 一部購入";
-  return "";
+  if (!totals.partialPurchase) return "";
+  return totals.partialPurchaseConfirmed ? " / 一部購入（確認済み）" : " / 一部購入";
 }
 
 function FilingRecord({ filing }: { filing: ItemFiling }) {

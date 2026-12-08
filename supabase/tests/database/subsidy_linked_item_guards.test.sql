@@ -87,7 +87,7 @@ INSERT INTO public.financial_accounts (id, name, type, is_active, display_order)
 --   07 linked approved, rejected + deleted purchases only
 --   08 linked receipt_received, partial purchase (7000)
 --   09 linked receipt_received, full purchase   10 linked approved, partial purchase (6000)
---   11 linked approved, approved purchase (filed below)
+--   11 linked approved, pending purchase deleted in D (S1 recovery path)
 INSERT INTO public.subsidy_items (
   id, category, term, expense_type, accounting_group_id, applicant_id, fiscal_year_id,
   name, requested_amount, approved_amount, justification, status, ledger_mode, remarks
@@ -125,7 +125,7 @@ FROM (VALUES
   ('81', -7000, 'expense', 'approved', false),
   ('91', -10000, 'expense', 'approved', false),
   ('99', -6000, 'expense', 'approved', false),
-  ('98', -10000, 'expense', 'approved', false)
+  ('98', -10000, 'expense', 'pending', false)
 ) AS v(n, amount, kind, status, deleted);
 INSERT INTO public.subsidy_item_links (subsidy_item_id, transaction_id, role, allocated_amount, created_by)
 SELECT ('c6c50000-0000-4000-8000-0000000000' || v.item)::uuid,
@@ -274,7 +274,7 @@ SET LOCAL ROLE authenticated;
 SELECT pg_temp.act('c6c00000-0000-4000-8000-000000000101');
 SELECT throws_ok(
   $$UPDATE public.subsidy_items SET requested_amount = 12000 WHERE id = 'c6c50000-0000-4000-8000-000000000001'$$,
-  '42501', NULL, 'the applicant cannot change the requested amount of a linked item with links');
+  '42501', 'subsidy_item_linked_content_locked', 'the applicant cannot change the requested amount of a linked item with links');
 SELECT is(
   (public.update_own_subsidy_item('c6c50000-0000-4000-8000-000000000001', 'approved',
      '{"remarks":"申請者の備考"}'::jsonb) ->> 'id'),
@@ -343,7 +343,8 @@ FROM (VALUES
   ('c6c50000-0000-4000-8000-000000000001', 'an approved purchase'),
   ('c6c50000-0000-4000-8000-000000000005', 'a refunded purchase'),
   ('c6c50000-0000-4000-8000-000000000006', 'a pending purchase'),
-  ('c6c50000-0000-4000-8000-000000000002', 'a pending grant')
+  ('c6c50000-0000-4000-8000-000000000002', 'a pending grant'),
+  ('c6c50000-0000-4000-8000-000000000011', 'another pending purchase')
 ) AS v(item, kind);
 SELECT pg_temp.act('c6c00000-0000-4000-8000-000000000103');
 SELECT throws_ok(
@@ -382,6 +383,20 @@ SELECT is(
   'true', 'the admin unlinks the refunded purchase');
 SELECT is(public.soft_delete_subsidy_item('c6c50000-0000-4000-8000-000000000005'),
   'c6c50000-0000-4000-8000-000000000005'::uuid, 'then the item can be soft-deleted');
+RESET ROLE;
+
+-- Recovery for a mis-linked pending purchase: its owner deletes the purchase
+-- (delete_linked_purchase), then the item can be soft-deleted.
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.act('c6c00000-0000-4000-8000-000000000101');
+SELECT is(
+  (public.delete_linked_purchase('c6c60000-0000-4000-8000-000000000098',
+     pg_temp.txv('c6c60000-0000-4000-8000-000000000098'),
+     pg_temp.exp('c6c50000-0000-4000-8000-000000000011'), NULL) ->> 'approval_status'),
+  'pending', 'the owner deletes the mis-linked pending purchase');
+SELECT pg_temp.act('c6c00000-0000-4000-8000-000000000102');
+SELECT is(public.soft_delete_subsidy_item('c6c50000-0000-4000-8000-000000000011'),
+  'c6c50000-0000-4000-8000-000000000011'::uuid, 'then the item with the deleted pending purchase can be soft-deleted');
 RESET ROLE;
 
 -- Trusted writers keep their behaviour.
