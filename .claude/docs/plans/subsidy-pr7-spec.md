@@ -896,6 +896,13 @@ A standalone ordinary income remains ordinary until a permitted RPC creates gran
 
 7c also verifies grant-revision protection and preserves PR5c/PR6c guards. It does not replace their whole bodies unnecessarily.
 
+Implementation decisions (7c, 2026-12-09):
+
+- Trigger `a_guard_subsidy_grant_direct_writes` (BEFORE UPDATE OR DELETE, SECURITY INVOKER) is the first BEFORE trigger on `transactions`; helper `private.transaction_has_any_grant_link(uuid)` is a STABLE definer with EXECUTE for `authenticated` and `anon` only, and takes no locks.
+- `version` and `updated_at` are excluded from the comparison as specified. A caller-supplied `version` therefore still fails with the earlier global key `transaction_version_managed_by_database` (42501) from `zz_transactions_version`; `subsidy_purchase_revision` is compared and refused with the 7c key.
+- `service_role` is outside the 7c scope (trusted maintenance, still bound by PR4 T6 and 7a received immutability).
+- The PR4 T5 cell in `subsidy_links_guards.test.sql` now expects the 7c key; T3/T5 and 7a immutability are re-checked behind the guard in `subsidy_grant_write_guards.test.sql`.
+
 ## 10. Validation
 
 ### 10.1 Stage-specific pgTAP
