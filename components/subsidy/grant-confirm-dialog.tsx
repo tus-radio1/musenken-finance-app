@@ -43,7 +43,15 @@ export function GrantConfirmDialog({ entry, onClose, onApplied, onConflict, onRe
   const [reason, setReason] = useState("");
   const [ackPrompted, setAckPrompted] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
-  const operation = useGrantOperation(confirmSubsidyGrant, { onApplied, onConflict });
+  const operation = useGrantOperation(confirmSubsidyGrant, {
+    onApplied, onConflict,
+    onDefiniteFailure: (key, input) => {
+      if (key !== "subsidy_invalid_input" || input.overpayment_confirmed !== true) return;
+      setAckPrompted(false);
+      setAcknowledged(false);
+      return "確認内容が変わりました。確認し直してください";
+    },
+  });
 
   const expected = grantExpectedItems(entry);
   const input = expected && {

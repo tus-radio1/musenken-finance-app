@@ -109,8 +109,9 @@ describe("readItemGrantSummaries", () => {
 });
 
 describe("readGrantCandidates", () => {
-  function candidateDb(rows: unknown[]) {
+  function candidateDb(rows: unknown[], canFile = true) {
     const db = createSupabaseMock((call) => {
+      if (call.table === "can_file_into_group") return { data: canFile };
       if (call.table === "fiscal_years") return { data: { year: 2026 } };
       if (call.table === "subsidy_items") return { data: rows };
       if (call.table === "profiles") return { data: [{ id: ACTOR, name: "申請者" }] };
@@ -139,6 +140,11 @@ describe("readGrantCandidates", () => {
     const query = db.calls.find((call) => call.table === "subsidy_items");
     expect(query && eqValue(query, "fiscal_year_id")).toBeUndefined();
     expect(db.calls.some((call) => call.table === "fiscal_years")).toBe(false);
+  });
+
+  it("excludes candidates in a group where the actor cannot file", async () => {
+    const { auth } = candidateDb([row], false);
+    expect(await readGrantCandidates(auth, { isAdmin: false })).toEqual([]);
   });
 
   it("rejects malformed rows", async () => {

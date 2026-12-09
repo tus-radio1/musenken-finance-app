@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { isSubsidyPurchaseEnabled } from "@/lib/system-config";
 import { canLinkExistingPurchase, canManageSubsidies } from "@/lib/roles/permissions";
 import { LinkExistingPurchaseDialog } from "@/components/subsidy/link-existing-purchase-dialog";
@@ -68,6 +69,10 @@ export default async function SubsidiesManagePage({
   const purchaseItems = purchaseEnabled ? await readEligibleManagerPurchaseItems(auth) : [];
   const result = await readAllSubsidies(auth, access, selectedYear);
 
+  const linkedIds = (result.data ?? []).filter((item) => item.ledger_mode === "linked").map((item) => item.id);
+  const conversions = linkedIds.length
+    ? await supabase.from("subsidy_item_conversions").select("subsidy_item_id").in("subsidy_item_id", linkedIds)
+    : null;
   const isAdmin = result.isAdmin || false;
   const isReadOnly = !isCurrentFY && !isAdmin;
   const linked = result.error ? { details: null, filings: null } : await readLinkedData(auth, result.data ?? []);
@@ -103,6 +108,7 @@ export default async function SubsidiesManagePage({
           />
         }
       />
+        <Link href="/subsidies/manage/conversion" className="text-sm underline">旧方式からの移行</Link>
         {isReadOnly && (
           <div className="rounded-md border border-warning/50 bg-warning px-4 py-3 text-sm text-warning-foreground">
             過年度データのため閲覧専用です
@@ -121,6 +127,7 @@ export default async function SubsidiesManagePage({
           accountingGroups={groupsResult.data || []}
           isAdmin={isAdmin}
           isReadOnly={isReadOnly}
+          convertedIds={(conversions?.data ?? []).map((row) => row.subsidy_item_id)}
           linkedDetails={linked.details}
           linkedFilings={linked.filings}
           grantSummaries={grants.summaries}

@@ -48,6 +48,7 @@ type ManageEditDialogProps = {
   isAdmin: boolean;
   /** Linked item with links of any role: group, applicant and amount stay fixed (PR6c guard). */
   linkedContentLocked?: boolean;
+  isLinked?: boolean;
   profiles: Profile[];
   accountingGroups: AccountingGroup[];
   file: File | null;
@@ -68,6 +69,7 @@ export function ManageEditDialog({
   evidenceUploadError,
   isAdmin,
   linkedContentLocked = false,
+  isLinked = false,
   profiles,
   accountingGroups,
   file,
@@ -149,7 +151,7 @@ export function ManageEditDialog({
                   </div>
                 </div>
 
-                <div className="space-y-2">
+                {!isLinked && (<div className="space-y-2">
                   <Label htmlFor="manage-edit-receipt-date">受領日</Label>
                   <div className="col-span-3">
                     <Input
@@ -164,7 +166,7 @@ export function ManageEditDialog({
                       }
                     />
                   </div>
-                </div>
+                </div>)}
 
                 <div className="space-y-2">
                   <Label htmlFor="manage-edit-expense-type">経費種別</Label>
@@ -318,6 +320,7 @@ export function ManageEditDialog({
               <div className="col-span-3">
                 <Input
                   id="manage-edit-calculated-amount"
+                  readOnly={isLinked}
                   type="number"
                   value={editForm.calculated_amount}
                   onChange={(e) =>
@@ -330,7 +333,8 @@ export function ManageEditDialog({
               </div>
             </div>
 
-            <div className="space-y-2">
+            {isLinked && <p>新しい管理方式では、購入額は紐付けた経費申請から集計されます</p>}
+            {!isLinked && (<div className="space-y-2">
               <Label htmlFor="manage-edit-actual-amount">実経費額</Label>
               <div className="col-span-3">
                 <Input
@@ -345,7 +349,7 @@ export function ManageEditDialog({
                   }
                 />
               </div>
-            </div>
+            </div>)}
 
             <div className="space-y-2">
               <Label htmlFor="manage-edit-usage-period">使用時期</Label>
@@ -388,7 +392,7 @@ export function ManageEditDialog({
                 dropzoneClassName="lg:flex-1"
               />
             )}
-            <FileDropzone
+            {!isLinked && <FileDropzone
               label="領収書画像"
               file={file}
               onFileChange={onFileChange}
@@ -397,7 +401,7 @@ export function ManageEditDialog({
               error={uploadError}
               className="flex flex-1 flex-col"
               dropzoneClassName="lg:flex-1"
-            />
+            />}
           </div>
           <DialogFooter className="lg:col-span-2">
             <Button

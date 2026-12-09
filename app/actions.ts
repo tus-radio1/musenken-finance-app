@@ -166,7 +166,7 @@ async function refuseSubsidyLinkedTransaction(
     .limit(1);
   if (links.error) {
     console.error(`[${context}] Subsidy links read failed`, links.error);
-    return { error: "購入情報の取得に失敗しました。再読み込みしてください" };
+    return { error: "紐付け情報の取得に失敗しました。再読み込みしてください" };
   }
   if (!links.data?.length) return null;
   // A transaction never mixes roles (PR4 invariant), so one row decides.

@@ -64,6 +64,24 @@ export function localAnon(): SupabaseClient<Database> {
   return createClient<Database>(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 }
 
+// Anon-key client signed in as an E2E user, for asserting what RLS exposes to
+// that role. The password is random per run, so mint a one-time token with the
+// admin API and verify it instead of signing in with a password.
+export async function localUserClient(role: UserRole): Promise<SupabaseClient<Database>> {
+  const { data, error } = await localAdmin().auth.admin.generateLink({
+    type: "magiclink",
+    email: `${users[role].studentNumber}@ed.tus.ac.jp`,
+  });
+  if (error) throw error;
+  const client = localAnon();
+  const { error: verifyError } = await client.auth.verifyOtp({
+    type: "magiclink",
+    token_hash: data.properties.hashed_token,
+  });
+  if (verifyError) throw verifyError;
+  return client;
+}
+
 export async function setupMetadata(): Promise<SetupMetadata> {
   return JSON.parse(await readFile(metadataPath, "utf8")) as SetupMetadata;
 }
