@@ -73,7 +73,7 @@ counts): 受付中 4, 審査通過 5, 受領済 13, 未執行 27 (10 with 実経
 | Option | Behaviour | Pros | Cons |
 |---|---|---|---|
 | **A. In-flight items + 未執行 on reimbursement (recommended)** | Convert 受付中/受付済/申請中/審査通過 now (領収書受領済 after moving it back to 審査通過). 未執行 is converted only when a reimbursement 経費申請 is attached. 領収書提出済, 受領済, 却下, 申請拒否 stay legacy. | One rule for 予算残 inside the current FY for everything still in progress; in-flight items get 「購入を記録」 and real grants; no fabricated history. | 予算残 of a group drops by 算定額 for each converted 審査通過 item until 支援課's payment is confirmed (the intended new rule, but visible mid-year). 5 conversions to run by hand today (see "Prod inventory"). |
-| B. On demand only | Convert only when needed: 未執行 reimbursements, and a 審査通過 item whose applicant needs the new purchase path. Everything else finishes in legacy mode. | Fewest writes; no mid-year change for items that finish legacy. | Two 予算残 rules coexist in the same FY and group for months (legacy 審査通過 counts 算定額 as income, linked does not); members see two different flows for similar items. |
+| B. On demand only | Convert only when needed: 未執行 reimbursements, and a 審査通過 item whose applicant needs the new purchase path. Everything else finishes in legacy mode. | Fewest writes; no mid-year change for items that finish legacy. | Two 予算残 rules coexist in the same FY and group for months (legacy 審査通過 counts 算定額 as income, linked does not); members see two different flows for similar items. Finishing a legacy item whose purchase was also filed as an unlinked 経費申請 forces 実経費額 > 0 and double-counts the purchase in 予算残 (see the note below). |
 | C. A plus 受領済 | Also convert paid items by creating purchase, filing and received-grant records from legacy amounts. | Every current-FY item on one model. | Fabricates historical money records and wallet effects that never existed in the app (legacy virtual rows have no wallet); wallet reconciliation is issue #67's scope. Not recommended. |
 
 **Recommendation: A.** Under B, nothing in the contract changes; only the
@@ -100,6 +100,19 @@ Notes on Q1 (review N11):
 - Item deletion: a converted 受付中 item can still be hard-deleted by its
   applicant (the conversion record keeps no foreign key, §5.2). Today there are
   no live 受付中 items.
+- **Double count when a legacy item finishes legacy (option B con).** The
+  legacy budget formula hides only transactions that carry the legacy FK
+  `transactions.subsidy_item_id`
+  (`supabase/migrations/20261208110000_subsidy_pr4_budget_usage_dual_mode.sql:40-58`;
+  `lib/ledger-subsidy.ts` `hidesLegacyFkTransactions`). An ordinary 経費申請
+  filed for the same purchase has no FK, so it is not hidden: finishing the
+  item in legacy mode needs 実経費額 > 0 (the legacy virtual expense) and the
+  group's 予算残 then counts the purchase twice (virtual expense plus the real
+  経費申請). Conversion with the 経費申請 attached is the only path that removes
+  the virtual row. Prod example: the three 二足ロボ班 KHR-3HV items share one
+  ¥186,450 経費申請. The inventory flags such cases on 受領済 / 提出済 items as
+  `possible_double_count` (§4.3, §6); that flag is informational and is not a
+  conversion path.
 
 ### Q2. Flag-on and conversion order; who flips the flag
 
@@ -335,6 +348,14 @@ A conversion row (§5.2) can only carry the classification of a convertible
 reason (`no_money`, `approved_no_purchase`, `approved_with_candidate`,
 `unexecuted_with_candidate`).
 
+**`possible_double_count` flag (informational).** A live `legacy_virtual` item
+in 領収書提出済 or 受領済 (`submitted_stays_legacy`, `paid_stays_legacy`) with
+≥ 1 candidate 経費申請 (§4.1) is flagged `possible_double_count = true`: the
+purchase may be counted twice in 予算残, once as the legacy virtual expense and
+once as the unlinked 経費申請 (Q1 notes). The flag does not change the class or
+reason and is not a conversion path (these items stay legacy under Q1 = A and
+the RPC refuses them); it tells 会計 to check the 経費申請 by hand.
+
 ### 4.3 Exact read-only inventory SQL (prod, user-run, before 8a)
 
 Runs in the SQL Editor as `postgres` (RLS bypassed). SELECT only; uses no PR8
@@ -440,6 +461,11 @@ classified AS (
         THEN 'not_convertible:terminal_no_money'
       ELSE 'needs_manual_action:unknown_status'
     END AS classification,
+    -- Informational (§4.2): a finished legacy item that may be double-counted
+    -- with an unlinked 経費申請. Not a conversion path.
+    (f.ledger_mode = 'legacy_virtual' AND f.deleted_at IS NULL
+      AND f.status IN ('receipt_submitted', 'paid')
+      AND f.candidate_count > 0) AS possible_double_count,
     -- Deltas are reported only for statuses PR8 can convert (convertible or
     -- needs_manual_action). 領収書提出済 / 受領済 stay legacy and keep counting
     -- in legacy mode, so their delta is 0 here (review N8); their legacy
@@ -465,6 +491,7 @@ SELECT
   c.group_name, c.name, c.id, c.status,
   c.requested_amount, c.approved_amount, c.actual_amount,
   c.has_item_receipt, c.candidate_count, c.legacy_fk_tx_count,
+  c.possible_double_count,
   c.expenses_delta, c.income_delta,
   c.income_delta - c.expenses_delta AS remaining_delta
 FROM classified AS c
@@ -480,6 +507,7 @@ SELECT
   pg_catalog.split_part(c.classification, ':', 2) AS reason,
   c.status,
   count(*) AS items,
+  count(*) FILTER (WHERE c.possible_double_count) AS possible_double_count,
   sum(c.expenses_delta) AS expenses_delta,
   sum(c.income_delta) AS income_delta,
   sum(c.income_delta - c.expenses_delta) AS remaining_delta
@@ -667,6 +695,7 @@ Result (`schema_version` 1):
     "requested_amount": 12000, "approved_amount": 10000, "actual_amount": 0,
     "has_item_receipt": false, "deleted": false,
     "class": "convertible", "reason": "approved_no_purchase",
+    "possible_double_count": false,
     "report_delta": {"expenses": 0, "pending": 0, "income": -10000, "remaining": -10000},
     "candidates": []
   }]
@@ -675,6 +704,11 @@ Result (`schema_version` 1):
 
 Soft-deleted items appear only for admin, and then only with `id`, `deleted:
 true`, class and reason.
+
+`possible_double_count` is the §4.2 informational flag: `true` for a live legacy
+領収書提出済 / 受領済 item with ≥ 1 candidate the caller can read (its
+candidates are listed like any other item's). It never changes class, reason or
+`report_delta`, and the conversion RPC still refuses such items.
 
 ---
 
@@ -1143,6 +1177,9 @@ Behaviour:
     (no `soft_deleted` entries in `items` or `summary`).
     (c) RLS: a 会計 without read access to a group does not receive its
     candidates.
+    (d) `possible_double_count` is true exactly for live legacy 領収書提出済 /
+    受領済 items with a candidate, equals the §4.3 column, and leaves class,
+    reason and `report_delta` unchanged.
 18. Applicant hard-deletes own converted 受付中 item (review S1): a legacy 受付中
     item is converted by 会計; the applicant then deletes it through the
     delete-own-pending policy → exactly 1 row deleted, and the
@@ -1434,6 +1471,24 @@ Runbook:
    → 審査通過 → 未執行 with filed reimbursements (all items of a shared receipt
    before that receipt is reimbursed, Q3 = A). Convert a 審査通過 item
    immediately after its member files the 経費申請 (Q5 double-count window).
+
+   **Shared receipt (one 経費申請 covering several items).** Attach the same
+   経費申請 to every item it covers, each conversion with that item's own
+   allocation (the part of the receipt that belongs to the item). Never put the
+   full receipt amount on the first item: the RPC requires existing + new
+   allocations ≤ |amount| (`subsidy_purchase_allocation_exceeded`, §7.5), so a
+   full first allocation leaves no capacity for the other items. Do not rely on
+   the name-match candidate list (§4.1, §6) to find the receipt: it is a hint
+   only and misses a shared receipt whose amount differs from each item's
+   実経費額 and whose description does not contain the item name. The RPC does
+   not restrict attachments to candidates; it accepts any 経費申請 the caller
+   can read (§7.3 (5)) that passes the §7.5 transaction rules — live expense
+   with `amount < 0`, no transfer, no legacy FK, no grant link, approval
+   pending or confirmed, nonblank receipt, same accounting group as the item,
+   enough unallocated capacity, not refunded-and-already-linked, siblings not
+   frozen, and a current-FY transaction for 会計 (admin may attach a past-FY
+   one). 会計 may therefore pick a transaction that is not in the candidate
+   list; the 8b dialog offers a search within the item's group (§10.2).
 5. **8c-5 Verify** V2–V9 after each session; investigate any difference.
 6. **8c-6 Close #90** after 8c-5 passes (auto-close policy).
 
