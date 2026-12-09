@@ -372,6 +372,11 @@ export function grantWalletChoices(wallets: readonly GrantWallet[]): { options: 
   return { options: [...banks, ...others], defaultId: banks.length === 1 ? banks[0].id : "" };
 }
 
+/** Option label: bank wallets are marked as 口座 unless the name already says so. */
+export function grantWalletLabel(wallet: Pick<GrantWallet, "name" | "type">): string {
+  return wallet.type === "bank" && !wallet.name.includes("口座") ? `${wallet.name}（口座）` : wallet.name;
+}
+
 export function emptyGrantDraft(defaultWalletId: string, date: string): GrantDraft {
   return {
     groupId: "", date, amount: "", walletId: defaultWalletId,
@@ -496,6 +501,34 @@ export type GrantCreateAttempt = { transactionId: string; uncertainKey: string |
 
 export function canSendGrantCreate(attempt: GrantCreateAttempt, key: string): boolean {
   return attempt.uncertainKey === null || attempt.uncertainKey === key;
+}
+
+export const GRANT_CREATE_UNCERTAIN_MESSAGE = "登録が反映されたか確認できませんでした。同じ内容で再送信すると、二重に登録されずに結果を確認できます";
+export const GRANT_CREATE_NUMBER_TAKEN_MESSAGE = "この登録番号の入金がすでに登録されている可能性があります。最新の状態を読み込み、入金履歴を確認してください";
+
+/** A failed create send: thrown before any result, or a returned failure. */
+export type GrantCreateFailure =
+  | { thrown: true }
+  | { thrown: false; error: string; errorKey?: string; uncertain?: boolean };
+
+export type GrantCreateFailureOutcome = { attempt: GrantCreateAttempt; message: string; refresh: boolean };
+
+/**
+ * Next create attempt after a failed send (spec 8.3, 12). The UUID never
+ * changes here: a thrown or uncertain send, and an idempotency conflict
+ * (which almost always means an earlier send committed), freeze the draft
+ * under the same UUID. Only the explicit 「新しい入金として入力し直す」 issues
+ * a new UUID. A conflict on item versions refreshes the page, never retries.
+ */
+export function grantCreateFailureOutcome(attempt: GrantCreateAttempt, key: string, failure: GrantCreateFailure): GrantCreateFailureOutcome {
+  const frozen = { transactionId: attempt.transactionId, uncertainKey: key };
+  if (failure.thrown) return { attempt: frozen, message: GRANT_CREATE_UNCERTAIN_MESSAGE, refresh: false };
+  if (failure.errorKey === "subsidy_grant_idempotency_conflict") {
+    return { attempt: frozen, message: GRANT_CREATE_NUMBER_TAKEN_MESSAGE, refresh: false };
+  }
+  const action = classifyGrantFailure(failure);
+  if (action === "uncertain") return { attempt: frozen, message: GRANT_CREATE_UNCERTAIN_MESSAGE, refresh: false };
+  return { attempt, message: failure.error, refresh: action === "refresh" };
 }
 
 /** A replacement after cancellation copies the business fields into a new draft (new UUID). */

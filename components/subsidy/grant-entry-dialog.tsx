@@ -20,13 +20,15 @@ import { useReceiptUpload } from "@/components/receipt/use-receipt-upload";
 import { createSubsidyGrant, fetchGrantTransaction } from "@/app/(authenticated)/subsidies/grant-actions";
 import { formatCurrency } from "@/lib/format";
 import {
+  GRANT_CREATE_UNCERTAIN_MESSAGE,
   GRANT_DRAFT_PROBLEM_MESSAGES,
   GRANT_NO_EXPECTED_MESSAGE,
   canSendGrantCreate,
   changeGrantGroup,
-  classifyGrantFailure,
   confirmationTargetFromFetch,
   evaluateGrantDraft,
+  grantCreateFailureOutcome,
+  grantWalletLabel,
   grantCandidatesForGroup,
   grantCreateKey,
   parseGrantYen,
@@ -56,8 +58,6 @@ type Props = {
   /** Page data is being refreshed: item versions may be stale, so wait before sending. */
   dataStale?: boolean;
 };
-
-const UNCERTAIN_CREATE_MESSAGE = "登録が反映されたか確認できませんでした。同じ内容で再送信すると、二重に登録されずに結果を確認できます";
 
 export function GrantEntryDialog({ initialDraft, candidates, groups, wallets, isAdmin, onClose, onChanged, onConflict, onRefresh, onReload, dataStale = false }: Props) {
   const [draft, setDraft] = useState(initialDraft);
@@ -91,6 +91,8 @@ export function GrantEntryDialog({ initialDraft, candidates, groups, wallets, is
     inFlight.current = true;
     setPending(true);
     setError(null);
+    // Set once the create request may have reached the server.
+    let sentKey: string | null = null;
     try {
       let path = receiptPath;
       if (receipt.file && !path) {
@@ -104,28 +106,28 @@ export function GrantEntryDialog({ initialDraft, candidates, groups, wallets, is
       const current = evaluateGrantDraft(draft, candidates, path);
       if (!current.ok) { setError(current.problems.map((problem) => GRANT_DRAFT_PROBLEM_MESSAGES[problem]).join(" / ")); return; }
       const key = grantCreateKey(current.input);
-      if (!canSendGrantCreate(attempt, key)) { setError(UNCERTAIN_CREATE_MESSAGE); return; }
+      if (!canSendGrantCreate(attempt, key)) { setError(GRANT_CREATE_UNCERTAIN_MESSAGE); return; }
+      sentKey = key;
       const result = await createSubsidyGrant({ transaction_id: attempt.transactionId, ...current.input });
       if ("error" in result) {
-        const action = classifyGrantFailure(result);
-        if (action === "uncertain") {
-          setAttempt({ transactionId: attempt.transactionId, uncertainKey: key });
-          setError(UNCERTAIN_CREATE_MESSAGE);
-          return;
-        }
-        if (result.errorKey === "subsidy_grant_idempotency_conflict") {
-          // The number is taken; a deliberate new attempt needs a new UUID.
-          setAttempt({ transactionId: crypto.randomUUID(), uncertainKey: null });
-        }
-        setError(result.error);
-        // A stale item version: refresh the candidates, keep the input, never auto-retry.
-        if (action === "refresh") onRefresh();
+        // Never a new UUID here; a stale item version refreshes the candidates, never auto-retries.
+        const outcome = grantCreateFailureOutcome(attempt, key, { thrown: false, ...result });
+        setAttempt(outcome.attempt);
+        setError(outcome.message);
+        if (outcome.refresh) onRefresh();
         return;
       }
       setRegistered(result.data);
       onChanged();
     } catch {
-      setError(UNCERTAIN_CREATE_MESSAGE);
+      if (sentKey === null) {
+        setError("入金を登録できませんでした。もう一度お試しください");
+      } else {
+        // The request may have committed: freeze the draft under the same UUID.
+        const outcome = grantCreateFailureOutcome(attempt, sentKey, { thrown: true });
+        setAttempt(outcome.attempt);
+        setError(outcome.message);
+      }
     } finally {
       inFlight.current = false;
       setPending(false);
@@ -257,7 +259,7 @@ export function GrantEntryDialog({ initialDraft, candidates, groups, wallets, is
               <select aria-label="入金先の財布" className="block w-full rounded-md border p-2" value={draft.walletId}
                 onChange={(event) => update({ ...draft, walletId: event.target.value })}>
                 <option value="">財布を選択してください</option>
-                {wallets.map((wallet) => <option key={wallet.id} value={wallet.id}>{wallet.name}{wallet.type === "bank" ? "（口座）" : ""}</option>)}
+                {wallets.map((wallet) => <option key={wallet.id} value={wallet.id}>{grantWalletLabel(wallet)}</option>)}
               </select>
             </label>
 

@@ -84,7 +84,7 @@ export function GrantHistory({ item, summary, confirmedPurchaseTotal, canManage,
       {available && summary.correctionInProgress && (
         <p className="text-xs">
           <span className="mr-1 rounded border border-warning/50 bg-warning px-1 text-warning-foreground">修正中</span>
-          入金記録は保持されています。受領済に戻すには「記録済みの入金で受領を完了」を使います。
+          確認済みの入金があり、品目はまだ受領済ではありません（分割入金の途中、または受領済から戻した品目）。入金記録は保持されています。追加の入金がない場合は「記録済みの入金で受領を完了」で受領を完了します。
         </p>
       )}
       {canManage && canCompleteWithExistingGrants(summary, item) && (

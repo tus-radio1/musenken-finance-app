@@ -42,6 +42,9 @@ describe("grant history (Q4 = C)", () => {
     const html = render();
     for (const text of ["実受領額", "入金確認待ち", "6,000", "部費負担（未完了時は暫定）", "受領見込みは自動計算しません", "修正中"]) expect(html).toContain(text);
     expect(html).not.toContain("受領見込み額");
+    // 修正中 covers both partial installments and items moved back from 受領済.
+    expect(html).toContain("分割入金の途中、または受領済から戻した品目");
+    expect(html).not.toContain("受領済に戻すには");
     expect(html).not.toContain("按分");
   });
 

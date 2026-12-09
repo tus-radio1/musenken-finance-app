@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   GRANT_COMPLETE_EXISTING_MESSAGE,
+  GRANT_CREATE_NUMBER_TAKEN_MESSAGE,
+  GRANT_CREATE_UNCERTAIN_MESSAGE,
   GRANT_NO_EXPECTED_MESSAGE,
   GRANT_VOID_ACKNOWLEDGEMENT,
   anyGrantCompletion,
@@ -17,6 +19,7 @@ import {
   evaluateGrantDraft,
   grantBlockerMessage,
   grantCandidatesForGroup,
+  grantCreateFailureOutcome,
   grantCreateKey,
   grantDataIsStale,
   grantEntryLabel,
@@ -25,6 +28,7 @@ import {
   grantExpectedItems,
   grantPreviewKey,
   grantWalletChoices,
+  grantWalletLabel,
   grantWarningMessage,
   initialGrantCompletions,
   itemGrantBadges,
@@ -374,5 +378,44 @@ describe("refresh after replay or change", () => {
     expect(confirmationTargetFromFetch({ entry: entry({ state: "received" }) })).toHaveProperty("error");
     expect(confirmationTargetFromFetch({ entry: entry({ state: "cancelled" }) })).toHaveProperty("error");
     expect(confirmationTargetFromFetch({ entry: entry() })).toEqual({ entry: entry() });
+  });
+});
+
+describe("create failure handling (spec 8.3, 12)", () => {
+  const fresh = { transactionId: TX, uncertainKey: null };
+  const key = "payload-key";
+
+  it("freezes a thrown send under the same UUID so a resend replays it", () => {
+    const outcome = grantCreateFailureOutcome(fresh, key, { thrown: true });
+    expect(outcome).toEqual({ attempt: { transactionId: TX, uncertainKey: key }, message: GRANT_CREATE_UNCERTAIN_MESSAGE, refresh: false });
+    expect(canSendGrantCreate(outcome.attempt, key)).toBe(true);
+    expect(canSendGrantCreate(outcome.attempt, "edited-payload")).toBe(false);
+  });
+
+  it("freezes an idempotency conflict instead of issuing a new UUID", () => {
+    const outcome = grantCreateFailureOutcome(fresh, key, { thrown: false, error: "x", errorKey: "subsidy_grant_idempotency_conflict" });
+    expect(outcome.attempt).toEqual({ transactionId: TX, uncertainKey: key });
+    expect(outcome.message).toBe(GRANT_CREATE_NUMBER_TAKEN_MESSAGE);
+    expect(outcome.refresh).toBe(false);
+  });
+
+  it("freezes an uncertain returned failure and keeps the UUID", () => {
+    const outcome = grantCreateFailureOutcome(fresh, key, { thrown: false, error: "x", errorKey: "unknown", uncertain: true });
+    expect(outcome.attempt).toEqual({ transactionId: TX, uncertainKey: key });
+  });
+
+  it("keeps a definite failure editable under the same UUID and refreshes only on a version conflict", () => {
+    expect(grantCreateFailureOutcome(fresh, key, { thrown: false, error: "入金額と品目ごとの内訳合計を一致させてください", errorKey: "subsidy_grant_allocation_mismatch" }))
+      .toEqual({ attempt: fresh, message: "入金額と品目ごとの内訳合計を一致させてください", refresh: false });
+    const conflict = grantCreateFailureOutcome(fresh, key, { thrown: false, error: "更新", errorKey: "subsidy_grant_conflict" });
+    expect(conflict).toMatchObject({ attempt: fresh, refresh: true });
+  });
+});
+
+describe("wallet labels", () => {
+  it("marks bank wallets without repeating 口座", () => {
+    expect(grantWalletLabel({ name: "銀行口座", type: "bank" })).toBe("銀行口座");
+    expect(grantWalletLabel({ name: "ゆうちょ", type: "bank" })).toBe("ゆうちょ（口座）");
+    expect(grantWalletLabel({ name: "金庫", type: "cash" })).toBe("金庫");
   });
 });

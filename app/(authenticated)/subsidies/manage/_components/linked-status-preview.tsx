@@ -61,7 +61,7 @@ export function LinkedStatusPreview({ evidence, to, filingLockedBefore, filingSn
       {(evidence.received_total ?? 0) > 0 && to !== "paid" && (
         <p>
           <span className="mr-1 rounded border border-warning/50 bg-warning px-1 text-[11px] text-warning-foreground">修正中</span>
-          入金記録は保持されます。受領済に戻すには、支援課入金の「記録済みの入金で受領を完了」を使います。
+          確認済みの入金があり、受領済ではない品目です（分割入金の途中、または受領済から戻した品目）。入金記録は保持されます。追加の入金がない場合は、支援課入金の「記録済みの入金で受領を完了」で受領を完了します。
         </p>
       )}
       {to === "paid" && (
