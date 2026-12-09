@@ -169,8 +169,8 @@ SELECT is(
   (SELECT pg_catalog.string_agg(t.tgname, ',' ORDER BY t.tgname) FROM pg_catalog.pg_trigger AS t
    WHERE t.tgrelid = 'public.subsidy_items'::regclass AND NOT t.tgisinternal
      AND t.tgname LIKE 'guard_subsidy_items_%'),
-  'guard_subsidy_items_filing_freeze,guard_subsidy_items_ledger_mode,guard_subsidy_items_linked_content,guard_subsidy_items_purchase_revision,guard_subsidy_items_write',
-  'the guard sorts after the filing freeze and ledger-mode guards');
+  'guard_subsidy_items_filing_freeze,guard_subsidy_items_grant_revision,guard_subsidy_items_ledger_mode,guard_subsidy_items_linked_content,guard_subsidy_items_purchase_revision,guard_subsidy_items_write',
+  'grant revision guard coexists with filing-freeze and linked-content guards');
 SELECT ok(
   (SELECT p.prosecdef AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres'
       AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
