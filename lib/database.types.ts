@@ -167,6 +167,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"subsidy_item_conversions": {
+                  Row: {
+                    "attached_transactions": NonNullable<Json>,"classification": string,"converted_at": string,"converted_by": string,"id": string,"item_before": NonNullable<Json>,"item_version_after": number,"legacy_virtual": NonNullable<Json>,"operation_id": string,"reason": string,"report_delta": NonNullable<Json>,"schema_version": number,"subsidy_item_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "attached_transactions"?: NonNullable<Json>,"classification": string,"converted_at"?: string,"converted_by": string,"id"?: string,"item_before": NonNullable<Json>,"item_version_after": number,"legacy_virtual": NonNullable<Json>,"operation_id": string,"reason": string,"report_delta": NonNullable<Json>,"schema_version"?: number,"subsidy_item_id": string
+                  }
+                  Update: {
+                    "attached_transactions"?: NonNullable<Json>,"classification"?: string,"converted_at"?: string,"converted_by"?: string,"id"?: string,"item_before"?: NonNullable<Json>,"item_version_after"?: number,"legacy_virtual"?: NonNullable<Json>,"operation_id"?: string,"reason"?: string,"report_delta"?: NonNullable<Json>,"schema_version"?: number,"subsidy_item_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "subsidy_item_conversions_converted_by_fkey"
+      columns: ["converted_by"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"subsidy_item_filings": {
                   Row: {
                     "filed_at": string,"filed_by": string,"filing_no": number,"from_status": Database["public"]['Enums']["subsidy_status"],"id": string,"item_version": number,"operation_id": string,"reason": string | null,"receipt_paths": (string)[],"snapshot": NonNullable<Json>,"snapshot_sha256": string,"subsidy_item_id": string
@@ -433,6 +453,9 @@ isOneToOne: false
 "confirm_subsidy_grant":
 { Args: { "p_dry_run"?: boolean,"p_expected_items": Json,"p_expected_tx_version": number,"p_item_completions": Json,"p_overpayment_confirmed"?: boolean,"p_reason"?: string,"p_transaction_id": string }; Returns: Json
                            },
+"convert_subsidy_to_linked":
+{ Args: { "p_dry_run"?: boolean,"p_expected_report_delta": Json,"p_expected_status": Database["public"]['Enums']["subsidy_status"],"p_expected_version": number,"p_id": string,"p_reason": string,"p_verified_transactions": Json }; Returns: Json
+                           },
 "correct_linked_purchase_allocation":
 { Args: { "p_allocations": Json,"p_dry_run": boolean,"p_expected_items": Json,"p_expected_tx_version": number,"p_reason": string,"p_transaction_id": string }; Returns: Json
                            },
@@ -464,6 +487,9 @@ isOneToOne: false
 { Args: { "p_fiscal_year_id": number }; Returns: {
               "accounting_group_id": string,"expenses": number,"income": number,"pending": number
             }[]
+                           },
+"get_subsidy_conversion_inventory":
+{ Args: Record<PropertyKey, never>; Returns: Json
                            },
 "has_role":
 { Args: { "role_name": string }; Returns: boolean
