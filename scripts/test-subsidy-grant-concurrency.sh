@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Two-session races for PR7 stage 7a subsidy grant operations.
+# Two-session races for PR7 subsidy grant operations (7a; 7c guard races when installed).
 # Spec: .claude/docs/plans/subsidy-pr7-spec.md section 10.2.
 set -euo pipefail
 
@@ -358,10 +358,38 @@ race cleanup-create service_role "SELECT public.claim_receipt_cleanup('$path11',
   "$accountant" "$(make_create "$t11" "$i11" 1000 1000 "$e11" "'$path11'")" "Receipt upload has been discarded; upload it again" 23514
 assert_sql "claimed receipt path was not attached to a grant" "SELECT EXISTS(SELECT 1 FROM public.receipt_cleanup_claims WHERE path='$path11') AND NOT EXISTS(SELECT 1 FROM public.transactions WHERE id='$t11')"
 
+race_count=17
+# 16-17. Stage 7c guard races, enabled only when the 7c guard is installed so
+#        the script still runs against a 7a-only database.
+if [[ "$(pg_value "SELECT count(*) FROM pg_catalog.pg_trigger WHERE tgrelid='public.transactions'::regclass AND tgname='a_guard_subsidy_grant_direct_writes'")" == 1 ]]; then
+  wallet2="$(pg_value "SELECT id FROM public.financial_accounts WHERE is_active AND id<>'$wallet' ORDER BY display_order,id LIMIT 1")"
+  [[ -n "$wallet2" ]] || { echo "A second active wallet is required for the 7c race" >&2; exit 1; }
+  # 16. Confirmation holds the grant row; a Data API wallet edit waits, then is
+  #     refused with the 7c key. The confirmation and totals are unaffected.
+  i17="$(mk_item)"; t17="$(new_uuid)"
+  call_as "$accountant" "$(make_create "$t17" "$i17" 1000 1000 "$(exp_items "'$i17'")" NULL)"
+  direct_wallet17="UPDATE public.transactions SET financial_account_id='$wallet2', description='直接編集' WHERE id='$t17' RETURNING jsonb_build_object('applied',true)"
+  race confirm-direct-wallet "$accountant" "$(make_confirm "$t17" "$(tx_version "$t17")" "$i17" "$(exp_items "'$i17'")" false)" \
+    "$accountant" "$direct_wallet17" subsidy_grant_rpc_required_for_write 42501
+  assert_sql "confirmation won and the direct wallet edit left no trace" "SELECT (SELECT approval_status='received' AND financial_account_id='$wallet' AND description='支援課入金' AND version=2 FROM public.transactions WHERE id='$t17') AND (private.subsidy_grant_aggregates('$i17')->>'received_total')::bigint=1000"
+  # 17. An allowed remarks-only Data API edit holds the grant row; confirmation
+  #     waits, conflicts on the bumped version, and a fresh retry succeeds.
+  i18="$(mk_item)"; t18="$(new_uuid)"
+  call_as "$accountant" "$(make_create "$t18" "$i18" 1000 1000 "$(exp_items "'$i18'")" NULL)"
+  e18="$(exp_items "'$i18'")"; v18="$(tx_version "$t18")"
+  race direct-remarks-confirm "$accountant" "UPDATE public.transactions SET remarks='入金メモ' WHERE id='$t18'" \
+    "$accountant" "$(make_confirm "$t18" "$v18" "$i18" "$e18" false)" subsidy_grant_conflict 55000
+  call_as "$accountant" "$(make_confirm "$t18" "$(tx_version "$t18")" "$i18" "$(exp_items "'$i18'")" false)"
+  assert_sql "remarks edit kept and fresh confirmation received once" "SELECT (SELECT approval_status='received' AND remarks='入金メモ' AND version=3 FROM public.transactions WHERE id='$t18') AND (SELECT count(*)=1 FROM public.audit_logs WHERE record_id='$t18' AND new_data->'_rpc'->>'name'='confirm_subsidy_grant')"
+  race_count=19
+else
+  echo "[7c] grant direct-write guard not installed; 7c races skipped"
+fi
+
 if grep -El '40P01|40001|deadlock detected|could not serialize' "$log_dir"/grant-*-$stamp.log >/dev/null 2>&1; then
   echo "A class-40 failure was found in this run's logs" >&2; exit 1
 fi
 restore_flag
 trap - EXIT
-echo "Subsidy grant concurrency: PASS (17 two-session races with independent retries)"
+echo "Subsidy grant concurrency: PASS ($race_count two-session races with independent retries)"
 echo "Logs: $log_dir/grant-*-$stamp.log"

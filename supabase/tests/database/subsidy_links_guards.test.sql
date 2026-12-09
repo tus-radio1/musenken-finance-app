@@ -382,11 +382,14 @@ SELECT throws_ok(
   '42501', 'transactions: protected column changed',
   '会計 still cannot approve their own linked purchase (existing guard)'
 );
+-- PR7c: the earlier grant guard now raises its stable key first. T5 itself
+-- is retained and re-checked behind that guard in
+-- subsidy_grant_write_guards.test.sql.
 SELECT throws_ok(
   $$UPDATE public.transactions SET approval_status = 'received', approved_by = auth.uid(), approved_at = now()
     WHERE id = 'f9040500-0000-4000-8000-000000000033'$$,
-  '42501', 'transactions: linked subsidy grant must be confirmed through its RPC',
-  'T5: 会計 cannot change the approval status of a grant'
+  '42501', 'subsidy_grant_rpc_required_for_write',
+  'T5 + PR7c: 会計 cannot change the approval status of a grant'
 );
 SELECT lives_ok($$UPDATE public.transactions SET remarks = 'grant note' WHERE id = 'f9040500-0000-4000-8000-000000000033'$$,
   'T5: 会計 may still edit grant remarks');
