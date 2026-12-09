@@ -321,27 +321,34 @@ contains the item name.
 
 ### 4.2 Classification
 
-Evaluated in this order; the first match wins.
+Evaluated in this order; the first match wins. The statuses that stay legacy
+(rows 4–6) are classified before `legacy_fk_transactions` (row 7): a legacy FK
+row on a 領収書提出済 / 受領済 item is the legacy mechanism working as designed
+(`get_budget_usage` hides FK rows of executed items, `hidden_fk_items`), so it
+must not turn a finished item into `needs_manual_action` (coordinator decision
+2026-12-09: a prod double count may be fixed by setting the FK on one refunded
+経費申請 of a 受領済 legacy item). FK rows block only statuses that can be
+converted.
 
 | # | Class | Reason code | Condition | Action |
 |---|---|---|---|---|
 | 1 | not_convertible | `soft_deleted` | `deleted_at IS NOT NULL` | none |
 | 2 | not_convertible | `already_linked` | `ledger_mode = 'linked'` | none |
 | 3 | needs_manual_action | `inconsistent_legacy_state` | legacy item with `filing_locked`, any link or any filing row | investigate (expected 0 rows) |
-| 4 | needs_manual_action | `legacy_fk_transactions` | any `transactions.subsidy_item_id = item` | investigate; no conversion in PR8 |
-| 5 | convertible | `no_money` | status 受付中/受付済/申請中 | convert; no 経費申請 may be attached |
-| 6 | needs_manual_action | `approved_amount_missing` | 審査通過 and `COALESCE(approved_amount,0) <= 0` | enter 算定額 in the edit dialog, then convert |
-| 7 | needs_manual_action | `receipt_without_actual` | 審査通過, 実経費額 0/null, item receipt present, no candidate / no attached 経費申請 (Q5, review N7) | file the 経費申請 and attach it, or correct the item (enter 実経費額), then convert |
-| 8 | convertible | `approved_no_purchase` | 審査通過, 実経費額 0/null, and not row 7 (no item receipt, or a candidate / attached 経費申請 exists) | convert; attaching is optional |
-| 9 | convertible | `approved_with_candidate` | 審査通過, 実経費額 > 0, ≥ 1 candidate | convert with the matching 経費申請 attached |
-| 10 | needs_manual_action | `purchase_not_filed` | 審査通過, 実経費額 > 0, no candidate | Q5 = A: file the 経費申請 (or correct 実経費額 to 0), then convert |
-| 11 | needs_manual_action | `move_back_to_approved` | 領収書受領済 | move back to 審査通過 (legacy, warn), then convert |
-| 12 | convertible | `unexecuted_with_candidate` | 未執行, ≥ 1 candidate | convert with the reimbursement 経費申請 attached |
-| 13 | needs_manual_action | `reimbursement_not_filed` | 未執行, 実経費額 > 0, no candidate | only if the member is to be reimbursed: file the 経費申請, then convert. Otherwise leave as is (display-only, already correct). |
-| 14 | not_convertible | `unexecuted_no_purchase` | 未執行, 実経費額 0/null, no candidate | none |
-| 15 | not_convertible | `submitted_stays_legacy` | 領収書提出済 | finish in legacy mode |
-| 16 | not_convertible | `paid_stays_legacy` | 受領済 | none (Q1) |
-| 17 | not_convertible | `terminal_no_money` | 却下 / 申請拒否 | none; if reopened later, re-run the inventory |
+| 4 | not_convertible | `submitted_stays_legacy` | 領収書提出済 | finish in legacy mode |
+| 5 | not_convertible | `paid_stays_legacy` | 受領済 | none (Q1) |
+| 6 | not_convertible | `terminal_no_money` | 却下 / 申請拒否 | none; if reopened later, re-run the inventory |
+| 7 | needs_manual_action | `legacy_fk_transactions` | any `transactions.subsidy_item_id = item` (only reached by statuses that can be converted; rows 4–6 come first) | investigate; no conversion in PR8 |
+| 8 | convertible | `no_money` | status 受付中/受付済/申請中 | convert; no 経費申請 may be attached |
+| 9 | needs_manual_action | `approved_amount_missing` | 審査通過 and `COALESCE(approved_amount,0) <= 0` | enter 算定額 in the edit dialog, then convert |
+| 10 | needs_manual_action | `receipt_without_actual` | 審査通過, 実経費額 0/null, item receipt present, no candidate / no attached 経費申請 (Q5, review N7) | file the 経費申請 and attach it, or correct the item (enter 実経費額), then convert |
+| 11 | convertible | `approved_no_purchase` | 審査通過, 実経費額 0/null, and not row 10 (no item receipt, or a candidate / attached 経費申請 exists) | convert; attaching is optional |
+| 12 | convertible | `approved_with_candidate` | 審査通過, 実経費額 > 0, ≥ 1 candidate | convert with the matching 経費申請 attached |
+| 13 | needs_manual_action | `purchase_not_filed` | 審査通過, 実経費額 > 0, no candidate | Q5 = A: file the 経費申請 (or correct 実経費額 to 0), then convert |
+| 14 | needs_manual_action | `move_back_to_approved` | 領収書受領済 | move back to 審査通過 (legacy, warn), then convert |
+| 15 | convertible | `unexecuted_with_candidate` | 未執行, ≥ 1 candidate | convert with the reimbursement 経費申請 attached |
+| 16 | needs_manual_action | `reimbursement_not_filed` | 未執行, 実経費額 > 0, no candidate | only if the member is to be reimbursed: file the 経費申請, then convert. Otherwise leave as is (display-only, already correct). |
+| 17 | not_convertible | `unexecuted_no_purchase` | 未執行, 実経費額 0/null, no candidate | none |
 | 18 | needs_manual_action | `unknown_status` | anything else | investigate |
 
 A conversion row (§5.2) can only carry the classification of a convertible
@@ -436,6 +443,10 @@ classified AS (
       WHEN f.ledger_mode = 'linked' THEN 'not_convertible:already_linked'
       WHEN f.filing_locked OR f.link_count > 0 OR f.filing_count > 0
         THEN 'needs_manual_action:inconsistent_legacy_state'
+      WHEN f.status = 'receipt_submitted' THEN 'not_convertible:submitted_stays_legacy'
+      WHEN f.status = 'paid' THEN 'not_convertible:paid_stays_legacy'
+      WHEN f.status IN ('rejected', 'application_rejected')
+        THEN 'not_convertible:terminal_no_money'
       WHEN f.legacy_fk_tx_count > 0 THEN 'needs_manual_action:legacy_fk_transactions'
       WHEN f.status IN ('pending', 'accounting_received', 'application_in_progress')
         THEN 'convertible:no_money'
@@ -455,10 +466,6 @@ classified AS (
       WHEN f.status = 'unexecuted' AND f.actual_amount > 0
         THEN 'needs_manual_action:reimbursement_not_filed'
       WHEN f.status = 'unexecuted' THEN 'not_convertible:unexecuted_no_purchase'
-      WHEN f.status = 'receipt_submitted' THEN 'not_convertible:submitted_stays_legacy'
-      WHEN f.status = 'paid' THEN 'not_convertible:paid_stays_legacy'
-      WHEN f.status IN ('rejected', 'application_rejected')
-        THEN 'not_convertible:terminal_no_money'
       ELSE 'needs_manual_action:unknown_status'
     END AS classification,
     -- Informational (§4.2): a finished legacy item that may be double-counted
@@ -815,7 +822,9 @@ grant create (13a5297). It is not reachable on the normal path.
 ### 7.5 Preconditions and blockers by item state
 
 Precedence after §7.3/§7.4 checks: already linked → FY → inconsistent state →
-FK rows → status rules → transaction rules → reason. Dry-run returns blockers
+stays-legacy statuses (領収書提出済 / 受領済 / 却下 / 申請拒否 →
+`status_not_convertible`, even with legacy FK rows, §4.2) → FK rows → other
+status rules → transaction rules → reason. Dry-run returns blockers
 with `can_execute: false`; execution raises the first blocker's mapped error.
 
 | Item state (live, current FY unless stated) | Attach | Outcome | Blocker key when refused |
@@ -823,7 +832,7 @@ with `can_execute: false`; execution raises the first blocker's mapped error.
 | Already `linked` | — | refused | `subsidy_conversion_already_linked` |
 | Not current FY (any role) | — | refused | `subsidy_conversion_not_current_year` |
 | `filing_locked`, links or filings on a legacy item | — | refused | `subsidy_conversion_inconsistent_state` |
-| Legacy FK transactions exist (any, incl. deleted/rejected) | — | refused | `subsidy_conversion_legacy_fk_present` |
+| Legacy FK transactions exist (any, incl. deleted/rejected), status not 領収書提出済 / 受領済 / 却下 / 申請拒否 | — | refused | `subsidy_conversion_legacy_fk_present` |
 | 受付中 / 受付済 / 申請中 | none allowed | convert, delta 0 | `subsidy_conversion_purchase_not_allowed` if any supplied |
 | 審査通過, `approved_amount` null/≤ 0 | — | refused | `subsidy_conversion_approved_amount_required` |
 | 審査通過, 実経費額 0/null, no item receipt | 0..n | convert; income −算定額 | — |
@@ -1133,7 +1142,8 @@ Behaviour:
    with attachment: converts as `approved_no_purchase`), 算定額 missing, past FY
    for admin and 会計, soft-deleted →
    `P0002`, already linked, legacy filing_locked/link/filing fixtures, FK rows
-   (live, deleted, rejected).
+   (live, deleted, rejected), and a 受領済 item with one FK transaction
+   classified `not_convertible:paid_stays_legacy` (not `legacy_fk_transactions`).
 8. Every transaction rule of §7.5 incl. refunded first attachment allowed,
    refunded with existing links refused, allocation cap with existing siblings,
    sibling item frozen, group mismatch, no receipt, income, transfer, rejected,
