@@ -8,8 +8,11 @@
 -- or soft-deleted history alike:
 --   * physical DELETE is refused;
 --   * UPDATE may change only remarks. version and updated_at are excluded
---     from the comparison because the database manages them (the version
---     trigger still refuses every caller-supplied version). Every other
+--     from the comparison, following the PR5c purchase guard precedent:
+--     version is managed by zz_transactions_version (which still refuses
+--     every caller-supplied version), while updated_at is NOT set by any
+--     trigger on transactions -- it stays caller-settable bookkeeping, not
+--     business data, and the application does not read it. Every other
 --     column, including columns added later, is compared through the full
 --     row, so unchanged values in a full-row payload pass and anything else
 --     raises 42501 subsidy_grant_rpc_required_for_write.
@@ -153,10 +156,28 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'PR7c expects no API write privilege on subsidy_item_links';
   END IF;
+  -- Column-level grants live in pg_attribute.attacl, not in relacl.
+  IF EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_attribute AS att,
+         LATERAL pg_catalog.aclexplode(att.attacl) AS a
+    WHERE att.attrelid = 'public.subsidy_item_links'::regclass
+      AND att.attnum > 0
+      AND NOT att.attisdropped
+      AND (a.grantee = 0 OR a.grantee IN (
+        SELECT r.oid FROM pg_catalog.pg_roles AS r
+        WHERE r.rolname IN ('anon', 'authenticated', 'service_role')))
+      AND a.privilege_type IN ('INSERT', 'UPDATE')
+  ) THEN
+    RAISE EXCEPTION 'PR7c expects no API column write privilege on subsidy_item_links';
+  END IF;
+  -- A permissive FOR ALL policy also admits writes; restrictive ones only
+  -- narrow access (temp_password_gate_subsidy_item_links is restrictive).
   IF EXISTS (
     SELECT 1 FROM pg_catalog.pg_policies AS p
     WHERE p.schemaname = 'public' AND p.tablename = 'subsidy_item_links'
-      AND p.cmd IN ('INSERT', 'UPDATE', 'DELETE')
+      AND p.cmd IN ('ALL', 'INSERT', 'UPDATE', 'DELETE')
+      AND p.permissive = 'PERMISSIVE'
   ) THEN
     RAISE EXCEPTION 'PR7c expects no write policy on subsidy_item_links';
   END IF;

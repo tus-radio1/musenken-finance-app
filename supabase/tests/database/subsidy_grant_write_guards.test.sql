@@ -215,9 +215,14 @@ SELECT is((SELECT t.tgname::text FROM pg_trigger t
   WHERE t.tgrelid='public.transactions'::regclass AND NOT t.tgisinternal AND (t.tgtype & 2)=2
   ORDER BY t.tgname COLLATE "C" LIMIT 1),
   'a_guard_subsidy_grant_direct_writes','the grant guard fires before every other BEFORE trigger');
-SELECT ok((SELECT 'a_guard_subsidy_grant_direct_writes' COLLATE "C" < 'guard_received_subsidy_grant'
-  AND 'a_guard_subsidy_grant_direct_writes' COLLATE "C" < 'guard_transactions_subsidy_links'),
-  'the grant guard sorts before the 7a received-grant and PR4 link guards');
+SELECT is((SELECT array_agg(t.tgname::text ORDER BY t.tgname COLLATE "C")
+  FROM pg_trigger t
+  WHERE t.tgrelid='public.transactions'::regclass AND NOT t.tgisinternal AND (t.tgtype & 2)=2
+    AND t.tgname IN ('a_guard_subsidy_grant_direct_writes','guard_received_subsidy_grant',
+      'guard_transactions_subsidy_links','subsidy_purchase_direct_write_guard')),
+  ARRAY['a_guard_subsidy_grant_direct_writes','guard_received_subsidy_grant',
+    'guard_transactions_subsidy_links','subsidy_purchase_direct_write_guard'],
+  'installed BEFORE triggers fire grant guard, 7a received guard, PR4 link guard, PR5c guard in that order');
 SELECT is((SELECT t.tgenabled::text FROM pg_trigger t
   WHERE t.tgrelid='public.transactions'::regclass AND t.tgname='a_guard_subsidy_grant_direct_writes'),
   'O','the grant guard is enabled');
@@ -270,8 +275,22 @@ SELECT ok(NOT has_table_privilege('authenticated','public.subsidy_item_links','I
   AND NOT has_table_privilege('service_role','public.subsidy_item_links','UPDATE')
   AND NOT has_table_privilege('service_role','public.subsidy_item_links','DELETE'),
   'no API role has write privileges on subsidy_item_links');
+SELECT ok(NOT has_any_column_privilege('authenticated','public.subsidy_item_links','INSERT')
+  AND NOT has_any_column_privilege('authenticated','public.subsidy_item_links','UPDATE')
+  AND NOT has_any_column_privilege('anon','public.subsidy_item_links','INSERT')
+  AND NOT has_any_column_privilege('anon','public.subsidy_item_links','UPDATE')
+  AND NOT has_any_column_privilege('service_role','public.subsidy_item_links','INSERT')
+  AND NOT has_any_column_privilege('service_role','public.subsidy_item_links','UPDATE'),
+  'no API role has a column-level write privilege on subsidy_item_links');
+SELECT is((SELECT count(*) FROM pg_attribute att, aclexplode(att.attacl) a
+  WHERE att.attrelid='public.subsidy_item_links'::regclass AND att.attnum>0 AND NOT att.attisdropped
+    AND (a.grantee=0 OR a.grantee IN (SELECT oid FROM pg_roles
+      WHERE rolname IN ('anon','authenticated','service_role')))
+    AND a.privilege_type IN ('INSERT','UPDATE')),0::bigint,
+  'no column ACL on subsidy_item_links grants INSERT or UPDATE to PUBLIC or an API role');
 SELECT is((SELECT count(*) FROM pg_policies WHERE schemaname='public' AND tablename='subsidy_item_links'
-  AND cmd IN ('INSERT','UPDATE','DELETE')),0::bigint,'subsidy_item_links has no write policy');
+  AND cmd IN ('ALL','INSERT','UPDATE','DELETE') AND permissive='PERMISSIVE'),0::bigint,
+  'subsidy_item_links has no permissive write or FOR ALL policy');
 
 -- Earlier guards are preserved byte-for-byte (CR-normalized hashes).
 SELECT is((SELECT md5(replace(p.prosrc,E'\r','')) FROM pg_proc p
@@ -503,7 +522,7 @@ RESET ROLE;
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.act('c9000000-0000-4000-8000-000000000003');
 SELECT throws_ok($$UPDATE public.subsidy_items SET grant_revision=grant_revision+1
-  WHERE id='c9500000-0000-4000-8000-000000000003'$$,'42501',NULL,
+  WHERE id='c9500000-0000-4000-8000-000000000003'$$,'42501','subsidy_grant_rpc_required',
   'admin cannot write grant_revision directly');
 RESET ROLE;
 SET LOCAL ROLE service_role;
