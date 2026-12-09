@@ -463,7 +463,7 @@ SELECT throws_ok($$DELETE FROM public.transactions WHERE id = 'f9040500-0000-400
 SELECT throws_ok($$UPDATE public.transactions SET amount = -700 WHERE id = 'f9040500-0000-4000-8000-000000000040'$$,
   '42501', 'transactions: linked subsidy transaction is locked', 'T6: owner cannot change the amount on an item with a received grant');
 SELECT throws_ok($$UPDATE public.transactions SET amount = 400 WHERE id = 'f9040500-0000-4000-8000-000000000038'$$,
-  '42501', 'transactions: linked subsidy transaction is locked', 'T6: owner cannot change the amount of a received grant');
+  '42501', 'subsidy_grant_received_immutable', 'T6: owner cannot change the amount of a received grant');
 
 -- ---------------------------------------------------------------------------
 -- Unlinked transactions keep their behaviour

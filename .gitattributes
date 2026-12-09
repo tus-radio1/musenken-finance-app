@@ -2,6 +2,7 @@
 scripts/check.sh text eol=lf
 scripts/install.sh text eol=lf
 scripts/update.sh text eol=lf
+scripts/test-subsidy-grant-concurrency.sh text eol=lf
 .claude/** text=auto eol=lf
 .agents/** text=auto eol=lf
 .codex/** text=auto eol=lf

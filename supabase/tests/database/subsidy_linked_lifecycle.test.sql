@@ -332,9 +332,9 @@ SELECT p.*,
   CASE
     WHEN p.f = p.t THEN 'allow/'
     WHEN p.t = 'R' AND p.f <> 'A' THEN 'forbidden/subsidy_rejected_from_invalid'
-    WHEN p.grants > 0 THEN 'consult/linked_lifecycle_not_available'
+    WHEN p.t = 'D' THEN 'consult/subsidy_grant_rpc_required'
+    WHEN p.f = 'D' THEN 'consult/subsidy_transition_consult_required'
     WHEN p.locked AND p.t IN ('P', 'A', 'I', 'R', 'X') THEN 'consult/subsidy_transition_consult_required'
-    WHEN p.f = 'D' OR p.t = 'D' THEN 'consult/linked_lifecycle_not_available'
     WHEN p.f IN ('P', 'A', 'I', 'R', 'X') AND p.t IN ('C', 'S') THEN 'consult/subsidy_transition_consult_required'
     WHEN p.t = 'P' AND p.link_count > 0 THEN 'consult/subsidy_transition_consult_required'
     WHEN p.cell IN ('N', 'A') THEN 'allow/'
@@ -403,7 +403,7 @@ CREATE FUNCTION pg_temp.verdict(p jsonb) RETURNS text LANGUAGE sql AS $$
               FROM jsonb_array_elements(p -> 'blockers') WITH ORDINALITY AS x(b, ord)), '');
 $$;
 SELECT is(pg_temp.verdict(pg_temp.cls('approved', 'unexecuted', p_grants => 1)),
-  'consult/false/linked_lifecycle_not_available', 'O1: a live grant link turns V to U into L');
+  'allow/true/', 'a grant-link count alone no longer overlays every lifecycle transition');
 SELECT is(pg_temp.verdict(pg_temp.cls('approved', 'accounting_received', p_locked => true)),
   'consult/false/subsidy_transition_consult_required', 'O2: filing-locked item cannot reopen to 受付済');
 SELECT is(pg_temp.verdict(pg_temp.cls('accounting_received', 'rejected', p_locked => true)),
@@ -415,7 +415,7 @@ SELECT is(pg_temp.verdict(pg_temp.cls('receipt_submitted', 'approved', p_locked 
 SELECT is(pg_temp.verdict(pg_temp.cls('receipt_submitted', 'approved', p_locked => true)),
   'warn/true/', 'O3: no amount means the stored amount');
 SELECT is(pg_temp.verdict(pg_temp.cls('approved', 'paid')),
-  'consult/false/linked_lifecycle_not_available', 'O4: entry into paid is PR7');
+  'consult/false/subsidy_grant_rpc_required', 'status-only entry into paid requires the grant RPC');
 SELECT is(pg_temp.verdict(pg_temp.cls('application_in_progress', 'receipt_received')),
   'consult/false/subsidy_transition_consult_required', 'O5: pre-approval skip into a receipt stage is consult');
 SELECT is(pg_temp.verdict(pg_temp.cls('approved', 'pending', p_links => 1)),
@@ -473,8 +473,8 @@ SELECT throws_ok(
 SELECT is(pg_temp.verdict(pg_temp.st('c6500000-0000-4000-8000-000000000003', 'receipt_received', NULL, true)),
   'allow/false/subsidy_purchase_confirmation_incomplete', 'pending sibling purchase blocks V to C');
 SELECT is((pg_temp.st('c6500000-0000-4000-8000-000000000003', 'receipt_received', NULL, true) -> 'linked'),
-  '{"purchase_link_count":2,"confirmed_count":1,"confirmed_total":10000,"pending_count":1,"invalid_count":1,"rejected_count":0,"requested_amount":10000,"approved_amount":8000,"partial_purchase":false,"partial_acknowledgement_required":false,"grant_link_count":0,"filing_count":0,"next_filing_no":1}'::jsonb,
-  'the linked result object reports aggregates only');
+  '{"purchase_link_count":2,"confirmed_count":1,"confirmed_total":10000,"pending_count":1,"invalid_count":1,"rejected_count":0,"requested_amount":10000,"approved_amount":8000,"partial_purchase":false,"partial_acknowledgement_required":false,"grant_link_count":0,"received_total":0,"confirmed_grant_count":0,"pending_grant_count":0,"pending_grant_total":0,"correction_in_progress":false,"historical_grant_link_count":0,"filing_count":0,"next_filing_no":1}'::jsonb,
+  'the linked result preserves current purchase evidence and adds grant aggregates');
 SELECT is(pg_temp.verdict(pg_temp.st('c6500000-0000-4000-8000-000000000004', 'receipt_received', NULL, true)),
   'allow/false/subsidy_purchase_confirmation_incomplete,subsidy_purchase_partial_confirmation_required',
   'rejected-only purchases are never evidence');
@@ -483,7 +483,10 @@ SELECT is((pg_temp.st('c6500000-0000-4000-8000-000000000004', 'receipt_received'
 SELECT is(pg_temp.verdict(pg_temp.st('c6500000-0000-4000-8000-000000000005', 'receipt_received', NULL, true)),
   'allow/false/subsidy_purchase_confirmation_incomplete', 'a confirmed purchase without receipt is invalid');
 SELECT is(((pg_temp.st('c6500000-0000-4000-8000-000000000006', 'receipt_received', NULL, true) -> 'linked')
-            - 'requested_amount' - 'approved_amount' - 'grant_link_count' - 'filing_count' - 'next_filing_no'),
+            - 'requested_amount' - 'approved_amount' - 'grant_link_count' - 'received_total'
+            - 'confirmed_grant_count' - 'pending_grant_count' - 'pending_grant_total'
+            - 'correction_in_progress' - 'historical_grant_link_count'
+            - 'filing_count' - 'next_filing_no'),
   '{"purchase_link_count":2,"confirmed_count":1,"confirmed_total":10000,"pending_count":0,"invalid_count":0,"rejected_count":0,"partial_purchase":false,"partial_acknowledgement_required":false}'::jsonb,
   'a deleted purchase counts as a link but never as evidence');
 SELECT is(pg_temp.verdict(pg_temp.st('c6500000-0000-4000-8000-000000000006', 'receipt_received', NULL, true)),
@@ -602,7 +605,7 @@ SELECT is((pg_temp.st('c6500000-0000-4000-8000-000000000010', 'accounting_receiv
   '["linked_purchases_preserved","reopen_item"]'::jsonb, 'moving back to 受付済 is warn and keeps the purchases');
 SELECT throws_ok(
   $$SELECT pg_temp.st('c6500000-0000-4000-8000-000000000011', 'unexecuted', '未執行', false)$$,
-  '42501', 'linked_lifecycle_not_available', 'a live pending grant link blocks every linked change (PR7)');
+  '42501', 'subsidy_pending_grant_requires_cancel', 'a live pending grant must be cancelled before a status change');
 SELECT is((pg_temp.st('c6500000-0000-4000-8000-000000000011', 'unexecuted', '未執行', true) -> 'linked' ->> 'grant_link_count'),
   '1', 'the grant link is reported in the linked object');
 SELECT is(pg_temp.verdict(pg_temp.st('c6500000-0000-4000-8000-000000000012', 'receipt_received', NULL, true)),

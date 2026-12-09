@@ -601,20 +601,20 @@ SELECT throws_ok(
 );
 -- PR6a replaced the PR2 "linked transitions are blocked" assertions (spec
 -- 9.1): linked items now follow the linked matrix. Entries into or out of
--- paid stay linked_lifecycle_not_available (PR7).
+-- paid requires the explicit grant operation (PR7 7a).
 SELECT is(
   (public.set_subsidy_status(
     'b2500000-0000-4000-8000-000000000004', 'pending', 2,
     'paid', 'payment', NULL, true
   ) -> 'blockers' -> 0 ->> 'code'),
-  'linked_lifecycle_not_available', 'linked entry into paid consults with linked_lifecycle_not_available even in dry-run'
+  'subsidy_grant_rpc_required', 'linked entry into paid requires an explicit grant RPC even in dry-run'
 );
 SELECT is(
   (public.set_subsidy_status(
     'b2500000-0000-4000-8000-000000000004', 'pending', 2,
     'application_in_progress', NULL, NULL, true
   ) - 'id'),
-  '{"schema_version":1,"ledger_mode":"linked","from":"pending","to":"application_in_progress","version":2,"result_version":2,"class":"warn","can_execute":false,"dry_run":true,"applied":false,"idempotent":false,"reason_required":true,"effective_approved_amount":8000,"effects":{"transactions":"unchanged","amount_fields":"preserved","receipt_fields":"preserved","filing_locked_before":false,"filing_locked_after":false,"legacy_ledger_may_change":false,"filing_snapshot":"none"},"warnings":["reopen_item"],"blockers":[{"code":"subsidy_reason_required","field":"reason"}],"linked":{"purchase_link_count":0,"confirmed_count":0,"confirmed_total":0,"pending_count":0,"invalid_count":0,"rejected_count":0,"requested_amount":10000,"approved_amount":8000,"partial_purchase":true,"partial_acknowledgement_required":false,"grant_link_count":0,"filing_count":0,"next_filing_no":1}}'::jsonb,
+  '{"schema_version":1,"ledger_mode":"linked","from":"pending","to":"application_in_progress","version":2,"result_version":2,"class":"warn","can_execute":false,"dry_run":true,"applied":false,"idempotent":false,"reason_required":true,"effective_approved_amount":8000,"effects":{"transactions":"unchanged","amount_fields":"preserved","receipt_fields":"preserved","filing_locked_before":false,"filing_locked_after":false,"legacy_ledger_may_change":false,"filing_snapshot":"none"},"warnings":["reopen_item"],"blockers":[{"code":"subsidy_reason_required","field":"reason"}],"linked":{"purchase_link_count":0,"confirmed_count":0,"confirmed_total":0,"pending_count":0,"invalid_count":0,"rejected_count":0,"requested_amount":10000,"approved_amount":8000,"partial_purchase":true,"partial_acknowledgement_required":false,"grant_link_count":0,"received_total":0,"confirmed_grant_count":0,"pending_grant_count":0,"pending_grant_total":0,"correction_in_progress":false,"historical_grant_link_count":0,"filing_count":0,"next_filing_no":1}}'::jsonb,
   'linked P to I is now a warn-class transition whose dry-run only lacks a reason'
 );
 SELECT is(
@@ -633,7 +633,7 @@ SELECT throws_ok(
       'b2500000-0000-4000-8000-000000000004', 'pending', 2,
       'paid', 'payment', NULL, false
     )$$,
-  '42501', 'linked_lifecycle_not_available', 'linked execution into paid remains blocked'
+  '42501', 'subsidy_grant_rpc_required', 'linked execution into paid remains blocked'
 );
 SELECT throws_ok(
   $$SELECT public.set_subsidy_status(
@@ -670,7 +670,7 @@ SELECT throws_ok(
       'b2500000-0000-4000-8000-000000000004', 'pending', 2,
       'paid', 'payment', NULL, false
     )$$,
-  '42501', 'linked_lifecycle_not_available', 'linked entry into paid stays blocked if flag is accidentally true'
+  '42501', 'subsidy_grant_rpc_required', 'linked entry into paid stays blocked if flag is accidentally true'
 );
 SELECT is(
   (public.set_subsidy_status(
