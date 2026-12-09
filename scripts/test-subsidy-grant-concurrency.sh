@@ -97,7 +97,9 @@ make_status() { echo "SELECT public.set_subsidy_status('$1','$2',$3,'$4','修正
 
 session_preamble() {
   echo "BEGIN; SET LOCAL lock_timeout='15s'; SET LOCAL statement_timeout='30s';"
-  if [[ "$1" == service_role ]]; then
+  if [[ "$1" == postgres ]]; then
+    return
+  elif [[ "$1" == service_role ]]; then
     echo "SET LOCAL ROLE service_role;"
   else
     echo "SET LOCAL ROLE authenticated;"
@@ -106,9 +108,9 @@ session_preamble() {
 }
 
 # A remains uncommitted at the barrier. B must wait and then match EXPECT:
-# applied | replayed | exact SQLERRM (including non-55000 cleanup errors).
-race() { # name actorA callA actorB callB expect
-  local name="$1" actor_a="$2" call_a="$3" actor_b="$4" call_b="$5" expect="$6"
+# applied | replayed | false | exact SQLERRM with its SQLSTATE.
+race() { # name actorA callA actorB callB expect expected_sqlstate
+  local name="$1" actor_a="$2" call_a="$3" actor_b="$4" call_b="$5" expect="$6" expect_state="${7:-none}"
   local log_a="$log_dir/grant-${name}-a-${stamp}.log" log_b="$log_dir/grant-${name}-b-${stamp}.log"
   {
     session_preamble "$actor_a"; echo "$call_a;"
@@ -125,6 +127,7 @@ race() { # name actorA callA actorB callB expect
     session_preamble "$actor_b"
     echo "SELECT set_config('pr7.call', \$pr7call\$$call_b\$pr7call\$, true);"
     echo "SELECT set_config('pr7.expect', \$pr7expect\$$expect\$pr7expect\$, true);"
+    echo "SELECT set_config('pr7.expect_state', \$pr7state\$$expect_state\$pr7state\$, true);"
     cat <<'SQL'
 DO $$
 DECLARE started timestamptz:=clock_timestamp(); result jsonb; waited interval;
@@ -148,8 +151,10 @@ BEGIN
     IF SQLSTATE LIKE '40%' THEN RAISE EXCEPTION 'PR7_B_CLASS40 % %',SQLSTATE,SQLERRM; END IF;
     IF SQLERRM LIKE 'PR7_B_%' THEN RAISE; END IF;
     waited:=clock_timestamp()-started;
-    IF SQLERRM<>current_setting('pr7.expect') THEN
-      RAISE EXCEPTION 'PR7_B_UNEXPECTED_ERROR % %',SQLSTATE,SQLERRM;
+    IF SQLERRM<>current_setting('pr7.expect')
+      OR (current_setting('pr7.expect_state')<>'none' AND SQLSTATE<>current_setting('pr7.expect_state')) THEN
+      RAISE EXCEPTION 'PR7_B_UNEXPECTED_ERROR % % expected % %',
+        SQLSTATE,SQLERRM,current_setting('pr7.expect_state'),current_setting('pr7.expect');
     END IF;
     RAISE NOTICE 'PR7_B_ERROR % waited %',SQLERRM,waited;
   END;
@@ -169,39 +174,51 @@ assert_sql() {
   local got; got="$(pg_value "$2")"
   [[ "$got" == t ]] || { echo "ASSERTION FAILED: $1 (got $got)" >&2; exit 1; }
 }
-expect_error() { # call expression, expected SQLERRM, actor
+expect_error() { # call expression, expected SQLERRM, expected SQLSTATE, actor
   local log="$log_dir/grant-retry-$stamp.log"
-  { session_preamble "$3"; echo "SELECT set_config('pr7.call', \$pr7call\$$1\$pr7call\$,true);"
+  { session_preamble "$4"; echo "SELECT set_config('pr7.call', \$pr7call\$$1\$pr7call\$,true);"
     echo "SELECT set_config('pr7.expect', \$pr7expect\$$2\$pr7expect\$,true);"
+    echo "SELECT set_config('pr7.expect_state', \$pr7state\$$3\$pr7state\$,true);"
     cat <<'SQL'
 DO $$ BEGIN
   BEGIN EXECUTE current_setting('pr7.call'); RAISE EXCEPTION 'PR7_RETRY_UNEXPECTED_SUCCESS';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM='PR7_RETRY_UNEXPECTED_SUCCESS' THEN RAISE; END IF;
-    IF SQLSTATE LIKE '40%' OR SQLERRM<>current_setting('pr7.expect') THEN RAISE; END IF;
+    IF SQLSTATE LIKE '40%' OR SQLSTATE<>current_setting('pr7.expect_state')
+      OR SQLERRM<>current_setting('pr7.expect') THEN RAISE; END IF;
   END;
 END; $$; COMMIT;
 SQL
-  } | pg >"$log" 2>&1 || { cat "$log" >&2; echo "retry did not return $2" >&2; exit 1; }
+  } | pg >"$log" 2>&1 || { cat "$log" >&2; echo "retry did not return $3 $2" >&2; exit 1; }
 }
 
 # 1. Same UUID and business payload: a single create event and an authorized replay.
 i1="$(mk_item)"; t1="$(new_uuid)"; e1="$(exp_items "'$i1'")"; c1="$(make_create "$t1" "$i1" 3000 3000 "$e1" NULL)"
-race same-uuid "$accountant" "$c1" "$accountant" "$c1" replayed
+race same-uuid "$accountant" "$c1" "$accountant" "$c1" replayed none
 assert_sql "same UUID created one transaction, link and semantic event" \
   "SELECT (SELECT count(*)=1 FROM public.transactions WHERE id='$t1') AND (SELECT count(*)=1 FROM public.subsidy_item_links WHERE transaction_id='$t1') AND (SELECT count(*)=1 FROM public.audit_logs WHERE source='db_rpc' AND record_id='$t1')"
 
 # 2. Same UUID but different amount is a stable idempotency conflict.
 i2="$(mk_item)"; t2="$(new_uuid)"; e2="$(exp_items "'$i2'")"
 race same-uuid-different-payload "$accountant" "$(make_create "$t2" "$i2" 3000 3000 "$e2" NULL)" \
-  "$accountant" "$(make_create "$t2" "$i2" 3001 3001 "$e2" NULL)" subsidy_grant_idempotency_conflict
+  "$accountant" "$(make_create "$t2" "$i2" 3001 3001 "$e2" NULL)" subsidy_grant_idempotency_conflict 55000
 assert_sql "idempotency conflict kept one transaction" "SELECT count(*)=1 AND min(amount)=3000 FROM public.transactions WHERE id='$t2'"
 
-# 3. Two different creates sharing one item serialize on its expected version;
+# 3. An ordinary uncommitted transaction INSERT wins the shared UUID. The
+#    losing grant create must translate only the transactions PK collision.
+i_collision="$(mk_item)"; t_collision="$(new_uuid)"; e_collision="$(exp_items "'$i_collision'")"
+ordinary_collision="INSERT INTO public.transactions(id,date,amount,description,accounting_group_id,fiscal_year_id,financial_account_id,transaction_kind,approval_status,created_by) VALUES ('$t_collision','$date_in_fy',100,'ordinary transaction UUID race','$group_id',$fy,'$wallet','income','pending','$accountant')"
+race ordinary-transaction-collision postgres "$ordinary_collision" "$accountant" \
+  "$(make_create "$t_collision" "$i_collision" 1000 1000 "$e_collision" NULL)" \
+  subsidy_grant_idempotency_conflict 55000
+assert_sql "ordinary UUID winner remains unmodified and grant create leaves no artifacts" \
+  "SELECT (SELECT count(*)=1 AND min(description)='ordinary transaction UUID race' AND min(amount)=100 FROM public.transactions WHERE id='$t_collision') AND NOT EXISTS(SELECT 1 FROM public.subsidy_item_links WHERE transaction_id='$t_collision') AND NOT EXISTS(SELECT 1 FROM private.subsidy_grant_requests WHERE transaction_id='$t_collision') AND (SELECT grant_revision=0 FROM public.subsidy_items WHERE id='$i_collision') AND NOT EXISTS(SELECT 1 FROM public.audit_logs WHERE record_id='$t_collision' AND source='db_rpc')"
+
+# 4. Two different creates sharing one item serialize on its expected version;
 #    a fresh-version retry registers a separate installment.
 i3="$(mk_item)"; t3a="$(new_uuid)"; t3b="$(new_uuid)"; e3="$(exp_items "'$i3'")"
 race same-item-create "$accountant" "$(make_create "$t3a" "$i3" 1000 1000 "$e3" NULL)" \
-  "$accountant" "$(make_create "$t3b" "$i3" 1000 1000 "$e3" NULL)" subsidy_grant_conflict
+  "$accountant" "$(make_create "$t3b" "$i3" 1000 1000 "$e3" NULL)" subsidy_grant_conflict 55000
 call_as "$accountant" "$(make_create "$t3b" "$i3" 1000 1000 "$(exp_items "'$i3'")" NULL)"
 assert_sql "fresh retry registered the second installment" "SELECT (SELECT count(*)=2 FROM public.subsidy_item_links WHERE subsidy_item_id='$i3') AND (SELECT grant_revision=2 FROM public.subsidy_items WHERE id='$i3')"
 
@@ -209,19 +226,19 @@ assert_sql "fresh retry registered the second installment" "SELECT (SELECT count
 i4="$(mk_item)"; t4="$(new_uuid)"; e4="$(exp_items "'$i4'")"
 call_as "$accountant" "$(make_create "$t4" "$i4" 1000 1000 "$e4" NULL)"
 e4="$(exp_items "'$i4'")"; c4="$(make_confirm "$t4" "$(tx_version "$t4")" "$i4" "$e4" false)"
-race confirm-confirm "$accountant" "$c4" "$accountant" "$c4" subsidy_grant_conflict
-expect_error "$(make_confirm "$t4" "$(tx_version "$t4")" "$i4" "$(exp_items "'$i4'")" false)" subsidy_grant_state_invalid "$accountant"
+race confirm-confirm "$accountant" "$c4" "$accountant" "$c4" subsidy_grant_conflict 55000
+expect_error "$(make_confirm "$t4" "$(tx_version "$t4")" "$i4" "$(exp_items "'$i4'")" false)" subsidy_grant_state_invalid 22023 "$accountant"
 assert_sql "one received approval and one confirmation audit" "SELECT (SELECT approval_status='received' AND version=2 FROM public.transactions WHERE id='$t4') AND (SELECT count(*)=1 FROM public.audit_logs WHERE record_id='$t4' AND new_data->'_rpc'->>'name'='confirm_subsidy_grant')"
 
 # 5. Confirm × cancel: one wins; retry of the losing operation sees a closed state.
 i5="$(mk_item)"; t5="$(new_uuid)"; call_as "$accountant" "$(make_create "$t5" "$i5" 1000 1000 "$(exp_items "'$i5'")" NULL)"
 e5="$(exp_items "'$i5'")"; v5="$(tx_version "$t5")"
 race confirm-cancel "$accountant" "$(make_confirm "$t5" "$v5" "$i5" "$e5" false)" \
-  "$accountant" "$(make_cancel "$t5" "$v5" "$e5")" subsidy_grant_conflict
+  "$accountant" "$(make_cancel "$t5" "$v5" "$e5")" subsidy_grant_conflict 55000
 if [[ "$(tx_status "$t5")" == received ]]; then
-  expect_error "$(make_cancel "$t5" "$(tx_version "$t5")" "$(exp_items "'$i5'")")" subsidy_grant_state_invalid "$accountant"
+  expect_error "$(make_cancel "$t5" "$(tx_version "$t5")" "$(exp_items "'$i5'")")" subsidy_grant_state_invalid 22023 "$accountant"
 else
-  expect_error "$(make_confirm "$t5" "$(tx_version "$t5")" "$i5" "$(exp_items "'$i5'")" false)" subsidy_grant_state_invalid "$accountant"
+  expect_error "$(make_confirm "$t5" "$(tx_version "$t5")" "$i5" "$(exp_items "'$i5'")" false)" subsidy_grant_state_invalid 22023 "$accountant"
 fi
 
 # 6. Final confirmation × new installment: stale create loses, then paid state blocks retry.
@@ -229,8 +246,8 @@ i6="$(mk_item)"; t6="$(new_uuid)"; t6b="$(new_uuid)"
 call_as "$accountant" "$(make_create "$t6" "$i6" 1000 1000 "$(exp_items "'$i6'")" NULL)"
 e6="$(exp_items "'$i6'")"
 race confirm-final-create "$accountant" "$(make_confirm "$t6" "$(tx_version "$t6")" "$i6" "$e6" true)" \
-  "$accountant" "$(make_create "$t6b" "$i6" 1000 1000 "$e6" NULL)" subsidy_grant_conflict
-expect_error "$(make_create "$t6b" "$i6" 1000 1000 "$(exp_items "'$i6'")" NULL)" subsidy_grant_item_not_submitted "$accountant"
+  "$accountant" "$(make_create "$t6b" "$i6" 1000 1000 "$e6" NULL)" subsidy_grant_conflict 55000
+expect_error "$(make_create "$t6b" "$i6" 1000 1000 "$(exp_items "'$i6'")" NULL)" subsidy_grant_item_not_submitted 42501 "$accountant"
 assert_sql "final confirmation paid once without a second transaction" "SELECT status='paid' AND grant_revision=2 FROM public.subsidy_items WHERE id='$i6' AND NOT EXISTS(SELECT 1 FROM public.transactions WHERE id='$t6b')"
 
 # 7. Complete-existing × new create: winner bumps the item; the retry sees paid.
@@ -238,16 +255,16 @@ i7="$(mk_item)"; t7="$(new_uuid)"; t7b="$(new_uuid)"
 call_as "$accountant" "$(make_create "$t7" "$i7" 1000 1000 "$(exp_items "'$i7'")" NULL)"
 call_as "$accountant" "$(make_confirm "$t7" "$(tx_version "$t7")" "$i7" "$(exp_items "'$i7'")" false)"
 e7="$(exp_items "'$i7'")"; done7="$(make_complete "$e7")"
-race complete-create "$accountant" "$done7" "$accountant" "$(make_create "$t7b" "$i7" 500 500 "$e7" NULL)" subsidy_grant_conflict
-expect_error "$(make_create "$t7b" "$i7" 500 500 "$(exp_items "'$i7'")" NULL)" subsidy_grant_item_not_submitted "$accountant"
+race complete-create "$accountant" "$done7" "$accountant" "$(make_create "$t7b" "$i7" 500 500 "$e7" NULL)" subsidy_grant_conflict 55000
+expect_error "$(make_create "$t7b" "$i7" 500 500 "$(exp_items "'$i7'")" NULL)" subsidy_grant_item_not_submitted 42501 "$accountant"
 
 # 8. Complete-existing × complete-existing: one completion; fresh retry sees paid state.
 i8="$(mk_item)"; t8="$(new_uuid)"
 call_as "$accountant" "$(make_create "$t8" "$i8" 1000 1000 "$(exp_items "'$i8'")" NULL)"
 call_as "$accountant" "$(make_confirm "$t8" "$(tx_version "$t8")" "$i8" "$(exp_items "'$i8'")" false)"
 e8="$(exp_items "'$i8'")"; done8="$(make_complete "$e8")"
-race complete-complete "$accountant" "$done8" "$accountant" "$done8" subsidy_grant_conflict
-expect_error "$(make_complete "$(exp_items "'$i8'")")" subsidy_grant_item_not_submitted "$accountant"
+race complete-complete "$accountant" "$done8" "$accountant" "$done8" subsidy_grant_conflict 55000
+expect_error "$(make_complete "$(exp_items "'$i8'")")" subsidy_grant_item_not_submitted 42501 "$accountant"
 assert_sql "complete-existing did not create another transaction" "SELECT status='paid' AND grant_revision=3 FROM public.subsidy_items WHERE id='$i8' AND (SELECT count(*)=1 FROM public.subsidy_item_links WHERE subsidy_item_id='$i8')"
 
 # 9. Q1 A void × confirmation of another installment: shared item lock serializes;
@@ -258,9 +275,9 @@ call_as "$accountant" "$(make_confirm "$t9a" "$(tx_version "$t9a")" "$i9" "$(exp
 call_as "$accountant" "$(make_create "$t9b" "$i9" 1000 1000 "$(exp_items "'$i9'")" NULL)"
 e9="$(exp_items "'$i9'")"; v9="$(tx_version "$t9b")"
 race void-confirm-installment "$admin" "$(make_void "$t9a" "$(tx_version "$t9a")" "$e9")" \
-  "$accountant" "$(make_confirm "$t9b" "$v9" "$i9" "$e9" false)" subsidy_grant_conflict
+  "$accountant" "$(make_confirm "$t9b" "$v9" "$i9" "$e9" false)" subsidy_grant_conflict 55000
 if [[ "$(tx_status "$t9a")" == received ]]; then
-  expect_error "$(make_confirm "$t9b" "$(tx_version "$t9b")" "$i9" "$(exp_items "'$i9'")" false)" subsidy_grant_conflict "$accountant"
+  expect_error "$(make_confirm "$t9b" "$(tx_version "$t9b")" "$i9" "$(exp_items "'$i9'")" false)" subsidy_grant_conflict 55000 "$accountant"
 else
   call_as "$accountant" "$(make_confirm "$t9b" "$(tx_version "$t9b")" "$i9" "$(exp_items "'$i9'")" false)"
 fi
@@ -273,7 +290,7 @@ call_as "$accountant" "$(make_create "$t12a" "$i12" 1000 1000 "$(exp_items "'$i1
 call_as "$accountant" "$(make_create "$t12b" "$i12" 1000 1000 "$(exp_items "'$i12'")" NULL)"
 e12="$(exp_items "'$i12'")"; v12b="$(tx_version "$t12b")"
 race confirm-installments "$accountant" "$(make_confirm "$t12a" "$(tx_version "$t12a")" "$i12" "$e12" false)" \
-  "$accountant" "$(make_confirm "$t12b" "$v12b" "$i12" "$e12" false)" subsidy_grant_conflict
+  "$accountant" "$(make_confirm "$t12b" "$v12b" "$i12" "$e12" false)" subsidy_grant_conflict 55000
 call_as "$accountant" "$(make_confirm "$t12b" "$(tx_version "$t12b")" "$i12" "$(exp_items "'$i12'")" false)"
 assert_sql "both separate installments were received exactly once" "SELECT (SELECT count(*)=2 FROM public.transactions WHERE id IN ('$t12a','$t12b') AND approval_status='received') AND ((private.subsidy_grant_aggregates('$i12')->>'received_total')::bigint=2000 AND (private.subsidy_grant_aggregates('$i12')->>'pending_grant_total')::bigint=0)"
 
@@ -286,7 +303,7 @@ t13="$(new_uuid)"
 call_as "$accountant" "$(make_create "$t13" "$i13" 1000 1000 "$(exp_items "'$i13'")" NULL)"
 e13="$(exp_items "'$i13'")"; stale_status13="SELECT public.set_subsidy_status('$i13','receipt_submitted',$(item_version "$i13"),'receipt_received','確認中',NULL,false,false)"
 race confirm-backward-status "$accountant" "$(make_confirm "$t13" "$(tx_version "$t13")" "$i13" "$e13" true false)" \
-  "$accountant" "$stale_status13" subsidy_status_conflict
+  "$accountant" "$stale_status13" subsidy_status_conflict 55000
 call_as "$accountant" "SELECT public.set_subsidy_status('$i13','paid',$(item_version "$i13"),'receipt_submitted','修正確認',NULL,false,false)"
 assert_sql "backward status keeps the received grant and marks correction in progress" "SELECT (SELECT approval_status='received' FROM public.transactions WHERE id='$t13') AND (SELECT status='receipt_submitted' AND grant_revision=2 FROM public.subsidy_items WHERE id='$i13') AND (private.subsidy_grant_aggregates('$i13')->>'correction_in_progress')::boolean"
 
@@ -300,7 +317,7 @@ t16="$(new_uuid)"
 call_as "$accountant" "$(make_create "$t16" "$i16" 500 500 "$(exp_items "'$i16'")" NULL)"
 e16="$(exp_items "'$i16'")"; refund16="SELECT public.decide_linked_purchase('$p16',$(tx_version "$p16"),'refund',NULL,'[]'::jsonb,'$e16'::jsonb,'実払戻し')"
 race confirm-purchase-refund "$accountant" "$(make_confirm "$t16" "$(tx_version "$t16")" "$i16" "$e16" false false)" \
-  "$accountant" "$refund16" subsidy_status_conflict
+  "$accountant" "$refund16" subsidy_status_conflict 55000
 call_as "$accountant" "SELECT public.decide_linked_purchase('$p16',$(tx_version "$p16"),'refund',NULL,'[]'::jsonb,'$(exp_items "'$i16'")'::jsonb,'実払戻し')"
 assert_sql "purchase reimbursement remains independent and grant income is retained" "SELECT (SELECT approval_status='refunded' FROM public.transactions WHERE id='$p16') AND (SELECT approval_status='received' FROM public.transactions WHERE id='$t16') AND (private.subsidy_grant_aggregates('$i16')->>'received_total')::bigint=500"
 
@@ -311,9 +328,9 @@ call_as "$accountant" "$(make_create "$t14" "$i14" 1000 1000 "$(exp_items "'$i14
 call_as "$accountant" "$(make_confirm "$t14" "$(tx_version "$t14")" "$i14" "$(exp_items "'$i14'")" true)"
 e14="$(exp_items "'$i14'")"; status14="SELECT public.set_subsidy_status('$i14','paid',$(item_version "$i14"),'receipt_submitted','記録訂正',NULL,false,false)"
 race void-backward-status "$admin" "$(make_void "$t14" "$(tx_version "$t14")" "$e14")" \
-  "$accountant" "$status14" subsidy_status_conflict
+  "$accountant" "$status14" subsidy_status_conflict 55000
 call_as "$accountant" "SELECT public.set_subsidy_status('$i14','receipt_submitted',$(item_version "$i14"),'receipt_submitted','更新確認',NULL,false,false)"
-expect_error "$(make_complete "$(exp_items "'$i14'")")" subsidy_grant_received_required "$accountant"
+expect_error "$(make_complete "$(exp_items "'$i14'")")" subsidy_grant_received_required 42501 "$accountant"
 assert_sql "void keeps a rejected history link and removes received income" "SELECT (SELECT approval_status='rejected' FROM public.transactions WHERE id='$t14') AND ((private.subsidy_grant_aggregates('$i14')->>'received_total')::bigint=0 AND (private.subsidy_grant_aggregates('$i14')->>'historical_grant_link_count')::bigint=1)"
 
 # 14. Soft-delete first × create: the create waits, then visibility validation
@@ -327,18 +344,18 @@ VALUES (:'item','activity',1,'equipment',:'group_id',:'applicant',:fy,
 SQL
 t15="$(new_uuid)"; e15="$(exp_items "'$i15'")"
 race delete-create "$accountant" "SELECT public.soft_delete_subsidy_item('$i15')" \
-  "$accountant" "$(make_create "$t15" "$i15" 1000 1000 "$e15" NULL)" subsidy_item_not_found
+  "$accountant" "$(make_create "$t15" "$i15" 1000 1000 "$e15" NULL)" subsidy_item_not_found P0002
 assert_sql "delete-first left no grant transaction or link" "SELECT (SELECT deleted_at IS NOT NULL FROM public.subsidy_items WHERE id='$i15') AND NOT EXISTS(SELECT 1 FROM public.transactions WHERE id='$t15') AND NOT EXISTS(SELECT 1 FROM public.subsidy_item_links WHERE transaction_id='$t15')"
 
 # 15. Receipt cleanup claim × create with evidence. Claim-first is observed by
 #     the transaction insert trigger; create-first makes cleanup return false.
 i10="$(mk_item)"; t10="$(new_uuid)"; path10="$accountant/pr7-$t10.jpg"; e10="$(exp_items "'$i10'")"
 race receipt-create "$accountant" "$(make_create "$t10" "$i10" 1000 1000 "$e10" "'$path10'")" \
-  service_role "SELECT public.claim_receipt_cleanup('$path10','$accountant')" false
+  service_role "SELECT public.claim_receipt_cleanup('$path10','$accountant')" false none
 assert_sql "committed grant retains its receipt path" "SELECT receipt_url='$path10' AND NOT EXISTS(SELECT 1 FROM public.receipt_cleanup_claims WHERE path='$path10') FROM public.transactions WHERE id='$t10'"
 i11="$(mk_item)"; t11="$(new_uuid)"; path11="$accountant/pr7-$t11.jpg"; e11="$(exp_items "'$i11'")"
 race cleanup-create service_role "SELECT public.claim_receipt_cleanup('$path11','$accountant')" \
-  "$accountant" "$(make_create "$t11" "$i11" 1000 1000 "$e11" "'$path11'")" "Receipt upload has been discarded; upload it again"
+  "$accountant" "$(make_create "$t11" "$i11" 1000 1000 "$e11" "'$path11'")" "Receipt upload has been discarded; upload it again" 23514
 assert_sql "claimed receipt path was not attached to a grant" "SELECT EXISTS(SELECT 1 FROM public.receipt_cleanup_claims WHERE path='$path11') AND NOT EXISTS(SELECT 1 FROM public.transactions WHERE id='$t11')"
 
 if grep -El '40P01|40001|deadlock detected|could not serialize' "$log_dir"/grant-*-$stamp.log >/dev/null 2>&1; then
@@ -346,5 +363,5 @@ if grep -El '40P01|40001|deadlock detected|could not serialize' "$log_dir"/grant
 fi
 restore_flag
 trap - EXIT
-echo "Subsidy grant concurrency: PASS (16 two-session races with independent retries)"
+echo "Subsidy grant concurrency: PASS (17 two-session races with independent retries)"
 echo "Logs: $log_dir/grant-*-$stamp.log"

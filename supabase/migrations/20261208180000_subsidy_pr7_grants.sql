@@ -561,6 +561,7 @@ DECLARE
   v_tx_ids_after uuid[] := '{}'::uuid[];
   v_operation_id uuid;
   v_reason text;
+  v_reason_required boolean := false;
   v_group uuid;
   v_fy integer;
   v_fy_current boolean;
@@ -589,6 +590,7 @@ DECLARE
   v_filing_ids jsonb;
   v_after_approval public.approval_status;
   v_error text;
+  v_constraint_name text;
   v_row record;
 BEGIN
   BEGIN
@@ -683,21 +685,30 @@ BEGIN
       IF (v_item_past OR v_tx_past) AND v_is_admin
         AND NULLIF(pg_catalog.btrim(COALESCE(v_grant ->> 'reason','')), '') IS NULL
       THEN RAISE EXCEPTION 'subsidy_reason_required' USING ERRCODE = '22023'; END IF;
+      v_reason_required := v_item_past OR v_tx_past;
       IF v_item_past OR v_tx_past THEN
         v_warnings := pg_catalog.jsonb_build_array('grant_past_year_change');
       END IF;
 
-      INSERT INTO public.transactions (
-        id, date, amount, description, accounting_group_id, fiscal_year_id,
-        financial_account_id, transaction_kind, approval_status, created_by,
-        approved_by, approved_at, rejected_reason, subsidy_item_id, transfer_id,
-        receipt_url, remarks
-      ) VALUES (
-        p_transaction_id, (v_grant ->> 'date')::date, (v_grant ->> 'amount')::integer,
-        v_grant ->> 'description', v_group, v_fy,
-        (v_grant ->> 'financial_account_id')::uuid, 'income', 'pending', v_actor,
-        NULL, NULL, NULL, NULL, NULL, v_grant ->> 'receipt_url', v_grant ->> 'remarks'
-      ) RETURNING * INTO v_tx_after;
+      BEGIN
+        INSERT INTO public.transactions (
+          id, date, amount, description, accounting_group_id, fiscal_year_id,
+          financial_account_id, transaction_kind, approval_status, created_by,
+          approved_by, approved_at, rejected_reason, subsidy_item_id, transfer_id,
+          receipt_url, remarks
+        ) VALUES (
+          p_transaction_id, (v_grant ->> 'date')::date, (v_grant ->> 'amount')::integer,
+          v_grant ->> 'description', v_group, v_fy,
+          (v_grant ->> 'financial_account_id')::uuid, 'income', 'pending', v_actor,
+          NULL, NULL, NULL, NULL, NULL, v_grant ->> 'receipt_url', v_grant ->> 'remarks'
+        ) RETURNING * INTO v_tx_after;
+      EXCEPTION WHEN unique_violation THEN
+        GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;
+        IF v_constraint_name = 'transactions_pkey' THEN
+          RAISE EXCEPTION 'subsidy_grant_idempotency_conflict' USING ERRCODE = '55000';
+        END IF;
+        RAISE;
+      END;
       INSERT INTO public.subsidy_item_links (
         subsidy_item_id, transaction_id, role, allocated_amount, created_by
       )
@@ -715,7 +726,7 @@ BEGIN
         'transaction_version', v_tx_after.version, 'approval_status', 'pending',
         'dry_run', false, 'applied', true, 'noop', false, 'replayed', false,
         'operation_id', v_operation_id, 'items', v_items, 'warnings', v_warnings,
-        'blockers', '[]'::jsonb, 'can_execute', true, 'reason_required', false,
+        'blockers', '[]'::jsonb, 'can_execute', true, 'reason_required', v_reason_required,
         'old_receipt_url', NULL, 'new_receipt_url', v_tx_after.receipt_url);
       SELECT COALESCE(pg_catalog.jsonb_agg(f.id ORDER BY f.filing_no), '[]'::jsonb)
       INTO v_filing_ids FROM public.subsidy_item_filings f WHERE f.subsidy_item_id = ANY(v_ids);
@@ -825,7 +836,8 @@ BEGIN
         OR v_tx.deleted_at IS NOT NULL
         OR (SELECT COALESCE(sum(l.allocated_amount::bigint),0) FROM public.subsidy_item_links l
             WHERE l.transaction_id = p_transaction_id AND l.role = 'grant') <> v_tx.amount::bigint
-      THEN RAISE EXCEPTION 'subsidy_grant_state_invalid' USING ERRCODE = '22023'; END IF;
+      THEN v_blockers := v_blockers || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+        'code','subsidy_grant_state_invalid','field',NULL,'subsidy_item_id',NULL)); END IF;
       IF EXISTS (SELECT 1 FROM public.subsidy_items si WHERE si.id = ANY(v_ids)
         AND (si.deleted_at IS NOT NULL OR si.ledger_mode IS DISTINCT FROM 'linked'
           OR si.accounting_group_id IS DISTINCT FROM v_tx.accounting_group_id
@@ -846,37 +858,54 @@ BEGIN
 
     -- State and amount checks shared by item-set operations.
     IF p_operation = 'confirm_subsidy_grant' THEN
-      IF v_tx.approval_status IS DISTINCT FROM 'pending' THEN RAISE EXCEPTION 'subsidy_grant_state_invalid' USING ERRCODE = '22023'; END IF;
+      IF v_tx.approval_status IS DISTINCT FROM 'pending' THEN
+        v_blockers := v_blockers || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+          'code','subsidy_grant_state_invalid','field',NULL,'subsidy_item_id',NULL));
+      END IF;
       v_completions := private.subsidy_grant_parse_completions(p_item_completions, v_ids);
       IF EXISTS (SELECT 1 FROM public.subsidy_items si WHERE si.id = ANY(v_ids)
         AND si.status IS DISTINCT FROM 'receipt_submitted')
-      THEN RAISE EXCEPTION 'subsidy_grant_item_not_submitted' USING ERRCODE = '42501'; END IF;
+      THEN v_blockers := v_blockers || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+        'code','subsidy_grant_item_not_submitted','field',NULL,'subsidy_item_id',NULL)); END IF;
       IF EXISTS (SELECT 1 FROM public.subsidy_items si WHERE si.id = ANY(v_ids)
         AND (si.filing_locked IS DISTINCT FROM true
           OR NOT EXISTS (SELECT 1 FROM public.subsidy_item_filings f WHERE f.subsidy_item_id = si.id)))
-      THEN RAISE EXCEPTION 'subsidy_grant_filing_required' USING ERRCODE = '42501'; END IF;
+      THEN v_blockers := v_blockers || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+        'code','subsidy_grant_filing_required','field',NULL,'subsidy_item_id',NULL)); END IF;
     ELSIF p_operation = 'cancel_subsidy_grant' THEN
-      IF v_tx.approval_status IS DISTINCT FROM 'pending' THEN RAISE EXCEPTION 'subsidy_grant_state_invalid' USING ERRCODE = '22023'; END IF;
+      v_reason_required := true;
+      IF v_tx.approval_status IS DISTINCT FROM 'pending' THEN
+        v_blockers := v_blockers || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+          'code','subsidy_grant_state_invalid','field',NULL,'subsidy_item_id',NULL));
+      END IF;
       IF v_reason IS NULL THEN v_blockers := v_blockers || pg_catalog.jsonb_build_array(
         pg_catalog.jsonb_build_object('code','subsidy_reason_required','field','reason','subsidy_item_id',NULL)); END IF;
     ELSIF p_operation = 'void_subsidy_grant' THEN
-      IF v_tx.approval_status IS DISTINCT FROM 'received' THEN RAISE EXCEPTION 'subsidy_grant_state_invalid' USING ERRCODE = '22023'; END IF;
+      v_reason_required := true;
+      IF v_tx.approval_status IS DISTINCT FROM 'received' THEN
+        v_blockers := v_blockers || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+          'code','subsidy_grant_state_invalid','field',NULL,'subsidy_item_id',NULL));
+      END IF;
       IF v_reason IS NULL THEN v_blockers := v_blockers || pg_catalog.jsonb_build_array(
         pg_catalog.jsonb_build_object('code','subsidy_reason_required','field','reason','subsidy_item_id',NULL)); END IF;
       IF EXISTS (SELECT 1 FROM public.subsidy_items si WHERE si.id = ANY(v_ids)
         AND (si.filing_locked IS DISTINCT FROM true
           OR NOT EXISTS (SELECT 1 FROM public.subsidy_item_filings f WHERE f.subsidy_item_id = si.id)))
-      THEN RAISE EXCEPTION 'subsidy_grant_filing_required' USING ERRCODE = '42501'; END IF;
+      THEN v_blockers := v_blockers || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+        'code','subsidy_grant_filing_required','field',NULL,'subsidy_item_id',NULL)); END IF;
     ELSIF p_operation = 'complete_subsidy_grant_items' THEN
+      v_reason_required := true;
       IF v_reason IS NULL THEN v_blockers := v_blockers || pg_catalog.jsonb_build_array(
         pg_catalog.jsonb_build_object('code','subsidy_reason_required','field','reason','subsidy_item_id',NULL)); END IF;
       IF EXISTS (SELECT 1 FROM public.subsidy_items si WHERE si.id = ANY(v_ids)
         AND si.status IS DISTINCT FROM 'receipt_submitted')
-      THEN RAISE EXCEPTION 'subsidy_grant_item_not_submitted' USING ERRCODE = '42501'; END IF;
+      THEN v_blockers := v_blockers || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+        'code','subsidy_grant_item_not_submitted','field',NULL,'subsidy_item_id',NULL)); END IF;
       IF EXISTS (SELECT 1 FROM public.subsidy_items si WHERE si.id = ANY(v_ids)
         AND (si.filing_locked IS DISTINCT FROM true
           OR NOT EXISTS (SELECT 1 FROM public.subsidy_item_filings f WHERE f.subsidy_item_id = si.id)))
-      THEN RAISE EXCEPTION 'subsidy_grant_filing_required' USING ERRCODE = '42501'; END IF;
+      THEN v_blockers := v_blockers || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+        'code','subsidy_grant_filing_required','field',NULL,'subsidy_item_id',NULL)); END IF;
     END IF;
 
     IF p_operation IN ('confirm_subsidy_grant','complete_subsidy_grant_items') THEN
@@ -911,6 +940,7 @@ BEGIN
           v_has_amount_overpay := v_projected > v_approved;
           v_has_purchase_overpay := v_projected > v_purchase_total;
           IF v_short THEN
+            v_reason_required := true;
             v_warnings := v_warnings || pg_catalog.jsonb_build_array('grant_short_final_payment');
             IF v_reason IS NULL THEN v_blockers := v_blockers || pg_catalog.jsonb_build_array(
               pg_catalog.jsonb_build_object('code','subsidy_reason_required','field','reason','subsidy_item_id',v_group)); END IF;
@@ -918,6 +948,7 @@ BEGIN
           IF v_has_amount_overpay THEN v_warnings := v_warnings || pg_catalog.jsonb_build_array('grant_over_approved_amount'); END IF;
           IF v_has_purchase_overpay THEN v_warnings := v_warnings || pg_catalog.jsonb_build_array('grant_over_purchase_total'); END IF;
           IF v_has_amount_overpay OR v_has_purchase_overpay THEN
+            v_reason_required := true;
             IF p_acknowledged IS NOT TRUE THEN v_blockers := v_blockers || pg_catalog.jsonb_build_array(
               pg_catalog.jsonb_build_object('code','subsidy_grant_overpayment_confirmation_required','field','overpayment_confirmed','subsidy_item_id',v_group)); END IF;
             IF v_reason IS NULL THEN v_blockers := v_blockers || pg_catalog.jsonb_build_array(
@@ -955,16 +986,12 @@ BEGIN
       END IF;
     END IF;
 
-    IF p_operation IN ('confirm_subsidy_grant','cancel_subsidy_grant','void_subsidy_grant') THEN
-      IF (p_operation = 'confirm_subsidy_grant' AND v_tx.approval_status <> 'pending')
-        OR (p_operation = 'cancel_subsidy_grant' AND v_tx.approval_status <> 'pending')
-        OR (p_operation = 'void_subsidy_grant' AND v_tx.approval_status <> 'received')
-      THEN RAISE EXCEPTION 'subsidy_grant_state_invalid' USING ERRCODE = '22023'; END IF;
-    END IF;
-
     -- Past-year maintenance always carries an explicit reason, including
     -- confirmation and cancellation by an admin.
     IF p_operation <> 'create_subsidy_grant' THEN
+      IF (v_item_past OR COALESCE(v_tx_past,false)) AND v_is_admin THEN
+        v_reason_required := true;
+      END IF;
       IF (v_item_past OR COALESCE(v_tx_past,false)) AND v_is_admin AND v_reason IS NULL
         AND NOT EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(v_blockers) b(value)
           WHERE b.value ->> 'field' = 'reason')
@@ -993,8 +1020,7 @@ BEGIN
             ELSE NULL END,
           'dry_run',true,'applied',false,'noop',false,'replayed',false,'operation_id',NULL,
           'items',v_items,'warnings',v_warnings,'blockers',v_blockers,'can_execute',false,
-          'reason_required',EXISTS (SELECT 1 FROM pg_catalog.jsonb_array_elements(v_blockers) b(value)
-            WHERE b.value ->> 'field' = 'reason'),
+          'reason_required',v_reason_required,
           'old_receipt_url',v_tx.receipt_url,'new_receipt_url',v_tx.receipt_url);
       END IF;
       v_error := v_blockers -> 0 ->> 'code';
@@ -1020,7 +1046,7 @@ BEGIN
           WHEN p_operation IN ('cancel_subsidy_grant','void_subsidy_grant') THEN 'rejected' ELSE NULL END,
         'dry_run',true,'applied',false,'noop',false,'replayed',false,'operation_id',NULL,
         'items',v_items,'warnings',v_warnings,'blockers','[]'::jsonb,'can_execute',true,
-        'reason_required',pg_catalog.jsonb_array_length(v_warnings) > 0,
+        'reason_required',v_reason_required,
         'old_receipt_url',CASE WHEN p_operation = 'complete_subsidy_grant_items' THEN NULL ELSE v_tx.receipt_url END,
         'new_receipt_url',CASE WHEN p_operation = 'complete_subsidy_grant_items' THEN NULL ELSE v_tx.receipt_url END);
     END IF;
@@ -1126,7 +1152,7 @@ BEGIN
       'approval_status',CASE WHEN p_operation = 'complete_subsidy_grant_items' THEN NULL ELSE v_after_approval END,
       'dry_run',false,'applied',true,'noop',false,'replayed',false,'operation_id',v_operation_id,
       'items',v_items,'warnings',v_warnings,'blockers','[]'::jsonb,'can_execute',true,
-      'reason_required',pg_catalog.jsonb_array_length(v_warnings) > 0,
+      'reason_required',v_reason_required,
       'old_receipt_url',CASE WHEN p_operation = 'complete_subsidy_grant_items' THEN NULL ELSE v_tx.receipt_url END,
       'new_receipt_url',CASE WHEN p_operation = 'complete_subsidy_grant_items' THEN NULL ELSE v_tx_after.receipt_url END);
   EXCEPTION
