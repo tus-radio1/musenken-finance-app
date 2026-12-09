@@ -31,6 +31,7 @@ import {
 import type { SubsidyItem, EditFormState } from "./types";
 import { FileDropzone } from "@/components/receipt/file-dropzone";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
+import { manageEditFieldVisibility } from "./manage-edit-visibility";
 
 type AccountingGroup = { id: string; name: string };
 type Profile = { id: string; name: string };
@@ -77,6 +78,7 @@ export function ManageEditDialog({
   evidenceFile,
   onEvidenceFileChange,
 }: ManageEditDialogProps) {
+  const legacyFieldVisibility = manageEditFieldVisibility(isLinked);
   if (editingItem?.filing_locked) {
     return (
       <FiledItemEditDialog
@@ -151,7 +153,7 @@ export function ManageEditDialog({
                   </div>
                 </div>
 
-                {!isLinked && (<div className="space-y-2">
+                {legacyFieldVisibility.showReceiptDate && (<div className="space-y-2">
                   <Label htmlFor="manage-edit-receipt-date">受領日</Label>
                   <div className="col-span-3">
                     <Input
@@ -320,7 +322,7 @@ export function ManageEditDialog({
               <div className="col-span-3">
                 <Input
                   id="manage-edit-calculated-amount"
-                  readOnly={isLinked}
+                  readOnly={legacyFieldVisibility.calculatedAmountReadOnly}
                   type="number"
                   value={editForm.calculated_amount}
                   onChange={(e) =>
@@ -334,7 +336,7 @@ export function ManageEditDialog({
             </div>
 
             {isLinked && <p>新しい管理方式では、購入額は紐付けた経費申請から集計されます</p>}
-            {!isLinked && (<div className="space-y-2">
+            {legacyFieldVisibility.showActualAmount && (<div className="space-y-2">
               <Label htmlFor="manage-edit-actual-amount">実経費額</Label>
               <div className="col-span-3">
                 <Input
@@ -392,7 +394,7 @@ export function ManageEditDialog({
                 dropzoneClassName="lg:flex-1"
               />
             )}
-            {!isLinked && <FileDropzone
+            {legacyFieldVisibility.showReceiptUpload && <FileDropzone
               label="領収書画像"
               file={file}
               onFileChange={onFileChange}

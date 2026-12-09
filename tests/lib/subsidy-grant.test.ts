@@ -20,6 +20,7 @@ import {
   grantBlockerMessage,
   grantCandidatesForGroup,
   grantCreateFailureOutcome,
+  grantConfirmDefiniteFailureMessage,
   grantCreateKey,
   grantDataIsStale,
   grantEntryLabel,
@@ -36,6 +37,7 @@ import {
   previewNeedsOverpaymentAcknowledgement,
   replacementGrantDraft,
   resultVersionsAreUsable,
+  shouldDiscardGrantEvidence,
   setGrantCompletion,
   toggleGrantRow,
   uniqueGrantWarnings,
@@ -125,6 +127,26 @@ describe("grant result decoder", () => {
     expect(resultVersionsAreUsable(result())).toBe(false);
     expect(resultVersionsAreUsable(result({ dry_run: false, applied: true, operation_id: OPERATION, replayed: true }))).toBe(false);
     expect(resultVersionsAreUsable(result({ dry_run: false, applied: true, operation_id: OPERATION }))).toBe(true);
+  });
+});
+
+describe("7b N3 stale overpayment acknowledgement", () => {
+  it("requests a fresh confirmation only for invalid_input after overpayment was acknowledged", () => {
+    expect(grantConfirmDefiniteFailureMessage("subsidy_invalid_input", { overpayment_confirmed: true }))
+      .toBe("確認内容が変わりました。確認し直してください");
+    expect(grantConfirmDefiniteFailureMessage("subsidy_invalid_input", { overpayment_confirmed: false })).toBeUndefined();
+    expect(grantConfirmDefiniteFailureMessage("subsidy_grant_conflict", { overpayment_confirmed: true })).toBeUndefined();
+  });
+});
+
+describe("7b N5 grant evidence cleanup", () => {
+  it.each([
+    ["an uploaded path after definite failure", { pathExists: true, registered: false, uncertain: false }, true],
+    ["a missing path", { pathExists: false, registered: false, uncertain: false }, false],
+    ["a registered receipt", { pathExists: true, registered: true, uncertain: false }, false],
+    ["an uncertain create outcome", { pathExists: true, registered: false, uncertain: true }, false],
+  ] as const)("returns the cleanup decision for %s", (_case, input, expected) => {
+    expect(shouldDiscardGrantEvidence(input)).toBe(expected);
   });
 });
 

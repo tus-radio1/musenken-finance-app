@@ -29,6 +29,7 @@ import {
   confirmationTargetFromFetch,
   evaluateGrantDraft,
   grantCreateFailureOutcome,
+  shouldDiscardGrantEvidence,
   grantWalletLabel,
   grantCandidatesForGroup,
   grantCreateKey,
@@ -94,7 +95,7 @@ export function GrantEntryDialog({ initialDraft, candidates, groups, wallets, is
 
   const close = () => {
     if (inFlight.current) return;
-    if (uploaded && !registered && !frozen) discardEvidence(uploaded.path);
+    if (uploaded && shouldDiscardGrantEvidence({ pathExists: true, registered: !!registered, uncertain: frozen })) discardEvidence(uploaded.path);
     onClose();
   };
 
@@ -125,7 +126,7 @@ export function GrantEntryDialog({ initialDraft, candidates, groups, wallets, is
         // Never a new UUID here; a stale item version refreshes the candidates, never auto-retries.
         const outcome = grantCreateFailureOutcome(attempt, key, { thrown: false, ...result });
         setAttempt(outcome.attempt);
-        if (path && outcome.attempt.uncertainKey === null) discardEvidence(path);
+        if (path && shouldDiscardGrantEvidence({ pathExists: true, registered: false, uncertain: outcome.attempt.uncertainKey !== null })) discardEvidence(path);
         setError(outcome.message);
         if (outcome.refresh) onRefresh();
         return;
@@ -290,7 +291,7 @@ export function GrantEntryDialog({ initialDraft, candidates, groups, wallets, is
                 <Textarea id="grant-reason" maxLength={1000} value={draft.reason} onChange={(event) => update({ ...draft, reason: event.target.value })} />
               </div>
             )}
-            <FileDropzone label="証憑（任意）" file={receipt.file} onFileChange={(file) => { if (uploaded && !frozen && !registered) discardEvidence(uploaded.path); receipt.setFile(file); setError(null); }}
+            <FileDropzone label="証憑（任意）" file={receipt.file} onFileChange={(file) => { if (uploaded && shouldDiscardGrantEvidence({ pathExists: true, registered: !!registered, uncertain: frozen })) discardEvidence(uploaded.path); receipt.setFile(file); setError(null); }}
               disabled={pending || frozen} error={receipt.error} />
           </fieldset>
 

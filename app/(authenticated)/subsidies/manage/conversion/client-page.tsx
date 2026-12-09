@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { ConversionPreviewDialog } from "@/components/subsidy/conversion-preview-dialog";
 import { conversionMessages } from "@/lib/subsidy-conversion";
 import type { Inventory } from "@/lib/subsidy-conversion";
+import { ErrorState } from "@/components/feedback/error-state";
 
 const classes: Record<string, string> = {
   convertible: "移行可能", needs_manual_action: "事前対応が必要", not_convertible: "移行対象外",
@@ -26,6 +27,7 @@ const reasons: Record<string, string> = {
   unexecuted_no_purchase: "紐付ける購入がないため移行対象外です",
   already_linked: "新しい管理方式で管理されています",
   approved_amount_missing: "算定額を登録してください",
+  soft_deleted: "削除済みの申請です",
 };
 
 export function ConversionInventory({ inventory, profiles, groups }: {
@@ -38,12 +40,14 @@ export function ConversionInventory({ inventory, profiles, groups }: {
     <div className="space-y-5">
       <p>{inventory.fiscal_year_id != null && `${inventory.fiscal_year_id}年度 / `}{inventory.flag_enabled ? "新しい管理方式は有効です" : "新しい管理方式は無効です。プレビューを確認できます。"}</p>
       <p>削除済みは管理者のみ表示</p>
+      {inventory.items.some((row) => row.deleted) && <p>削除済み（{inventory.items.filter((row) => row.deleted).length}件・管理者のみ）</p>}
       {inventory.summary.length === 0 && <p>対象の申請はありません。</p>}
       {[...new Set(inventory.summary.map((row) => row.class))].map((classification) => {
-        const count = inventory.summary.filter((row) => row.class === classification).reduce((total, row) => total + row.items, 0);
+        const rows = inventory.items.filter((row): row is Extract<Inventory["items"][number], { deleted: false }> => !row.deleted && row.class === classification);
+        if (rows.length === 0) return null;
         return <section key={classification} className="space-y-2 rounded-lg border p-4">
-          <h2 className="font-semibold">{classes[classification] ?? "要確認"}（{count}件）</h2>
-          {inventory.items.map((row) => !row.deleted && row.class === classification && (
+          <h2 className="font-semibold">{classes[classification] ?? "要確認"}（{rows.length}件）</h2>
+          {rows.map((row) => (
             <div key={row.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2">
               <div>
                 <p>{row.name} / {name(groups, row.accounting_group_id)}</p>
@@ -60,4 +64,13 @@ export function ConversionInventory({ inventory, profiles, groups }: {
         group={name(groups, item.accounting_group_id)} onClose={() => setSelected(null)} />}
     </div>
   );
+}
+
+export function ConversionInventoryState({ inventory, profiles, groups }: {
+  inventory: Inventory | null;
+  profiles: Record<string, string>;
+  groups: Record<string, string>;
+}) {
+  if (!inventory) return <ErrorState title="移行対象を取得できませんでした" description="ページを再読み込みしてください。" />;
+  return <ConversionInventory inventory={inventory} profiles={profiles} groups={groups} />;
 }

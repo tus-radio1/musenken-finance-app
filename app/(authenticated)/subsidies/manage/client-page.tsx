@@ -20,6 +20,7 @@ import { ManageFilterBar } from "./_components/manage-filter-bar";
 import { ManageMobileCardList } from "./_components/manage-mobile-card-list";
 import { ManageDesktopTable } from "./_components/manage-desktop-table";
 import { ManageEditDialog } from "./_components/manage-edit-dialog";
+import { legacyEditFields } from "./_components/manage-edit-payload";
 import type { SubsidyItem, SortKey, SortOrder, EditFormState } from "./_components/types";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
 import { SubsidyStatusGuide } from "@/components/subsidy/subsidy-status-guide";
@@ -381,7 +382,7 @@ export function SubsidiesManageClientPage({
       name: editForm.name,
       applicant_id: editForm.applicant_id,
       requested_amount: editForm.requested_amount,
-      ...(!isLinked && {
+      ...legacyEditFields(isLinked, {
         approved_amount: editForm.calculated_amount,
         actual_amount: editForm.actual_amount,
         receipt_date: editForm.receipt_date || null,

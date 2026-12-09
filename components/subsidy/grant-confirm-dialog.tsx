@@ -22,6 +22,7 @@ import {
   grantPreviewKey,
   initialGrantCompletions,
   previewNeedsOverpaymentAcknowledgement,
+  grantConfirmDefiniteFailureMessage,
   setGrantCompletion,
   type GrantHistoryEntry,
   type GrantResult,
@@ -46,10 +47,11 @@ export function GrantConfirmDialog({ entry, onClose, onApplied, onConflict, onRe
   const operation = useGrantOperation(confirmSubsidyGrant, {
     onApplied, onConflict,
     onDefiniteFailure: (key, input) => {
-      if (key !== "subsidy_invalid_input" || input.overpayment_confirmed !== true) return;
+      const message = grantConfirmDefiniteFailureMessage(key, input);
+      if (!message) return;
       setAckPrompted(false);
       setAcknowledged(false);
-      return "確認内容が変わりました。確認し直してください";
+      return message;
     },
   });
 

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { isSubsidyPurchaseEnabled } from "@/lib/system-config";
-import { canLinkExistingPurchase, canManageSubsidies } from "@/lib/roles/permissions";
+import { canAccessSubsidyConversion, canLinkExistingPurchase, canManageSubsidies } from "@/lib/roles/permissions";
 import { LinkExistingPurchaseDialog } from "@/components/subsidy/link-existing-purchase-dialog";
 import { SubsidyPurchaseEntry } from "@/components/subsidy/purchase-entry";
 import { readAllSubsidies, readProfilesList } from "@/lib/subsidies-data";
@@ -108,7 +108,7 @@ export default async function SubsidiesManagePage({
           />
         }
       />
-        <Link href="/subsidies/manage/conversion" className="text-sm underline">旧方式からの移行</Link>
+        {canAccessSubsidyConversion(access) && <Link href="/subsidies/manage/conversion" className="text-sm underline">旧方式からの移行</Link>}
         {isReadOnly && (
           <div className="rounded-md border border-warning/50 bg-warning px-4 py-3 text-sm text-warning-foreground">
             過年度データのため閲覧専用です
