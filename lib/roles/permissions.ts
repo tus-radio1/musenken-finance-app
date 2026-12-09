@@ -342,6 +342,9 @@ export function getTransactionRowPermissions(
   if (context.isReadOnly || !context.actorId || tx.transaction_kind === "transfer") {
     return NO_ROW_PERMISSIONS;
   }
+  // Grant transactions change only through the PR7 grant operations on
+  // /subsidies/manage; no ordinary edit, delete or approval affordance.
+  if (tx.subsidy_link?.role === "grant") return NO_ROW_PERMISSIONS;
   if (
     tx.accounting_group_type === GROUP_TYPES.CLUB &&
     !canCreateClubTransaction(access)

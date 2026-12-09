@@ -135,6 +135,14 @@ export function ApprovalActions({
     }
   };
 
+  // Grants are confirmed or cancelled only through the grant operations (PR7).
+  if (subsidyLink?.role === "grant") {
+    return <div className="flex flex-wrap items-center gap-1">
+      <StatusBadge status={status} />
+      <span className="text-xs text-muted-foreground">支援課入金は支援金管理で確認・取消します</span>
+    </div>;
+  }
+
   if (subsidyLink?.role === "purchase") {
     if (status === "refunded" && canCorrectLinked && transactionVersion && amount !== undefined) {
       return <div className="flex flex-wrap items-center gap-1">

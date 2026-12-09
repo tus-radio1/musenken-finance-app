@@ -60,6 +60,10 @@ export type LinkedItemPurchase = {
 
 export type LinkedItemDetail = {
   purchaseLinkCount: number;
+  /**
+   * Readable grant links of any state (history). Never received evidence:
+   * amounts and states come from `readItemGrantSummaries` (PR7).
+   */
   grantLinkCount: number;
   purchases: LinkedItemPurchase[];
 };

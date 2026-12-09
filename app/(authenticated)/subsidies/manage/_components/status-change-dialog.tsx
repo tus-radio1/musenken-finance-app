@@ -8,8 +8,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { getStatusDisplay } from "@/lib/status-display";
 import {
-  mapSubsidyStatusWarning,
   subsidyStatusBlockerMessage,
+  subsidyStatusWarningMessage,
   type SubsidyStatusResult,
 } from "@/lib/subsidy-status";
 import {
@@ -241,7 +241,7 @@ export function StatusChangeDialog({ target, onOpenChange, onDryRun, onExecute, 
               {preview.effects.legacy_ledger_may_change && <li>従来方式の支援金集計が再計算されます。</li>}
             </ul>
             {preview.warnings.length > 0 && <ul className="list-disc space-y-1 pl-5 text-warning-foreground">
-              {preview.warnings.map((warning) => <li key={warning}>{mapSubsidyStatusWarning(warning)}</li>)}
+              {preview.warnings.map((warning) => <li key={warning}>{subsidyStatusWarningMessage(warning, preview.linked)}</li>)}
             </ul>}
             {preview.linked && (
               <LinkedStatusPreview

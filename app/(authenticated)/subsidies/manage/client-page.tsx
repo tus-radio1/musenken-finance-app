@@ -27,6 +27,30 @@ import { StatusChangeDialog, type StatusChangeTarget } from "./_components/statu
 import { LinkedItemDetail } from "./_components/linked-item-detail";
 import type { ItemFiling, LinkedItemDetail as LinkedItemDetailData } from "@/lib/subsidy-filing-data";
 import type { LinkedStatusContext } from "@/lib/subsidy-status";
+import { GrantHistory } from "@/components/subsidy/grant-history";
+import { GrantEntryDialog } from "@/components/subsidy/grant-entry-dialog";
+import { GrantConfirmDialog } from "@/components/subsidy/grant-confirm-dialog";
+import { GrantCancelDialog } from "@/components/subsidy/grant-cancel-dialog";
+import { GrantVoidDialog } from "@/components/subsidy/grant-void-dialog";
+import { GrantCompleteDialog } from "@/components/subsidy/grant-complete-dialog";
+import { Button } from "@/components/ui/button";
+import {
+  emptyGrantDraft,
+  grantDataIsStale,
+  grantWalletChoices,
+  itemGrantBadges,
+  replacementGrantDraft,
+  type GrantCandidate,
+  type GrantDraft,
+  type GrantHistoryEntry,
+  type GrantWallet,
+  type ItemGrantSummary,
+} from "@/lib/subsidy-grant";
+
+type GrantDialogState =
+  | { kind: "confirm" | "cancel" | "void"; entry: GrantHistoryEntry }
+  | { kind: "complete"; item: SubsidyItem; receivedTotal: number }
+  | null;
 
 export function SubsidiesManageClientPage({
   initialData,
@@ -36,6 +60,13 @@ export function SubsidiesManageClientPage({
   isReadOnly = false,
   linkedDetails = {},
   linkedFilings = {},
+  grantSummaries = {},
+  grantCandidates = [],
+  grantWallets = [],
+  grantCreateEnabled = false,
+  grantCreateError = null,
+  canManageGrants = false,
+  today = "",
 }: {
   initialData: SubsidyItem[];
   profiles: { id: string; name: string }[];
@@ -45,6 +76,15 @@ export function SubsidiesManageClientPage({
   /** Linked items only; null when the read failed. */
   linkedDetails?: Record<string, LinkedItemDetailData> | null;
   linkedFilings?: Record<string, ItemFiling[]> | null;
+  /** Grant aggregates and history of linked items; null when the read failed. */
+  grantSummaries?: Record<string, ItemGrantSummary> | null;
+  grantCandidates?: GrantCandidate[];
+  grantWallets?: GrantWallet[];
+  /** Flag on (read server-side, fail closed) and registration inputs loaded. */
+  grantCreateEnabled?: boolean;
+  grantCreateError?: string | null;
+  canManageGrants?: boolean;
+  today?: string;
 }) {
   const ACCOUNTING_USER_ID =
     process.env.NEXT_PUBLIC_ACCOUNTING_SYSTEM_USER_ID ??
@@ -179,18 +219,59 @@ export function SubsidiesManageClientPage({
     sortOrder,
   ]);
 
+  // --- 支援課入金 (PR7) ---
+  const [grantDialog, setGrantDialog] = useState<GrantDialogState>(null);
+  const [grantEntry, setGrantEntry] = useState<{ key: number; draft: GrantDraft } | null>(null);
+  // After a grant change the page data is stale until the refreshed props
+  // arrive; every grant action waits for that fresh load (spec 3.4, 8.3).
+  const [staleGrantData, setStaleGrantData] = useState<{ value: unknown } | null>(null);
+  const grantDataStale = grantDataIsStale(staleGrantData, grantSummaries);
+  const defaultWalletId = grantWalletChoices(grantWallets).defaultId;
+  const refreshGrantData = () => {
+    setStaleGrantData({ value: grantSummaries });
+    router.refresh();
+    window.dispatchEvent(new Event("ledger-refresh"));
+  };
+  const closeGrantDialog = () => setGrantDialog(null);
+  const onGrantConflict = (message: string) => {
+    toast.error(message);
+    setGrantDialog(null);
+    refreshGrantData();
+  };
+  const onGrantReload = () => {
+    setGrantDialog(null);
+    refreshGrantData();
+  };
+  const openGrantEntry = (draft: GrantDraft) => setGrantEntry((current) => ({ key: (current?.key ?? 0) + 1, draft }));
+  const receivedBefore = (entry: GrantHistoryEntry): Map<string, number> => new Map(entry.allocations
+    .map((row) => [row.itemId, grantSummaries?.[row.itemId]] as const)
+    .filter((pair): pair is readonly [string, ItemGrantSummary] => !!pair[1]?.available)
+    .map(([id, summary]) => [id, summary.receivedTotal]));
+
   // --- 購入連携 (PR6) ---
-  // Unknown link facts leave every linked target as a consult hint (fail closed).
+  // Unknown link or grant facts leave every linked target as a consult hint (fail closed).
   const getLinkedContext = (item: SubsidyItem): LinkedStatusContext | null => {
     if (item.ledger_mode !== "linked") return null;
     const detail = linkedDetails?.[item.id];
-    if (!detail) return null;
+    const grant = grantSummaries?.[item.id];
+    if (!detail || !grant || !grant.available) return null;
     return {
       filingLocked: item.filing_locked,
       hasPurchaseLinks: detail.purchaseLinkCount > 0,
-      hasGrantLinks: detail.grantLinkCount > 0,
+      hasGrantLinks: detail.grantLinkCount > 0 || grant.historicalLinkCount > 0,
+      hasPendingGrants: grant.pendingCount > 0,
+      hasReceivedGrants: grant.receivedTotal > 0,
     };
   };
+  const confirmedPurchaseTotal = (item: SubsidyItem): number | null => {
+    const detail = linkedDetails?.[item.id];
+    if (!detail || detail.purchases.some((purchase) => !purchase.visible)) return null;
+    return detail.purchases.filter((purchase) => purchase.confirmed).reduce((sum, purchase) => sum + purchase.allocatedAmount, 0);
+  };
+  const renderGrantBadges = (item: SubsidyItem) => item.ledger_mode !== "linked" ? null : itemGrantBadges(grantSummaries?.[item.id], item.status)
+    .map((badge) => (
+      <span key={badge} className="inline-block rounded border border-warning/50 bg-warning px-1.5 text-[11px] text-warning-foreground">{badge}</span>
+    ));
   // Links of any role lock the group, applicant and amount (the server guard
   // counts both roles); unknown link facts lock them (fail closed).
   const hasItemLinks = (item: SubsidyItem): boolean => {
@@ -205,6 +286,20 @@ export function SubsidiesManageClientPage({
       detail={linkedDetails?.[item.id] ?? null}
       filings={linkedFilings ? linkedFilings[item.id] ?? [] : null}
       canCorrect={isAdmin && !isReadOnly}
+      grantSection={
+        <GrantHistory
+          item={{ id: item.id, name: item.name, status: item.status, filing_locked: item.filing_locked, requested_amount: item.requested_amount, approved_amount: item.approved_amount }}
+          summary={grantSummaries ? grantSummaries[item.id] ?? null : null}
+          confirmedPurchaseTotal={confirmedPurchaseTotal(item)}
+          canManage={canManageGrants && !isReadOnly}
+          isAdmin={isAdmin}
+          controlsDisabled={grantDataStale}
+          onConfirm={(entry) => setGrantDialog({ kind: "confirm", entry })}
+          onCancel={(entry) => setGrantDialog({ kind: "cancel", entry })}
+          onVoid={(entry) => setGrantDialog({ kind: "void", entry })}
+          onComplete={() => setGrantDialog({ kind: "complete", item, receivedTotal: grantSummaries?.[item.id]?.receivedTotal ?? 0 })}
+        />
+      }
     />
   );
 
@@ -404,6 +499,78 @@ export function SubsidiesManageClientPage({
         }}
       />
 
+      {grantDialog?.kind === "confirm" && (
+        <GrantConfirmDialog
+          key={`confirm:${grantDialog.entry.transactionId}:${grantDialog.entry.version}`}
+          entry={grantDialog.entry}
+          receivedBefore={receivedBefore(grantDialog.entry)}
+          onClose={closeGrantDialog}
+          onApplied={() => { toast.success("入金を確認しました"); setGrantDialog(null); refreshGrantData(); }}
+          onConflict={onGrantConflict}
+          onReload={onGrantReload}
+        />
+      )}
+      {grantDialog?.kind === "cancel" && (
+        <GrantCancelDialog
+          key={`cancel:${grantDialog.entry.transactionId}:${grantDialog.entry.version}`}
+          entry={grantDialog.entry}
+          onClose={closeGrantDialog}
+          onApplied={() => { toast.success("入金を取消しました"); refreshGrantData(); }}
+          onConflict={onGrantConflict}
+          onReload={onGrantReload}
+          onReplace={grantCreateEnabled ? (entry) => {
+            setGrantDialog(null);
+            openGrantEntry(replacementGrantDraft(entry, defaultWalletId));
+          } : undefined}
+        />
+      )}
+      {grantDialog?.kind === "void" && isAdmin && (
+        <GrantVoidDialog
+          key={`void:${grantDialog.entry.transactionId}:${grantDialog.entry.version}`}
+          entry={grantDialog.entry}
+          receivedBefore={receivedBefore(grantDialog.entry)}
+          onClose={closeGrantDialog}
+          onApplied={() => { toast.success("入金確認の記録を訂正しました"); setGrantDialog(null); refreshGrantData(); }}
+          onConflict={onGrantConflict}
+          onReload={onGrantReload}
+        />
+      )}
+      {grantDialog?.kind === "complete" && (
+        <GrantCompleteDialog
+          key={`complete:${grantDialog.item.id}:${grantDialog.item.version}`}
+          item={{ id: grantDialog.item.id, status: grantDialog.item.status, version: grantDialog.item.version, name: grantDialog.item.name, receivedTotal: grantDialog.receivedTotal }}
+          onClose={closeGrantDialog}
+          onApplied={() => { toast.success("受領を完了しました"); setGrantDialog(null); refreshGrantData(); }}
+          onConflict={onGrantConflict}
+          onReload={onGrantReload}
+        />
+      )}
+      {grantEntry && (
+        <GrantEntryDialog
+          key={grantEntry.key}
+          initialDraft={grantEntry.draft}
+          candidates={grantCandidates}
+          groups={accountingGroups}
+          wallets={grantWallets}
+          isAdmin={isAdmin}
+          onClose={() => setGrantEntry(null)}
+          onChanged={refreshGrantData}
+          onConflict={(message) => { toast.error(message); refreshGrantData(); }}
+          onRefresh={refreshGrantData}
+          onReload={() => { setGrantEntry(null); refreshGrantData(); }}
+          dataStale={grantDataStale}
+        />
+      )}
+
+      {canManageGrants && (grantCreateEnabled || grantCreateError) && (
+        <section className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3" aria-label="支援課入金">
+          <p className="text-sm text-muted-foreground">支援課から通知された入金を、領収書提出済の品目に配分して登録します。</p>
+          {grantCreateError
+            ? <p role="alert" className="text-sm text-destructive">{grantCreateError}</p>
+            : <Button type="button" disabled={grantDataStale} onClick={() => openGrantEntry(emptyGrantDraft(defaultWalletId, today))}>支援課入金を登録</Button>}
+        </section>
+      )}
+
       <SubsidyStatusGuide />
 
       {/* フィルタバー */}
@@ -430,6 +597,7 @@ export function SubsidiesManageClientPage({
           filteredItems={filteredItems}
           getLinkedContext={getLinkedContext}
           renderLinkedDetail={renderLinkedDetail}
+          renderItemBadges={renderGrantBadges}
           openCards={openCards}
           onToggleCard={toggleCard}
           onStatusChange={handleStatusChange}
@@ -443,6 +611,7 @@ export function SubsidiesManageClientPage({
         filteredItems={filteredItems}
         getLinkedContext={getLinkedContext}
         renderLinkedDetail={renderLinkedDetail}
+        renderItemBadges={renderGrantBadges}
         openDetailRows={openDetailRows}
         onToggleDetailRow={toggleDetailRow}
         onStatusChange={handleStatusChange}

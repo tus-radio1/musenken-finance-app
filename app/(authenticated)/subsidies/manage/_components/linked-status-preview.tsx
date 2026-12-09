@@ -3,6 +3,7 @@
 /**
  * 支援金管理画面: 購入連携のある申請の状況変更プレビュー (PR6)。
  * dry-run が返す集計値だけを表示し、取引の明細は扱わない。
+ * 入金 (PR7) は実受領額・入金確認待ちだけを表示し、受領見込み額は計算しない。
  */
 
 import { formatCurrency } from "@/lib/format";
@@ -45,7 +46,27 @@ export function LinkedStatusPreview({ evidence, to, filingLockedBefore, filingSn
           <dt className="text-muted-foreground">確認できない購入</dt>
           <dd>{uncheckable}件（領収書・金額を確認してください）</dd>
         </>}
+        {evidence.received_total !== undefined && <>
+          <dt className="text-muted-foreground">実受領額</dt>
+          <dd>{formatCurrency(evidence.received_total)}（確認済みの入金 {evidence.confirmed_grant_count ?? 0}件）</dd>
+        </>}
+        {evidence.pending_grant_total !== undefined && <>
+          <dt className="text-muted-foreground">入金確認待ち</dt>
+          <dd>{formatCurrency(evidence.pending_grant_total)}（{evidence.pending_grant_count ?? 0}件）</dd>
+        </>}
       </dl>
+      {(evidence.pending_grant_count ?? 0) > 0 && (
+        <p>未確認の入金があります。入金を確認または取消してから状況を変更してください。</p>
+      )}
+      {(evidence.received_total ?? 0) > 0 && to !== "paid" && (
+        <p>
+          <span className="mr-1 rounded border border-warning/50 bg-warning px-1 text-[11px] text-warning-foreground">修正中</span>
+          入金記録は保持されます。受領済に戻すには、支援課入金の「記録済みの入金で受領を完了」を使います。
+        </p>
+      )}
+      {to === "paid" && (
+        <p>受領済への変更は、支援課入金の確認（品目の入金を完了する）または「記録済みの入金で受領を完了」から行います。</p>
+      )}
       {filingSnapshot === "created" && (
         <div className="rounded-md border border-warning/50 bg-warning px-3 py-2 text-warning-foreground">
           <p className="font-medium">提出すると、この品目の購入内容は変更できなくなります</p>
