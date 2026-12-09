@@ -1,6 +1,7 @@
 "use server";
 
 import { purchaseErrorMessage } from "@/lib/subsidy-purchase";
+import { grantErrorMessage } from "@/lib/subsidy-grant";
 
 /**
  * 取引関連の Server Actions。
@@ -144,6 +145,35 @@ async function checkExistingClubWrite(
     return { ok: false, error: "部全体取引を変更する権限がありません" };
   }
   return { ok: true };
+}
+
+/**
+ * Ordinary transaction actions never write subsidy-linked rows. Purchases go
+ * through the purchase RPCs; grants, including cancelled or voided history,
+ * go through the grant RPCs. Returns the refusal, or null for unlinked rows.
+ * A failed lookup fails closed.
+ */
+async function refuseSubsidyLinkedTransaction(
+  supabase: SupabaseServerClient,
+  transactionId: string,
+  context: string,
+): Promise<{ error: string } | null> {
+  const links = await supabase
+    .from("subsidy_item_links")
+    .select("role")
+    .eq("transaction_id", transactionId)
+    .in("role", ["purchase", "grant"])
+    .limit(1);
+  if (links.error) {
+    console.error(`[${context}] Subsidy links read failed`, links.error);
+    return { error: "購入情報の取得に失敗しました。再読み込みしてください" };
+  }
+  if (!links.data?.length) return null;
+  // A transaction never mixes roles (PR4 invariant), so one row decides.
+  if (links.data[0].role === "grant") {
+    return { error: grantErrorMessage("subsidy_grant_rpc_required_for_write") };
+  }
+  return { error: purchaseErrorMessage("subsidy_purchase_rpc_required") };
 }
 
 async function getDefaultCashWalletId(
@@ -469,13 +499,8 @@ export async function updateTransactionStatus(
     return { error: "対象のデータが見つかりません" };
   }
 
-  const links = await auth.supabase.from("subsidy_item_links").select("id")
-    .eq("transaction_id", transactionId).eq("role", "purchase").limit(1);
-  if (links.error) {
-    console.error("[updateTransactionStatus] Purchase links read failed", links.error);
-    return { error: "購入情報の取得に失敗しました。再読み込みしてください" };
-  }
-  if (links.data?.length) return { error: purchaseErrorMessage("subsidy_purchase_rpc_required") };
+  const linkRefusal = await refuseSubsidyLinkedTransaction(auth.supabase, transactionId, "updateTransactionStatus");
+  if (linkRefusal) return linkRefusal;
 
   // 承認者は管理者と会計のみ。自分の申請は誰も承認できない（管理者を含む）。
   // 過年度の取引は管理者のみ。
@@ -598,13 +623,8 @@ export async function updateTransaction(
     return { error: "対象のデータが見つかりません" };
   }
 
-  const links = await auth.supabase.from("subsidy_item_links").select("id")
-    .eq("transaction_id", id).eq("role", "purchase").limit(1);
-  if (links.error) {
-    console.error("[updateTransaction] Purchase links read failed", links.error);
-    return { error: "購入情報の取得に失敗しました。再読み込みしてください" };
-  }
-  if (links.data?.length) return { error: purchaseErrorMessage("subsidy_purchase_rpc_required") };
+  const linkRefusal = await refuseSubsidyLinkedTransaction(auth.supabase, id, "updateTransaction");
+  if (linkRefusal) return linkRefusal;
 
   const requestedWalletId = values.financial_account_id || undefined;
   const walletChanged =
@@ -910,13 +930,8 @@ export async function deleteTransaction(id: string) {
     return { error: "対象のデータが見つかりません" };
   }
 
-  const links = await auth.supabase.from("subsidy_item_links").select("id")
-    .eq("transaction_id", id).eq("role", "purchase").limit(1);
-  if (links.error) {
-    console.error("[deleteTransaction] Purchase links read failed", links.error);
-    return { error: "購入情報の取得に失敗しました。再読み込みしてください" };
-  }
-  if (links.data?.length) return { error: purchaseErrorMessage("subsidy_purchase_rpc_required") };
+  const linkRefusal = await refuseSubsidyLinkedTransaction(auth.supabase, id, "deleteTransaction");
+  if (linkRefusal) return linkRefusal;
 
   const clubWrite = await checkExistingClubWrite(
     auth.supabase,

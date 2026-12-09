@@ -266,3 +266,12 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 - 状況変更の確認に、入金に関する新しい阻害要因（`subsidy_grant_rpc_required`・`subsidy_pending_grant_requires_cancel`・`subsidy_grant_prevents_unexecuted`）と結果項目を反映しました。入金の取引は出納帳で通常の承認・編集・削除ができません。変更履歴に入金操作の表示を追加しました。
 - テスト: Vitest（入力・結果の検証、プレビューの無効化、登録番号の扱い、権限、集計、表示）と E2E `e2e/subsidy-grant.spec.ts`（14 シナリオ）を追加しました。
 - **本番の `subsidy_linked_ledger_enabled` は `false` のままです。** 有効化は PR8 で行います。
+
+## 支援課入金の直接書き込みの禁止（PR7 7c・2026-12-09）
+
+- マイグレーション `20261208190000_subsidy_pr7_grant_write_guards.sql`: 入金が紐付いた取引を、Data API（`authenticated`・`anon`）から物理削除・変更できないようにしました（`subsidy_grant_rpc_required_for_write`）。確認待ち・確認済み・取消済み・論理削除済みの入金をすべて同じように保護します。変更できるのは備考だけで、全列を送る更新でも備考以外が同じ値なら通ります。今後追加される列も既定で変更不可です。
+- このエラーは、従来の入金向けエラー（PR4 の T3〜T5、7a の確認済み入金の固定）より先に返ります。入金の RPC・サービスロール・マイグレーションは対象外で、紐付けのない収入・購入の取引の動作も変わりません。紐付けテーブルには引き続き Data API からの書き込み権限がありません。
+- 出納帳の通常の承認・編集・削除のサーバー処理（`app/actions.ts`）も、入金が紐付いた取引（取消済みを含む）を書き込み前に拒否し、「支援課入金の専用操作から変更してください」と表示します（7b レビュー N1）。
+- テスト: pgTAP `subsidy_grant_write_guards.test.sql`、並行実行スクリプトに「確認中の入金への直接編集」「備考の直接編集中の確認」の 2 件、Vitest `tests/actions/subsidy-grant-direct-refusal.test.ts` を追加しました。
+- 7b のアプリを本番に反映した後に適用します。7c 適用後に入金を保守できるのは 7b 以降のアプリだけです。
+- 本番の機能フラグは `false` のままです。
