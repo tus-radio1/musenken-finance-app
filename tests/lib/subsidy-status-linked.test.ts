@@ -179,14 +179,39 @@ describe("linked status hint mirrors the evidence-independent PR6 matrix", () =>
     });
   });
 
-  it("blocks every real change except forbidden ones while a grant is linked (O1)", () => {
+  // PR7 spec 6.1 replaces the blanket PR6 O1 grant overlay (intentional change).
+  it("treats rejected or deleted grant history like purchase links: only 受付中 becomes a consult (N2)", () => {
     const rows = matrixFor({ ...none, hasGrantLinks: true });
+    rows.forEach((row, index) => {
+      const expectedRow = index === 0 ? BASE_MATRIX[0] : `c${BASE_MATRIX[index].slice(1)}`;
+      expect(row).toBe(expectedRow);
+    });
+  });
+
+  it("blocks every real change except forbidden ones while a grant awaits confirmation", () => {
+    const rows = matrixFor({ ...none, hasGrantLinks: true, hasPendingGrants: true });
     rows.forEach((row, fromIndex) => {
       [...row].forEach((cell, to) => {
         const want = fromIndex === to ? "." : to === 3 && fromIndex !== 1 ? "f" : "c";
         expect(cell).toBe(want);
       });
     });
+  });
+
+  it("with received money: never 未執行 or status-only 受領済; 受領済 returns only to V, C or S", () => {
+    const rows = matrixFor({ ...none, filingLocked: true, hasGrantLinks: true, hasReceivedGrants: true });
+    const columns = ORDER.length;
+    rows.forEach((row, fromIndex) => {
+      expect(row[ORDER.indexOf("paid")]).toBe(fromIndex === ORDER.indexOf("paid") ? "." : "c");
+      expect(row[ORDER.indexOf("unexecuted")]).toBe(fromIndex === ORDER.indexOf("unexecuted") ? "." : "c");
+      expect(row).toHaveLength(columns);
+    });
+    expect(rows[ORDER.indexOf("paid")]).toBe("cccfc...c.");
+    expect(rows[ORDER.indexOf("receipt_submitted")]).toBe("cccfc...cc");
+  });
+
+  it("a paid item without valid received history stays a consult for every move (spec 6.1)", () => {
+    expect(matrixFor({ ...none, filingLocked: true, hasGrantLinks: true })[ORDER.indexOf("paid")]).toBe("cccfccccc.");
   });
 
   it("dispatches by ledger mode and fails closed without linked context", () => {

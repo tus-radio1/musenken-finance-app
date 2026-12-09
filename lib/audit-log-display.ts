@@ -108,6 +108,40 @@ function linkedStatusDetails(rpc: Record<string, Json | undefined>): string {
   return details.map((detail) => ` / ${detail}`).join("");
 }
 
+/** Japanese names of the PR7 grant RPCs (`_rpc.name`). */
+export const GRANT_RPC_LABELS: Record<string, string> = {
+  create_subsidy_grant: "支援課入金の登録",
+  confirm_subsidy_grant: "支援課入金の確認",
+  cancel_subsidy_grant: "未確認入金の取消",
+  complete_subsidy_grant_items: "記録済み入金で受領完了",
+  void_subsidy_grant: "入金確認の記録訂正",
+};
+
+function completionCount(value: Json | undefined): number {
+  if (!Array.isArray(value)) return 0;
+  return value.filter((row) => !!row && typeof row === "object" && !Array.isArray(row) && row.complete === true).length;
+}
+
+/** Details of a grant semantic event: reason, completions, acknowledgements, self-involvement. */
+function grantRpcDetails(rpc: Record<string, Json | undefined>, name: string): string[] {
+  const details: string[] = [];
+  if (name === "confirm_subsidy_grant") {
+    const completed = completionCount(rpc.completion_flags);
+    details.push(completed > 0 ? `受領完了 ${completed}品目` : "分割入金として確認");
+    if (rpc.overpayment_confirmed === true) details.push("超過入金を確認");
+  }
+  if (name === "void_subsidy_grant") {
+    if (rpc.recording_error_confirmed === true) details.push("記録の誤りとして訂正（返金ではない）");
+    if (Array.isArray(rpc.reopened_item_ids) && rpc.reopened_item_ids.length > 0) {
+      details.push(`受領済から戻した品目 ${rpc.reopened_item_ids.length}件`);
+    }
+  }
+  if (name === "complete_subsidy_grant_items") details.push("新しい入金なし");
+  if (typeof rpc.reason === "string" && rpc.reason) details.push(`理由: ${rpc.reason}`);
+  if (rpc.self_involved === true) details.push("本人が関係する操作");
+  return details;
+}
+
 export function auditRecordSummary(table: string, oldData: Json, newData: Json, recordId: string): string {
   const after = asRecord(newData);
   if (
@@ -121,6 +155,16 @@ export function auditRecordSummary(table: string, oldData: Json, newData: Json, 
   const data = { ...asRecord(oldData), ...asRecord(newData) };
   if (table === "subsidy_items" && after._rpc && typeof after._rpc === "object" && !Array.isArray(after._rpc)) {
     const rpc = after._rpc;
+    if (typeof rpc.name === "string" && GRANT_RPC_LABELS[rpc.name]) {
+      const oldStatus = asRecord(oldData).status;
+      const newStatus = after.status;
+      const transition = typeof oldStatus === "string" && typeof newStatus === "string"
+        ? `${getStatusDisplay("subsidy", oldStatus).label} → ${getStatusDisplay("subsidy", newStatus).label}`
+        : "状況変更";
+      const preserved = rpc.name === "void_subsidy_grant" ? ["入金記録は保持"] : [];
+      return [typeof data.name === "string" && data.name ? data.name : "支援金", GRANT_RPC_LABELS[rpc.name], transition,
+        ...preserved, ...grantRpcDetails(rpc, rpc.name)].join(" / ");
+    }
     if (rpc.name === "set_subsidy_status") {
       const oldStatus = asRecord(oldData).status;
       const newStatus = after.status;
@@ -135,6 +179,10 @@ export function auditRecordSummary(table: string, oldData: Json, newData: Json, 
   }
   if (table === "transactions" && after._rpc && typeof after._rpc === "object" && !Array.isArray(after._rpc)) {
     const rpc = after._rpc;
+    if (typeof rpc.name === "string" && GRANT_RPC_LABELS[rpc.name]) {
+      const amount = typeof after.amount === "number" ? [formatCurrency(after.amount)] : [];
+      return [GRANT_RPC_LABELS[rpc.name], ...amount, ...grantRpcDetails(rpc, rpc.name)].join(" / ");
+    }
     const labels: Record<string, string> = {
       record_subsidy_purchase: "支援金の購入登録", link_existing_subsidy_purchase: "既存経費の紐付け",
       update_linked_purchase: "購入内容の変更", delete_linked_purchase: "購入の削除", decide_linked_purchase: "購入の承認・却下・返金",

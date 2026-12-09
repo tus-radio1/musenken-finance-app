@@ -39,6 +39,8 @@ type ManageDesktopTableProps = {
   isReadOnly: boolean;
   getLinkedContext: (item: SubsidyItem) => LinkedStatusContext | null;
   renderLinkedDetail: (item: SubsidyItem) => ReactNode;
+  /** Grant badges (入金確認待ち / 修正中) of a linked item (PR7). */
+  renderItemBadges?: (item: SubsidyItem) => ReactNode;
 };
 
 /** 支援課へ提出済みでロックされた申請 (PR6)。 */
@@ -58,6 +60,7 @@ export function ManageDesktopTable({
   isReadOnly,
   getLinkedContext,
   renderLinkedDetail,
+  renderItemBadges,
 }: ManageDesktopTableProps) {
   return (
     <div className="border rounded-lg overflow-x-auto bg-card hidden xl:block">
@@ -178,7 +181,8 @@ export function ManageDesktopTable({
                       </SelectContent>
                     </Select>
                     {item.filing_locked && <FilingLockBadge />}
-                    {item.ledger_mode === "linked" && <p className="max-w-[150px] text-[10px] text-muted-foreground">受領済への変更は、入金処理の対応後に利用できます。</p>}
+                    {renderItemBadges?.(item)}
+                    {item.ledger_mode === "linked" && <p className="max-w-[150px] text-[10px] text-muted-foreground">受領済にするには、詳細の支援課入金から確認・完了します。</p>}
                     {item.ledger_mode !== "linked" && item.status === "paid" && <p className="max-w-[150px] text-[10px] text-muted-foreground">受領済からの変更は、会計処理の確認が必要です。</p>}
                     {item.ledger_mode !== "linked" && item.status !== "receipt_submitted" && item.status !== "paid" && <p className="max-w-[150px] text-[10px] text-muted-foreground">受領済にできるのは領収書提出済からのみです。</p>}
                   </div>

@@ -13,3 +13,4 @@ lib/database.types.ts text eol=lf
 # Preserve receipt bytes, including PDF cross-reference offsets.
 e2e/fixtures/*.pdf binary
 e2e/fixtures/*.png binary
+supabase/**/*.sql text eol=lf

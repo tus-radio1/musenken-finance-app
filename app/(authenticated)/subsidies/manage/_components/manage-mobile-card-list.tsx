@@ -44,6 +44,8 @@ type ManageMobileCardListProps = {
   isReadOnly: boolean;
   getLinkedContext: (item: SubsidyItem) => LinkedStatusContext | null;
   renderLinkedDetail: (item: SubsidyItem) => ReactNode;
+  /** Grant badges (入金確認待ち / 修正中) of a linked item (PR7). */
+  renderItemBadges?: (item: SubsidyItem) => ReactNode;
 };
 
 export function ManageMobileCardList({
@@ -55,6 +57,7 @@ export function ManageMobileCardList({
   isReadOnly,
   getLinkedContext,
   renderLinkedDetail,
+  renderItemBadges,
 }: ManageMobileCardListProps) {
   if (filteredItems.length === 0) {
     return (
@@ -155,7 +158,8 @@ export function ManageMobileCardList({
                     })}
                   </SelectContent>
                 </Select>
-                {item.ledger_mode === "linked" && <p className="mt-1 text-xs text-muted-foreground">受領済への変更は、入金処理の対応後に利用できます。</p>}
+                {item.ledger_mode === "linked" && <div className="mt-1 flex flex-wrap gap-1">{renderItemBadges?.(item)}</div>}
+                {item.ledger_mode === "linked" && <p className="mt-1 text-xs text-muted-foreground">受領済にするには、詳細の支援課入金から確認・完了します。</p>}
                 {item.ledger_mode !== "linked" && item.status === "paid" && <p className="mt-1 text-xs text-muted-foreground">受領済からの変更は、会計処理の確認が必要です。</p>}
                 {item.ledger_mode !== "linked" && item.status !== "receipt_submitted" && item.status !== "paid" && <p className="mt-1 text-xs text-muted-foreground">受領済にできるのは領収書提出済からのみです。</p>}
               </div>
