@@ -2,7 +2,8 @@
 
 Date: 2026-12-08. Issue: #90, Option A, design §12 item 7.  
 Destination: `.claude/docs/plans/subsidy-pr7-spec.md`.  
-Status: implementation contract. **User decision (2026-12-08): Q1 = A** — `void_subsidy_grant` is in scope.
+Status: implementation contract. **User decision (2026-12-08): Q1 = A** — `void_subsidy_grant` is in scope.  
+**User decision (2026-12-09): 7b badge = A** — items with partial installments (received > 0, not paid, never 受領済) keep the same 修正中 badge (`correction_in_progress` rule unchanged); help text and manuals explain both cases. No separate installment badge.
 
 This document specifies three releases: **7a DB → 7b app → 7c Data API guards**. It records real subsidy income, supports installments and allocations across several items, and completes linked items only through an explicit grant operation. One 会計/admin may both register and confirm a payment.
 
