@@ -37,21 +37,30 @@ export type SubsidyStatus = Database["public"]["Enums"]["subsidy_status"];
 
 export type SubsidyStatusRestriction = "consult" | "forbidden" | null;
 
-/** Link facts of one linked item that the UI hint needs (spec 4.3). */
+/** Link facts of one linked item that the UI hint needs (PR6 spec 4.3, PR7 spec 6.1). */
 export type LinkedStatusContext = {
   filingLocked: boolean;
   hasPurchaseLinks: boolean;
+  /** Any grant link ever made, including rejected or deleted transactions (N2). */
   hasGrantLinks: boolean;
+  /** A live grant awaiting confirmation. */
+  hasPendingGrants?: boolean;
+  /** Positive received grant income. */
+  hasReceivedGrants?: boolean;
 };
 
 const PRE_APPROVAL_STATUSES: readonly SubsidyStatus[] = [
   "pending", "accounting_received", "application_in_progress", "rejected", "application_rejected",
 ];
 const RECEIPT_STAGE_STATUSES: readonly SubsidyStatus[] = ["receipt_received", "receipt_submitted"];
+/** Backward moves from linked 受領済 that keep the received money (spec 6.1). */
+const PAID_RETURN_TARGETS: readonly SubsidyStatus[] = ["approved", "receipt_received", "receipt_submitted"];
 
 /**
  * UI hint for a linked item, mirroring only the evidence-independent cells
- * of the PR6 linked matrix (overlays O1, O2, O4, O5, O6 and the S row).
+ * of the PR7 linked classifier (spec 6.1): status-only completion is never
+ * possible, pending grants block every real change, received money blocks
+ * 未執行, and a paid item may move back only to the receipt stages or approved.
  * Evidence-dependent outcomes are left to the dry-run, which is authoritative.
  */
 export function getLinkedSubsidyStatusTargetRestriction(
@@ -61,11 +70,14 @@ export function getLinkedSubsidyStatusTargetRestriction(
 ): SubsidyStatusRestriction {
   if (from === to) return null;
   if (to === "rejected" && from !== "accounting_received") return "forbidden";
-  if (context.hasGrantLinks) return "consult";
+  if (to === "paid") return "consult";
+  if (context.hasPendingGrants) return "consult";
+  if (from === "paid" && !context.hasReceivedGrants) return "consult";
+  if (context.hasReceivedGrants && to === "unexecuted") return "consult";
+  if (from === "paid") return PAID_RETURN_TARGETS.includes(to) ? null : "consult";
   if (context.filingLocked && PRE_APPROVAL_STATUSES.includes(to)) return "consult";
-  if (from === "paid" || to === "paid") return "consult";
   if (PRE_APPROVAL_STATUSES.includes(from) && RECEIPT_STAGE_STATUSES.includes(to)) return "consult";
-  if (to === "pending" && context.hasPurchaseLinks) return "consult";
+  if (to === "pending" && (context.hasPurchaseLinks || context.hasGrantLinks)) return "consult";
   if (from === "receipt_submitted" && PRE_APPROVAL_STATUSES.includes(to)) return "consult";
   return null;
 }
@@ -107,6 +119,13 @@ const linkedEvidenceSchema = z.object({
   grant_link_count: nonNegativeInt,
   filing_count: nonNegativeInt,
   next_filing_no: z.number().int().positive(),
+  // PR7 7a: optional grant aggregates (spec 6.1). Absent on pre-7a databases.
+  received_total: nonNegativeInt.optional(),
+  confirmed_grant_count: nonNegativeInt.optional(),
+  pending_grant_count: nonNegativeInt.optional(),
+  pending_grant_total: nonNegativeInt.optional(),
+  correction_in_progress: z.boolean().optional(),
+  historical_grant_link_count: nonNegativeInt.optional(),
 });
 
 export type SubsidyLinkedEvidence = z.infer<typeof linkedEvidenceSchema>;
@@ -174,6 +193,9 @@ const STATUS_ERROR_MESSAGES = {
   subsidy_filing_immutable: "提出記録は変更・削除できません",
   subsidy_status_rpc_required: "画面を再読み込みして、状況変更から操作してください",
   subsidy_version_managed_by_database: "申請の更新情報が不正です。再読み込みしてください",
+  subsidy_grant_rpc_required: "受領の完了は支援課入金の操作から行ってください",
+  subsidy_grant_prevents_unexecuted: "確認済みの入金があるため未執行にはできません",
+  subsidy_pending_grant_requires_cancel: "未確認の入金を確認または取消してから状況を変更してください",
 } as const;
 
 export type SubsidyStatusErrorKey = keyof typeof STATUS_ERROR_MESSAGES;
@@ -203,6 +225,9 @@ const EXPECTED_SQLSTATES: Record<SubsidyStatusErrorKey, readonly string[]> = {
   subsidy_filing_immutable: ["42501"],
   subsidy_status_rpc_required: ["42501"],
   subsidy_version_managed_by_database: ["42501"],
+  subsidy_grant_rpc_required: ["42501"],
+  subsidy_grant_prevents_unexecuted: ["42501"],
+  subsidy_pending_grant_requires_cancel: ["42501"],
 };
 
 export function getSubsidyStatusErrorKey(error: unknown): SubsidyStatusActionErrorKey {
@@ -240,6 +265,18 @@ const WARNING_MESSAGES: Record<SubsidyStatusWarning, string> = {
 };
 
 export function mapSubsidyStatusWarning(warning: SubsidyStatusWarning): string {
+  return WARNING_MESSAGES[warning];
+}
+
+/**
+ * Warning text in the context of one preview. For a linked item with received
+ * grant money, the existing `transactions_preserved` key means the payment
+ * record stays (PR7 spec 6.1): 「入金記録は保持されます」.
+ */
+export function subsidyStatusWarningMessage(warning: SubsidyStatusWarning, linked?: Pick<SubsidyLinkedEvidence, "received_total"> | null): string {
+  if (warning === "transactions_preserved" && (linked?.received_total ?? 0) > 0) {
+    return "入金記録は保持されます。実受領額は変わりません。";
+  }
   return WARNING_MESSAGES[warning];
 }
 

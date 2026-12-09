@@ -275,8 +275,8 @@ export function ApplicationsTable({
                 </TableHeader>
                 <TableBody>
                   {filtered.map((tx) => {
-                    const canEdit = !tx.isReadOnly && (tx.subsidy_link?.role === "purchase" ? canEditLinkedPurchase(access, tx, actorId) : canEditTransaction(access, tx, actorId));
-                    const canDelete = !tx.isReadOnly && (tx.subsidy_link?.role === "purchase" ? canDeleteLinkedPurchase(access, tx, actorId) : canDeleteTransaction(access, tx, actorId));
+                    const canEdit = !tx.isReadOnly && tx.subsidy_link?.role !== "grant" && (tx.subsidy_link?.role === "purchase" ? canEditLinkedPurchase(access, tx, actorId) : canEditTransaction(access, tx, actorId));
+                    const canDelete = !tx.isReadOnly && tx.subsidy_link?.role !== "grant" && (tx.subsidy_link?.role === "purchase" ? canDeleteLinkedPurchase(access, tx, actorId) : canDeleteTransaction(access, tx, actorId));
                     return (
                       <TableRow key={tx.id}>
                         <TableCell className="font-medium">
@@ -366,8 +366,8 @@ export function ApplicationsTable({
           {/* Mobile / Tablet card layout (below xl) */}
           <div className="xl:hidden space-y-3">
             {filtered.map((tx) => {
-              const canEdit = !tx.isReadOnly && (tx.subsidy_link?.role === "purchase" ? canEditLinkedPurchase(access, tx, actorId) : canEditTransaction(access, tx, actorId));
-              const canDelete = !tx.isReadOnly && (tx.subsidy_link?.role === "purchase" ? canDeleteLinkedPurchase(access, tx, actorId) : canDeleteTransaction(access, tx, actorId));
+              const canEdit = !tx.isReadOnly && tx.subsidy_link?.role !== "grant" && (tx.subsidy_link?.role === "purchase" ? canEditLinkedPurchase(access, tx, actorId) : canEditTransaction(access, tx, actorId));
+              const canDelete = !tx.isReadOnly && tx.subsidy_link?.role !== "grant" && (tx.subsidy_link?.role === "purchase" ? canDeleteLinkedPurchase(access, tx, actorId) : canDeleteTransaction(access, tx, actorId));
               return (
                 <Collapsible
                   key={tx.id}

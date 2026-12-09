@@ -1,10 +1,13 @@
 import { isSubsidyPurchaseEnabled } from "@/lib/system-config";
-import { canLinkExistingPurchase } from "@/lib/roles/permissions";
+import { canLinkExistingPurchase, canManageSubsidies } from "@/lib/roles/permissions";
 import { LinkExistingPurchaseDialog } from "@/components/subsidy/link-existing-purchase-dialog";
 import { SubsidyPurchaseEntry } from "@/components/subsidy/purchase-entry";
 import { readAllSubsidies, readProfilesList } from "@/lib/subsidies-data";
 import { readEligibleManagerPurchaseItems } from "@/lib/subsidy-purchase-data";
 import { readItemFilings, readLinkedItemDetails, type ItemFiling, type LinkedItemDetail } from "@/lib/subsidy-filing-data";
+import { readGrantCandidates, readGrantWallets, readItemGrantSummaries } from "@/lib/subsidy-grant-data";
+import { grantWalletChoices, type GrantCandidate, type GrantWallet, type ItemGrantSummary } from "@/lib/subsidy-grant";
+import { formatDateForDatabase } from "@/lib/date";
 import { getCurrentUser, getCurrentRoles } from "@/lib/auth/context";
 import type { AuthContext } from "@/lib/auth/types";
 import { redirect } from "next/navigation";
@@ -59,13 +62,18 @@ export default async function SubsidiesManagePage({
     fiscalYears?.find((fy) => fy.year === selectedYear)?.is_current ??
     false;
 
-  const purchaseEnabled = canLinkExistingPurchase(access) && await isSubsidyPurchaseEnabled();
+  // One server-side, fail-closed flag read gates new purchases and new grants.
+  const linkedFlag = !access.isTier7 && canManageSubsidies(access) && await isSubsidyPurchaseEnabled();
+  const purchaseEnabled = canLinkExistingPurchase(access) && linkedFlag;
   const purchaseItems = purchaseEnabled ? await readEligibleManagerPurchaseItems(auth) : [];
   const result = await readAllSubsidies(auth, access, selectedYear);
 
   const isAdmin = result.isAdmin || false;
   const isReadOnly = !isCurrentFY && !isAdmin;
   const linked = result.error ? { details: null, filings: null } : await readLinkedData(auth, result.data ?? []);
+  const grants = result.error
+    ? { summaries: null, candidates: [], wallets: [], createError: null }
+    : await readGrantData(auth, result.data ?? [], { isAdmin: result.isAdmin || false, createEnabled: linkedFlag });
 
   if (result.error) {
     return (
@@ -115,6 +123,13 @@ export default async function SubsidiesManagePage({
           isReadOnly={isReadOnly}
           linkedDetails={linked.details}
           linkedFilings={linked.filings}
+          grantSummaries={grants.summaries}
+          grantCandidates={grants.candidates}
+          grantWallets={grants.wallets}
+          grantCreateEnabled={linkedFlag && grants.createError === null}
+          grantCreateError={grants.createError}
+          canManageGrants={!access.isTier7 && canManageSubsidies(access)}
+          today={formatDateForDatabase(new Date())}
         />
     </PageShell>
   );
@@ -136,5 +151,34 @@ async function readLinkedData(
   return {
     details: details.status === "fulfilled" ? details.value : null,
     filings: filings.status === "fulfilled" ? filings.value : null,
+  };
+}
+
+/**
+ * Grant aggregates and history of the listed linked items, plus registration
+ * inputs while new grants are enabled. A failed history read becomes an error
+ * state (null), never zero totals; a failed candidate or wallet read disables
+ * new registration only, keeping maintenance of existing grants available.
+ */
+async function readGrantData(
+  auth: AuthContext,
+  items: { id: string; ledger_mode: string; status: string }[],
+  options: { isAdmin: boolean; createEnabled: boolean },
+): Promise<{ summaries: Record<string, ItemGrantSummary> | null; candidates: GrantCandidate[]; wallets: GrantWallet[]; createError: string | null }> {
+  const linkedItems = items.filter((item) => item.ledger_mode === "linked").map((item) => ({ id: item.id, status: item.status }));
+  const [summaries, registration] = await Promise.allSettled([
+    readItemGrantSummaries(auth, linkedItems),
+    options.createEnabled
+      ? Promise.all([readGrantCandidates(auth, { isAdmin: options.isAdmin }), readGrantWallets(auth)])
+      : Promise.resolve([[], []] as [GrantCandidate[], GrantWallet[]]),
+  ]);
+  if (summaries.status === "rejected") console.error("[subsidies/manage] Grant read failed", summaries.reason);
+  if (registration.status === "rejected") console.error("[subsidies/manage] Grant registration read failed", registration.reason);
+  const [candidates, wallets] = registration.status === "fulfilled" ? registration.value : [[], []];
+  return {
+    summaries: summaries.status === "fulfilled" ? summaries.value : null,
+    candidates,
+    wallets: grantWalletChoices(wallets).options,
+    createError: registration.status === "rejected" ? "入金の登録に必要な情報を取得できませんでした。再読み込みしてください" : null,
   };
 }
