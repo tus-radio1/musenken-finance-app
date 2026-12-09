@@ -233,14 +233,14 @@ isOneToOne: false
                   ]
                 },"subsidy_items": {
                   Row: {
-                    "accounting_group_id": string,"actual_amount": number | null,"applicant_id": string,"approved_amount": number | null,"category": Database["public"]['Enums']["subsidy_category"],"created_at": string | null,"date": string,"deleted_at": string | null,"evidence_url": string | null,"expense_type": Database["public"]['Enums']["subsidy_expense_type"],"filing_locked": boolean,"fiscal_year_id": number,"id": string,"income_type": Database["public"]['Enums']["income_type"],"justification": string | null,"ledger_mode": string,"name": string,"purchase_revision": number,"receipt_date": string | null,"receipt_url": string | null,"remarks": string | null,"requested_amount": number,"status": Database["public"]['Enums']["subsidy_status"],"term": number,"updated_at": string | null,"usage_period": string | null,"version": number
+                    "accounting_group_id": string,"actual_amount": number | null,"applicant_id": string,"approved_amount": number | null,"category": Database["public"]['Enums']["subsidy_category"],"created_at": string | null,"date": string,"deleted_at": string | null,"evidence_url": string | null,"expense_type": Database["public"]['Enums']["subsidy_expense_type"],"filing_locked": boolean,"fiscal_year_id": number,"grant_revision": number,"id": string,"income_type": Database["public"]['Enums']["income_type"],"justification": string | null,"ledger_mode": string,"name": string,"purchase_revision": number,"receipt_date": string | null,"receipt_url": string | null,"remarks": string | null,"requested_amount": number,"status": Database["public"]['Enums']["subsidy_status"],"term": number,"updated_at": string | null,"usage_period": string | null,"version": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "accounting_group_id": string,"actual_amount"?: number | null,"applicant_id": string,"approved_amount"?: number | null,"category": Database["public"]['Enums']["subsidy_category"],"created_at"?: string | null,"date"?: string,"deleted_at"?: string | null,"evidence_url"?: string | null,"expense_type": Database["public"]['Enums']["subsidy_expense_type"],"filing_locked"?: boolean,"fiscal_year_id": number,"id"?: string,"income_type"?: Database["public"]['Enums']["income_type"],"justification"?: string | null,"ledger_mode"?: string,"name": string,"purchase_revision"?: number,"receipt_date"?: string | null,"receipt_url"?: string | null,"remarks"?: string | null,"requested_amount": number,"status"?: Database["public"]['Enums']["subsidy_status"],"term"?: number,"updated_at"?: string | null,"usage_period"?: string | null,"version"?: number
+                    "accounting_group_id": string,"actual_amount"?: number | null,"applicant_id": string,"approved_amount"?: number | null,"category": Database["public"]['Enums']["subsidy_category"],"created_at"?: string | null,"date"?: string,"deleted_at"?: string | null,"evidence_url"?: string | null,"expense_type": Database["public"]['Enums']["subsidy_expense_type"],"filing_locked"?: boolean,"fiscal_year_id": number,"grant_revision"?: number,"id"?: string,"income_type"?: Database["public"]['Enums']["income_type"],"justification"?: string | null,"ledger_mode"?: string,"name": string,"purchase_revision"?: number,"receipt_date"?: string | null,"receipt_url"?: string | null,"remarks"?: string | null,"requested_amount": number,"status"?: Database["public"]['Enums']["subsidy_status"],"term"?: number,"updated_at"?: string | null,"usage_period"?: string | null,"version"?: number
                   }
                   Update: {
-                    "accounting_group_id"?: string,"actual_amount"?: number | null,"applicant_id"?: string,"approved_amount"?: number | null,"category"?: Database["public"]['Enums']["subsidy_category"],"created_at"?: string | null,"date"?: string,"deleted_at"?: string | null,"evidence_url"?: string | null,"expense_type"?: Database["public"]['Enums']["subsidy_expense_type"],"filing_locked"?: boolean,"fiscal_year_id"?: number,"id"?: string,"income_type"?: Database["public"]['Enums']["income_type"],"justification"?: string | null,"ledger_mode"?: string,"name"?: string,"purchase_revision"?: number,"receipt_date"?: string | null,"receipt_url"?: string | null,"remarks"?: string | null,"requested_amount"?: number,"status"?: Database["public"]['Enums']["subsidy_status"],"term"?: number,"updated_at"?: string | null,"usage_period"?: string | null,"version"?: number
+                    "accounting_group_id"?: string,"actual_amount"?: number | null,"applicant_id"?: string,"approved_amount"?: number | null,"category"?: Database["public"]['Enums']["subsidy_category"],"created_at"?: string | null,"date"?: string,"deleted_at"?: string | null,"evidence_url"?: string | null,"expense_type"?: Database["public"]['Enums']["subsidy_expense_type"],"filing_locked"?: boolean,"fiscal_year_id"?: number,"grant_revision"?: number,"id"?: string,"income_type"?: Database["public"]['Enums']["income_type"],"justification"?: string | null,"ledger_mode"?: string,"name"?: string,"purchase_revision"?: number,"receipt_date"?: string | null,"receipt_url"?: string | null,"remarks"?: string | null,"requested_amount"?: number,"status"?: Database["public"]['Enums']["subsidy_status"],"term"?: number,"updated_at"?: string | null,"usage_period"?: string | null,"version"?: number
                   }
                   Relationships: [
                     {
@@ -421,8 +421,17 @@ isOneToOne: false
 "can_view_club_ledger":
 { Args: Record<PropertyKey, never>; Returns: boolean
                            },
+"cancel_subsidy_grant":
+{ Args: { "p_dry_run"?: boolean,"p_expected_items": Json,"p_expected_tx_version": number,"p_reason": string,"p_transaction_id": string }; Returns: Json
+                           },
 "claim_receipt_cleanup":
 { Args: { "p_owner_id": string,"p_path": string }; Returns: boolean
+                           },
+"complete_subsidy_grant_items":
+{ Args: { "p_dry_run"?: boolean,"p_expected_items": Json,"p_reason"?: string }; Returns: Json
+                           },
+"confirm_subsidy_grant":
+{ Args: { "p_dry_run"?: boolean,"p_expected_items": Json,"p_expected_tx_version": number,"p_item_completions": Json,"p_overpayment_confirmed"?: boolean,"p_reason"?: string,"p_transaction_id": string }; Returns: Json
                            },
 "correct_linked_purchase_allocation":
 { Args: { "p_allocations": Json,"p_dry_run": boolean,"p_expected_items": Json,"p_expected_tx_version": number,"p_reason": string,"p_transaction_id": string }; Returns: Json
@@ -432,6 +441,9 @@ isOneToOne: false
                            },
 "create_fiscal_year_budgets":
 { Args: { "p_budgets": Json,"p_year": number }; Returns: number
+                           },
+"create_subsidy_grant":
+{ Args: { "p_allocations": Json,"p_expected_items": Json,"p_grant": Json,"p_transaction_id": string }; Returns: Json
                            },
 "create_transfer":
 { Args: { "p_amount": number,"p_created_by"?: string,"p_date": string,"p_description": string,"p_from_account_id": string,"p_receipt_url"?: string,"p_remarks"?: string,"p_to_account_id": string }; Returns: string
@@ -529,6 +541,9 @@ isOneToOne: false
                            },
 "upsert_budget":
 { Args: { "p_amount": number,"p_carryover_amount"?: number,"p_fiscal_year"?: number,"p_group_id": string }; Returns: string
+                           },
+"void_subsidy_grant":
+{ Args: { "p_dry_run"?: boolean,"p_expected_items": Json,"p_expected_tx_version": number,"p_reason": string,"p_recording_error_confirmed": boolean,"p_transaction_id": string }; Returns: Json
                            }
           }
           Enums: {
