@@ -4,6 +4,7 @@ import { createAdminClient } from "@/utils/supabase/server";
 import { resolveAuthWithRoles } from "@/lib/auth/context";
 import { isTier7 } from "@/lib/roles/permissions";
 import { uploadRateLimiter } from "@/lib/rate-limit";
+import { removeUnreferencedReceipt } from "@/lib/receipt-storage";
 import {
   ALLOWED_RECEIPT_MIME_TYPES,
   MAX_RECEIPT_FILE_SIZE_BYTES,
@@ -59,7 +60,7 @@ function uploadLimitMessage(resetAt: number): string {
   return `アップロード回数の上限に達しました。${retryMinutes}分後に再試行してください。`;
 }
 
-/** Issue a one-use signed Storage upload capability for a server-generated path. */
+/** Issue a capability to upload once to a server-generated, non-overwriting path; it remains valid for about two hours. */
 export async function createReceiptUploadUrlAction(input: unknown) {
   const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error };
@@ -123,7 +124,7 @@ export async function completeReceiptUploadAction(input: unknown) {
 
     if (!metadataMatches) {
       try {
-        await admin.storage.from("receipts").remove([filePath]);
+        await removeUnreferencedReceipt(filePath, authResult.context.userId);
       } catch {
         // The verification failure is returned even if best-effort cleanup fails.
       }

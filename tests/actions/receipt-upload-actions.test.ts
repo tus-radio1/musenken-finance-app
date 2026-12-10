@@ -18,10 +18,13 @@ const createSignedUploadUrl = vi.fn();
 const info = vi.fn();
 const remove = vi.fn();
 const checkRateLimit = vi.fn();
+const createAdminClient = vi.fn(() => ({ storage: { from: () => ({ createSignedUploadUrl, info, remove }) } }));
+const removeUnreferencedReceipt = vi.fn();
 
 vi.mock("@/utils/supabase/server", () => ({
-  createAdminClient: () => ({ storage: { from: () => ({ createSignedUploadUrl, info, remove }) } }),
+  createAdminClient,
 }));
+vi.mock("@/lib/receipt-storage", () => ({ removeUnreferencedReceipt }));
 vi.mock("@/lib/auth/context", () => ({
   resolveAuthWithRoles: () => Promise.resolve(state.auth),
 }));
@@ -40,6 +43,7 @@ beforeEach(() => {
   createSignedUploadUrl.mockResolvedValue({ data: { token: "opaque-token" }, error: null });
   info.mockResolvedValue({ data: { size: 128, contentType: "application/pdf" }, error: null });
   remove.mockResolvedValue({ data: [], error: null });
+  removeUnreferencedReceipt.mockResolvedValue(false);
 });
 
 describe("createReceiptUploadUrlAction", () => {
@@ -48,26 +52,37 @@ describe("createReceiptUploadUrlAction", () => {
     expect(await createReceiptUploadUrlAction({ size: 1, mimeType: "application/pdf" })).toHaveProperty("error");
     expect(checkRateLimit).not.toHaveBeenCalled();
     expect(createSignedUploadUrl).not.toHaveBeenCalled();
+    expect(createAdminClient).not.toHaveBeenCalled();
 
     state.auth = { ok: true, context: { userId: USER_ID }, access: {} };
     state.tier7 = true;
     expect(await createReceiptUploadUrlAction({ size: 1, mimeType: "application/pdf" })).toEqual({ error: "申請の作成権限がありません" });
     expect(checkRateLimit).not.toHaveBeenCalled();
+    expect(createAdminClient).not.toHaveBeenCalled();
   });
 
-  it("rejects invalid sizes, MIME types, and extra client fields before signing", async () => {
+  it("rejects missing or malformed descriptors and extra client fields before signing", async () => {
     for (const input of [
+      undefined,
+      {},
+      { size: 1 },
+      { mimeType: "application/pdf" },
+      { size: "1", mimeType: "application/pdf" },
+      { size: 1.5, mimeType: "application/pdf" },
       { size: 0, mimeType: "application/pdf" },
       { size: -1, mimeType: "application/pdf" },
       { size: MAX_RECEIPT_FILE_SIZE_BYTES + 1, mimeType: "application/pdf" },
       { size: Number.MAX_SAFE_INTEGER + 1, mimeType: "application/pdf" },
       { size: 1, mimeType: "text/html" },
       { size: 1, mimeType: "application/pdf", filePath: OWNED_PDF },
+      { size: 1, mimeType: "application/pdf", bucket: "receipts" },
     ]) {
       expect(await createReceiptUploadUrlAction(input)).toHaveProperty("error");
     }
     expect(checkRateLimit).not.toHaveBeenCalled();
     expect(createSignedUploadUrl).not.toHaveBeenCalled();
+    expect(createAdminClient).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it("accepts exactly the limit and signs a server-generated path with upsert disabled", async () => {
@@ -78,7 +93,7 @@ describe("createReceiptUploadUrlAction", () => {
 
     expect(result).toMatchObject({ success: true, token: "opaque-token" });
     const filePath = (result as { filePath: string }).filePath;
-    expect(filePath).toMatch(new RegExp(`^${USER_ID}/[0-9a-f-]{36}\\.pdf$`));
+    expect(filePath).toMatch(new RegExp(`^${USER_ID}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.pdf$`));
     expect(createSignedUploadUrl).toHaveBeenCalledWith(filePath, { upsert: false });
     expect(checkRateLimit).toHaveBeenCalledOnce();
   });
@@ -89,6 +104,7 @@ describe("createReceiptUploadUrlAction", () => {
     expect(result).toEqual({ error: "アップロード回数の上限に達しました。2分後に再試行してください。" });
     expect(checkRateLimit).toHaveBeenCalledOnce();
     expect(createSignedUploadUrl).not.toHaveBeenCalled();
+    expect(createAdminClient).not.toHaveBeenCalled();
   });
 
   it("returns a bounded error when signing fails", async () => {
@@ -96,6 +112,13 @@ describe("createReceiptUploadUrlAction", () => {
     const result = await createReceiptUploadUrlAction({ size: 1, mimeType: "application/pdf" });
     expect(result).toEqual({ error: "アップロードに失敗しました" });
     expect(JSON.stringify(result)).not.toContain("private storage detail");
+  });
+
+  it("returns a bounded error when the signing promise rejects", async () => {
+    createSignedUploadUrl.mockRejectedValue(new Error("private signing detail"));
+    const result = await createReceiptUploadUrlAction({ size: 1, mimeType: "application/pdf" });
+    expect(result).toEqual({ error: "アップロードに失敗しました" });
+    expect(JSON.stringify(result)).not.toContain("private signing detail");
   });
 });
 
@@ -120,6 +143,8 @@ describe("completeReceiptUploadAction", () => {
   it("rejects foreign paths and traversal before Storage access", async () => {
     expect(await completeReceiptUploadAction({ filePath: `22222222-2222-4222-8222-222222222222/${OWNED_PDF}` })).toHaveProperty("error");
     expect(await completeReceiptUploadAction({ filePath: `${USER_ID}/../other/receipt.pdf` })).toHaveProperty("error");
+    expect(await completeReceiptUploadAction({ filePath: `${USER_ID}/aaaaaaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.pdf` })).toHaveProperty("error");
+    expect(await completeReceiptUploadAction({ filePath: `${USER_ID}/folder/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.pdf` })).toHaveProperty("error");
     expect(info).not.toHaveBeenCalled();
   });
 
@@ -131,19 +156,49 @@ describe("completeReceiptUploadAction", () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it("deletes an oversize object and rejects invalid MIME and path-extension mismatches", async () => {
-    info.mockResolvedValueOnce({ data: { size: MAX_RECEIPT_FILE_SIZE_BYTES + 1, contentType: "application/pdf" }, error: null });
-    expect(await completeReceiptUploadAction({ filePath: OWNED_PDF })).toHaveProperty("error");
-    expect(remove).toHaveBeenCalledWith([OWNED_PDF]);
+  it("fails closed on malformed metadata including absent, zero, fractional, or string sizes and missing MIME", async () => {
+    const malformedMetadata = [
+      { contentType: "application/pdf" },
+      { size: 0, contentType: "application/pdf" },
+      { size: 1.5, contentType: "application/pdf" },
+      { size: "128", contentType: "application/pdf" },
+      { size: 128 },
+      { size: MAX_RECEIPT_FILE_SIZE_BYTES + 1, contentType: "application/pdf" },
+      { size: 128, contentType: "text/html" },
+    ];
 
-    info.mockResolvedValueOnce({ data: { size: 128, contentType: "text/html" }, error: null });
-    expect(await completeReceiptUploadAction({ filePath: OWNED_PDF })).toHaveProperty("error");
-    expect(remove).toHaveBeenCalledWith([OWNED_PDF]);
+    for (const data of malformedMetadata) {
+      info.mockResolvedValueOnce({ data, error: null });
+      expect(await completeReceiptUploadAction({ filePath: OWNED_PDF })).toEqual({ error: "書類の形式またはサイズが正しくありません" });
+    }
+    expect(removeUnreferencedReceipt).toHaveBeenCalledTimes(malformedMetadata.length);
+    expect(remove).not.toHaveBeenCalled();
+  });
 
-    const pngPath = `${USER_ID}/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.png`;
-    info.mockResolvedValueOnce({ data: { size: 128, contentType: "application/pdf" }, error: null });
-    expect(await completeReceiptUploadAction({ filePath: pngPath })).toHaveProperty("error");
-    expect(remove).toHaveBeenCalledWith([pngPath]);
+  it("keeps a referenced mismatched object and returns the verification error", async () => {
+    info.mockResolvedValueOnce({ data: { size: 128, contentType: "image/png" }, error: null });
+    removeUnreferencedReceipt.mockResolvedValueOnce(false);
+
+    expect(await completeReceiptUploadAction({ filePath: OWNED_PDF })).toEqual({ error: "書類の形式またはサイズが正しくありません" });
+    expect(removeUnreferencedReceipt).toHaveBeenCalledWith(OWNED_PDF, USER_ID);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("cleans an unreferenced mismatched object but still returns the verification error", async () => {
+    info.mockResolvedValueOnce({ data: { size: 128, contentType: "image/png" }, error: null });
+    removeUnreferencedReceipt.mockResolvedValueOnce(true);
+
+    expect(await completeReceiptUploadAction({ filePath: OWNED_PDF })).toEqual({ error: "書類の形式またはサイズが正しくありません" });
+    expect(removeUnreferencedReceipt).toHaveBeenCalledWith(OWNED_PDF, USER_ID);
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("returns the metadata error even if protected cleanup unexpectedly rejects", async () => {
+    info.mockResolvedValueOnce({ data: { size: 128, contentType: "image/png" }, error: null });
+    removeUnreferencedReceipt.mockRejectedValueOnce(new Error("cleanup detail"));
+
+    expect(await completeReceiptUploadAction({ filePath: OWNED_PDF })).toEqual({ error: "書類の形式またはサイズが正しくありません" });
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it("rejects a path with an unsupported extension", async () => {

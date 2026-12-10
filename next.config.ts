@@ -60,7 +60,9 @@ const nextConfig: NextConfig = {
                 "'self'",
                 "https://*.supabase.co",
                 "wss://*.supabase.co",
-                "http://127.0.0.1:54321",
+                ...(!isVercelDeployment && process.env.NODE_ENV !== "production"
+                  ? ["http://127.0.0.1:54321"]
+                  : []),
                 supabaseOrigin,
               ].filter(Boolean).join(" "),
               "frame-ancestors 'none'",

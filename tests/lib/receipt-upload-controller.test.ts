@@ -176,8 +176,82 @@ describe("receipt upload controller", () => {
     expect(await controller.upload()).toEqual({ error: "アップロード回数の上限です" });
     expect(controller.getSnapshot().error).toBe("アップロード回数の上限です");
     expect(await controller.upload()).toEqual({ filePath: FILE_PATH });
+    expect(controller.getSnapshot()).toMatchObject({ status: "done", error: null });
     expect(createReceiptUploadUrlAction).toHaveBeenCalledTimes(2);
   });
+
+  it("does not discard B's path when cancelled upload A finishes after B receives its path", async () => {
+    const pathA = "member/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.pdf";
+    const pathB = "member/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.pdf";
+    const fileA = pdf();
+    const fileB = new File(["second receipt"], "second.pdf", { type: "application/pdf" });
+    const finishTransfers = new Map<string, (result: { data: { path: string }; error: null }) => void>();
+    vi.mocked(createReceiptUploadUrlAction)
+      .mockResolvedValueOnce({ success: true, filePath: pathA, token: "token-a" })
+      .mockResolvedValueOnce({ success: true, filePath: pathB, token: "token-b" });
+    vi.mocked(completeReceiptUploadAction).mockImplementation(async (input) => ({
+      success: true,
+      filePath: (input as { filePath: string }).filePath,
+    }));
+    uploadToSignedUrl.mockImplementation((path: string) => new Promise((resolve) => {
+      finishTransfers.set(path, resolve as (result: { data: { path: string }; error: null }) => void);
+    }));
+
+    const controller = createReceiptUploadController();
+    controller.setFile(fileA);
+    const uploadA = controller.upload();
+    await vi.waitFor(() => expect(finishTransfers.has(pathA)).toBe(true));
+
+    controller.cancel();
+    controller.setFile(fileB);
+    const uploadB = controller.upload();
+    await vi.waitFor(() => expect(finishTransfers.has(pathB)).toBe(true));
+
+    finishTransfers.get(pathA)?.({ data: { path: pathA }, error: null });
+    expect(await uploadA).toHaveProperty("error");
+    expect(discardReceiptUpload).toHaveBeenCalledWith(pathA);
+    expect(discardReceiptUpload).not.toHaveBeenCalledWith(pathB);
+    expect(controller.getSnapshot()).toMatchObject({ file: fileB, status: "uploading", error: null });
+
+    finishTransfers.get(pathB)?.({ data: { path: pathB }, error: null });
+    expect(await uploadB).toEqual({ filePath: pathB });
+    expect(completeReceiptUploadAction).toHaveBeenCalledWith({ filePath: pathB });
+    expect(controller.getSnapshot()).toMatchObject({ file: fileB, status: "done", error: null });
+    expect(discardReceiptUpload).not.toHaveBeenCalledWith(pathB);
+  });
+
+  it.each(["transfer error", "completion error", "completion path mismatch", "completion exception"] as const)(
+    "preserves a newly selected file when a late %s finishes cleanup",
+    async (failureStage) => {
+      let finishDiscard!: (result: { success: true }) => void;
+      vi.mocked(discardReceiptUpload).mockImplementation(() => new Promise((resolve) => {
+        finishDiscard = resolve as (result: { success: true }) => void;
+      }));
+      if (failureStage === "transfer error") {
+        uploadToSignedUrl.mockResolvedValueOnce({ data: null, error: { message: "transfer failed" } });
+      } else if (failureStage === "completion error") {
+        vi.mocked(completeReceiptUploadAction).mockResolvedValueOnce({ error: "completion failed" });
+      } else if (failureStage === "completion path mismatch") {
+        vi.mocked(completeReceiptUploadAction).mockResolvedValueOnce({ success: true, filePath: "member/different.pdf" });
+      } else {
+        vi.mocked(completeReceiptUploadAction).mockRejectedValueOnce(new Error("completion unavailable"));
+      }
+
+      const controller = createReceiptUploadController();
+      const fileA = pdf();
+      const fileB = new File(["new selection"], "new.pdf", { type: "application/pdf" });
+      controller.setFile(fileA);
+      const uploadA = controller.upload();
+      await vi.waitFor(() => expect(discardReceiptUpload).toHaveBeenCalledWith(FILE_PATH));
+
+      controller.cancel();
+      controller.setFile(fileB);
+      finishDiscard({ success: true });
+
+      expect(await uploadA).toHaveProperty("error");
+      expect(controller.getSnapshot()).toEqual({ file: fileB, status: "idle", error: null });
+    },
+  );
 
   it("cleans an issued path when cancellation happens while the issuance action is pending", async () => {
     const controller = createReceiptUploadController();

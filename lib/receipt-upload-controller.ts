@@ -50,11 +50,13 @@ export function createReceiptUploadController() {
   let state: ReceiptUploadState = { file: null, status: "idle", error: null };
   let generation = 0;
   let submissions = 0;
-  const pendingPaths = new Set<string>();
-  const cleanup = async (): Promise<void> => {
+  const pendingPaths = new Map<string, number>();
+  const cleanup = async (ownerGeneration?: number): Promise<void> => {
     if (submissions > 0) return;
-    const paths = [...pendingPaths];
-    pendingPaths.clear();
+    const paths = [...pendingPaths.entries()]
+      .filter(([, pathGeneration]) => ownerGeneration === undefined || pathGeneration === ownerGeneration)
+      .map(([path]) => path);
+    paths.forEach((path) => pendingPaths.delete(path));
     await Promise.all(paths.map(async (path) => {
       try {
         const result = await discardReceiptUpload(path);
@@ -135,11 +137,10 @@ export function createReceiptUploadController() {
         const issuedPath = "filePath" in issued ? issued.filePath : undefined;
         if (issuedPath) {
           activePath = issuedPath;
-          pendingPaths.add(issuedPath);
+          pendingPaths.set(issuedPath, uploadGeneration);
         }
         if (uploadGeneration !== generation) {
-          if (activePath) pendingPaths.add(activePath);
-          await cleanup();
+          await cleanup(uploadGeneration);
           return { error: UPLOAD_SESSION_CANCELED_ERROR };
         }
         if ("error" in issued) return fail(issued.error ?? "書類のアップロードに失敗しました");
@@ -152,44 +153,47 @@ export function createReceiptUploadController() {
             contentType: preparedFile.type,
           });
         if (uploadGeneration !== generation) {
-          if (activePath) pendingPaths.add(activePath);
-          await cleanup();
+          await cleanup(uploadGeneration);
           return { error: UPLOAD_SESSION_CANCELED_ERROR };
         }
         if (transfer.error) {
-          await cleanup();
+          await cleanup(uploadGeneration);
+          if (uploadGeneration !== generation) return { error: UPLOAD_SESSION_CANCELED_ERROR };
           return fail(storageErrorMessage(transfer.error));
         }
 
         const completed = await completeReceiptUploadAction({ filePath: issued.filePath });
         if (uploadGeneration !== generation) {
-          pendingPaths.add(issued.filePath);
-          await cleanup();
+          await cleanup(uploadGeneration);
           return { error: UPLOAD_SESSION_CANCELED_ERROR };
         }
         if ("error" in completed) {
-          await cleanup();
+          await cleanup(uploadGeneration);
+          if (uploadGeneration !== generation) return { error: UPLOAD_SESSION_CANCELED_ERROR };
           return fail(completed.error ?? "書類のアップロードに失敗しました");
         }
         if (!completed.filePath || completed.filePath !== issued.filePath) {
-          await cleanup();
+          await cleanup(uploadGeneration);
+          if (uploadGeneration !== generation) return { error: UPLOAD_SESSION_CANCELED_ERROR };
           return fail("書類のアップロードに失敗しました");
         }
 
         update({ ...state, status: "done", error: null });
         if (uploadGeneration !== generation) {
-          if (activePath) pendingPaths.add(activePath);
-          await cleanup();
+          await cleanup(uploadGeneration);
+          if (uploadGeneration !== generation) return { error: UPLOAD_SESSION_CANCELED_ERROR };
           return { error: UPLOAD_SESSION_CANCELED_ERROR };
         }
         return { filePath: completed.filePath };
       } catch (error) {
         if (uploadGeneration !== generation) {
-          if (activePath) pendingPaths.add(activePath);
-          await cleanup();
+          await cleanup(uploadGeneration);
           return { error: UPLOAD_SESSION_CANCELED_ERROR };
         }
-        if (activePath) await cleanup();
+        if (activePath) {
+          await cleanup(uploadGeneration);
+          if (uploadGeneration !== generation) return { error: UPLOAD_SESSION_CANCELED_ERROR };
+        }
         const message = stage === "preparing"
           ? getReceiptFileErrorMessage(error, "書類の準備中にエラーが発生しました")
           : storageErrorMessage(error);
