@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { test, expect } from "@playwright/test";
 import {
   authPath, groups, localAdmin, openLedger, seedExpense, setupMetadata,
@@ -26,6 +27,51 @@ for (const role of ["accounting", "admin"] as const) {
         .select("approval_status, approved_by").eq("id", id).single();
       expect(error).toBeNull();
       expect(data).toEqual({ approval_status: "approved", approved_by: (await setupMetadata()).userIds[role] });
+    });
+
+    test("requires a reason to reject and shows it to the applicant", async ({ page, browser }) => {
+      const description = uniqueDescription(`${role} rejection`);
+      const reason = `領収書の宛名が違います\n再発行してください ${randomUUID()}`;
+      const id = await seedExpense("memberA", description);
+      await openLedger(page, groups.team.name);
+      const row = transactionRow(page, description);
+      await expect(row).toBeVisible();
+      await row.getByRole("button", { name: "却下する", exact: true }).click();
+
+      const dialog = page.getByRole("alertdialog");
+      const confirm = dialog.getByRole("button", { name: "却下する", exact: true });
+      const reasonInput = dialog.getByLabel("却下理由（必須）");
+      await expect(confirm).toBeDisabled();
+      await reasonInput.fill("   ");
+      await expect(confirm).toBeDisabled();
+      // The textarea caps input at 500 characters, so a longer value is cut off.
+      await reasonInput.fill("あ".repeat(501));
+      await expect(reasonInput).toHaveValue("あ".repeat(500));
+
+      await reasonInput.fill(reason);
+      await expect(confirm).toBeEnabled();
+      await confirm.click();
+      await expect(row).toContainText("却下");
+      await expect(row).toContainText(reason.split("\n")[0]);
+
+      const { data, error } = await localAdmin().from("transactions")
+        .select("approval_status, rejected_reason").eq("id", id).single();
+      expect(error).toBeNull();
+      expect(data).toEqual({ approval_status: "rejected", rejected_reason: reason });
+
+      // The applicant sees the reason in their own application list.
+      const applicant = await browser.newContext({ storageState: authPath("memberA") });
+      try {
+        const applicantPage = await applicant.newPage();
+        await applicantPage.goto("/applications");
+        const applicantRow = transactionRow(applicantPage, description);
+        await expect(applicantRow).toBeVisible();
+        await expect(applicantRow).toContainText("却下理由");
+        await expect(applicantRow).toContainText(reason.split("\n")[0]);
+        await expect(applicantRow).toContainText("再発行してください");
+      } finally {
+        await applicant.close();
+      }
     });
 
     test("has no normal approval button on their own pending expense", async ({ page }) => {

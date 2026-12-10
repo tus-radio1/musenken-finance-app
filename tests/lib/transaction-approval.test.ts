@@ -50,3 +50,29 @@ describe("approvalFieldsForDecision", () => {
     });
   });
 });
+
+describe("rejection reason storage", () => {
+  it("stores the trimmed reason when the edit form rejects a row", () => {
+    expect(approvalFieldsForStatusChange("rejected", ACTOR_ID, NOW, "  重複 ")).toEqual({
+      approval_status: "rejected",
+      approved_by: ACTOR_ID,
+      approved_at: NOW,
+      rejected_reason: "重複",
+    });
+  });
+
+  it.each(["pending", "approved", "accepted", "refunded"] as const)(
+    "ignores a reason when the status becomes %s",
+    (status) => {
+      expect(approvalFieldsForStatusChange(status, ACTOR_ID, NOW, "x")).toMatchObject({
+        rejected_reason: null,
+      });
+    },
+  );
+
+  it("trims the reason of a decision", () => {
+    expect(approvalFieldsForDecision("rejected", ACTOR_ID, NOW, " 理由 ")).toMatchObject({
+      rejected_reason: "理由",
+    });
+  });
+});

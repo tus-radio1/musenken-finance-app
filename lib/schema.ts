@@ -6,6 +6,10 @@
  */
 
 import { z } from "zod";
+import {
+  REJECTED_REASON_MAX_LENGTH,
+  REJECTED_REASON_TOO_LONG_ERROR,
+} from "@/lib/rejected-reason";
 
 export const formSchema = z.object({
   date: z.date({
@@ -43,6 +47,18 @@ export const formSchema = z.object({
       "received",
     ])
     .optional(),
+  // 却下理由: ここでは長さだけを検証する。「却下への変更時は必須」は
+  // 状態遷移の判定が要るため、フォーム送信時と updateTransaction で行う。
+  rejected_reason: z.string().nullable().optional(),
+}).superRefine((data, ctx) => {
+  if (data.approval_status !== "rejected") return;
+  if ((data.rejected_reason ?? "").trim().length > REJECTED_REASON_MAX_LENGTH) {
+    ctx.addIssue({
+      code: "custom",
+      message: REJECTED_REASON_TOO_LONG_ERROR,
+      path: ["rejected_reason"],
+    });
+  }
 });
 
 export const transferFormSchema = z

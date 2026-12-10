@@ -52,7 +52,9 @@ test.describe("accounting transfers and audit logs", () => {
     await expect(page.getByRole("heading", { name: "変更履歴", exact: true })).toBeVisible();
     await page.getByLabel("対象", { exact: true }).selectOption("transactions");
     await page.getByLabel("操作", { exact: true }).selectOption("INSERT");
-    await page.getByLabel("変更者", { exact: true }).selectOption(metadata.userIds.accounting);
+    await page.getByRole("combobox", { name: "変更者", exact: true }).click();
+    await page.getByPlaceholder("名前で検索").fill("E2E Accounting");
+    await page.getByRole("option", { name: "E2E Accounting", exact: true }).click();
     await page.getByRole("button", { name: "絞り込む", exact: true }).click();
     const entries = page.getByRole("list", { name: "変更履歴一覧" }).getByRole("listitem").filter({ hasText: description });
     await expect(entries).toHaveCount(2);

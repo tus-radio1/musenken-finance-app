@@ -331,3 +331,18 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 - Scope: migration `20261210150000_ensure_member_lifecycle_roles.sql` inserts `仮部員` / `OB・OG` (general, global) only when no row with that name exists (prod no-op); pgTAP `member_lifecycle_roles.test.sql`. No app/seed changes.
 - Acceptance: `supabase db reset --local && supabase test db --local && supabase db lint --local --fail-on error --level error`.
 - Closes: #87.
+- Status (2026-12-10): DONE. PR #199 → release PR #200; staging + production deploys succeeded; prod read-only check: one row each, migration recorded. #87 closed; branch deleted.
+
+## Current Work: Issue #70 rejection reason + member search combobox (Codex handoff)
+
+<!-- Maintained by the Claude main agent. Last updated: 2026-12-10. -->
+
+- Two parallel branches from develop ef41901, each in its own worktree (Sonnet implementers):
+  - `fix/issue-70-rejected-reason`: rejection reason REQUIRED (trimmed, max 500) from both the approval dialog and the edit form (new `components/transaction/rejected-reason-field.tsx`, not admin-fields.tsx); shown as 「却下理由」 in the applicant's expense list and the ledger detail; E2E 承認・却下 asserts it. No migration. Closes #70.
+  - `feat/member-search-combobox`: shadcn Command (cmdk) combobox for all 4 member pickers (ledger edit 申請者/承認者, subsidy edit 申請者, subsidy filter 申請者, audit-log 操作者); shared `buildMemberOptions` puts 「会計」 first (after 「(未設定)」/「すべて」 sentinels); IME Enter must not select.
+- User decisions (2026-12-10): reason required; combobox applies to all 4 pickers.
+- Status (2026-12-10): both implemented; worktrees were cut from main 10fc40e, so main rebased each onto develop ef41901 → combobox 87fa2fc, #70 e19fe98. Main verified both: lint, typecheck, vitest (combobox 1258, #70 1284). Combobox added deps cmdk + dev jsdom/@testing-library. #70 assumption: legacy rejected rows with NULL reason must get a reason when edited; admins may edit the reason of an already-rejected row.
+- Opus reviews: #70 FIX-FIRST (legacy NULL-reason rejected rows uneditable) → fixed 709ec2f: reason required only on transition INTO rejected (client onSubmit + server isStatusChanged); empty reason on unchanged rejected row keeps stored value; vitest 1304. Combobox SHIP w/ minors → fixed 9c0e205 (highlight current selection, JP a11y labels, NFKC search, audit page uses await getAccountingUserId(), form keyed by params, jsdom pinned 27.0.1 for Node 22); vitest 1261.
+- Known follow-up (pre-existing, not fixed): subsidies manage client-page reads accounting id from NEXT_PUBLIC env/fallback, not DB system_config.
+- E2E (local, all projects): #70 709ec2f 139 passed / 4 skipped; combobox 9c0e205 137 passed / 4 skipped.
+- 2026-12-10: PR #201 (#70) CI green, merged to develop (5a28c0e) with user OK (auto-mode classifier blocks `gh pr merge` without explicit user approval). PR #202 (combobox) rebased onto 5a28c0e; vitest 1329. Next: #202 CI → merge (ask user), release PR develop → main, Production approval, close #70.

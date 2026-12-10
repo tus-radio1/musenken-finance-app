@@ -62,9 +62,11 @@ import { useReceiptUpload } from "@/components/receipt/use-receipt-upload";
 import { parseDateInputValue, parseDateOnly } from "@/lib/date";
 import { ACCOUNTING_USER_ID_FALLBACK } from "@/lib/system-config.shared";
 import { canClosePurchaseDraft } from "@/lib/purchase-draft";
+import { isRejectionTransition, parseRejectedReason } from "@/lib/rejected-reason";
 
 import { ReceiptUpload } from "@/components/transaction/receipt-upload";
 import { AdminFields } from "@/components/transaction/admin-fields";
+import { RejectedReasonField } from "@/components/transaction/rejected-reason-field";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
 
 import { fetchSubsidyPurchaseFormOptions } from "@/app/(authenticated)/subsidies/purchase-search-actions";
@@ -95,6 +97,7 @@ type TransactionData = {
   financial_account_name?: string | null;
   financial_account_is_active?: boolean | null;
   approval_status?: string | null;
+  rejected_reason?: string | null;
   receipt_url?: string | null;
   remarks?: string | null;
   created_by?: string | null;
@@ -217,6 +220,11 @@ function TransactionFormInner({
             created_by: initialData.created_by ?? undefined,
             approved_by: initialData.approved_by || null,
             approval_status: (initialData.approval_status || "pending") as FormValues["approval_status"],
+            // 却下理由欄は承認ステータス欄と同時にだけ表示する。非表示のときは
+            // 値を持たせず、見えない欄の検証で送信が止まらないようにする。
+            rejected_reason: canChangeApprovalStatus
+              ? (initialData.rejected_reason ?? "")
+              : undefined,
           }
         : {
             date: new Date(),
@@ -229,7 +237,7 @@ function TransactionFormInner({
             description: purchasePreset ? `[支援金] ${purchasePreset.name}` : "",
             remarks: "",
           },
-    [initialData, defaultFinancialAccountId, purchasePreset],
+    [initialData, defaultFinancialAccountId, purchasePreset, canChangeApprovalStatus],
   );
 
   const form = useForm<FormValues, unknown, FormOutputValues>({
@@ -240,6 +248,7 @@ function TransactionFormInner({
   const watchedType = useWatch({ control: form.control, name: "type" });
   const watchedGroup = useWatch({ control: form.control, name: "accounting_group_id" });
   const watchedAmount = useWatch({ control: form.control, name: "amount" });
+  const watchedApprovalStatus = useWatch({ control: form.control, name: "approval_status" });
 
   const walletOptions = useMemo(() => {
     const active = (financialAccounts ?? []).filter((account) => account.is_active === true);
@@ -258,6 +267,17 @@ function TransactionFormInner({
     (financialAccountLoadError || !(financialAccounts ?? []).some((account) => account.is_active === true));
 
   async function onSubmit(values: FormOutputValues) {
+    // 却下への変更時だけ理由を必須にする（既に却下済みの取引の編集では不要）。
+    if (
+      canChangeApprovalStatus &&
+      isRejectionTransition(initialData?.approval_status, values.approval_status)
+    ) {
+      const reasonResult = parseRejectedReason(values.rejected_reason);
+      if (!reasonResult.ok) {
+        form.setError("rejected_reason", { message: reasonResult.error });
+        return;
+      }
+    }
     await withSubmission(async () => {
       const isPurchase = !!linked || allocations.length > 0;
       let newlyUploadedReceiptPath: string | null = null;
@@ -588,6 +608,10 @@ function TransactionFormInner({
             isEditing={!!initialData}
             canChangeApprovalStatus={canChangeApprovalStatus}
           />
+          {/* 承認ステータスが「却下」のときだけ却下理由を入力させる（必須） */}
+          {canChangeApprovalStatus && watchedApprovalStatus === "rejected" && (
+            <RejectedReasonField form={form} />
+          )}
 
           {/* 備考 */}
           <FormField
