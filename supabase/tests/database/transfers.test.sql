@@ -29,7 +29,10 @@ INSERT INTO public.user_roles (user_id, role_id) VALUES
 ('a2510000-0000-4000-8000-000000000005', 'a2520000-0000-4000-8000-000000000005'),
 ('a2510000-0000-4000-8000-000000000006', 'a2520000-0000-4000-8000-000000000006');
 SELECT plan(20);
-INSERT INTO public.fiscal_years (year, start_date, end_date) VALUES (2097, '2097-04-01', '2098-03-31') ON CONFLICT (year) DO NOTHING;
+-- Issue #71: 会計 may create transfers only in the current fiscal year, so the
+-- fixture year becomes the current one for this test.
+UPDATE public.fiscal_years SET is_current = false WHERE is_current IS TRUE;
+INSERT INTO public.fiscal_years (year, start_date, end_date, is_current) VALUES (2097, '2097-04-01', '2098-03-31', true) ON CONFLICT (year) DO UPDATE SET is_current = true;
 INSERT INTO public.financial_accounts (id, name, type) VALUES ('a2530000-0000-4000-8000-000000000001','P2 cash','cash'), ('a2530000-0000-4000-8000-000000000002','P2 bank','bank');
 INSERT INTO public.transactions (id, date, amount, description, accounting_group_id, fiscal_year_id, created_by, approval_status, financial_account_id, transaction_kind)
 SELECT 'a2540000-0000-4000-8000-000000000001', '2097-05-01', -100, 'P2 own expense', id, 2097, 'a2510000-0000-4000-8000-000000000003', 'pending', 'a2530000-0000-4000-8000-000000000001', 'expense'
@@ -41,7 +44,7 @@ SELECT is((SELECT count(*) FROM public.transactions WHERE description = 'P2 tran
 SELECT ok((SELECT count(DISTINCT transfer_id) = 1 AND count(transfer_id) = 2 AND sum(amount) = 0
   AND min(amount) = -700 AND max(amount) = 700
   AND bool_and(transaction_kind = 'transfer' AND approval_status = 'approved'
-    AND created_by = 'a2510000-0000-4000-8000-000000000003' AND approved_by = 'a2510000-0000-4000-8000-000000000003' AND approved_at IS NOT NULL
+    AND created_by = '9701edd2-bd9d-4d57-9dd6-7235686103bf' AND approved_by = '9701edd2-bd9d-4d57-9dd6-7235686103bf' AND approved_at IS NOT NULL
     AND fiscal_year_id = 2097
     AND accounting_group_id IN (SELECT id FROM public.accounting_groups WHERE type = 'club')
     AND ((amount < 0 AND financial_account_id = 'a2530000-0000-4000-8000-000000000001') OR (amount > 0 AND financial_account_id = 'a2530000-0000-4000-8000-000000000002')))
@@ -89,7 +92,7 @@ SELECT is((SELECT count(*) FROM public.transactions WHERE description = 'P2 tran
 SELECT ok((SELECT count(DISTINCT transfer_id) = 1 AND count(transfer_id) = 2 AND sum(amount) = 0
   AND min(amount) = -700 AND max(amount) = 700
   AND bool_and(transaction_kind = 'transfer' AND approval_status = 'approved'
-    AND created_by = 'a2510000-0000-4000-8000-000000000004' AND approved_by = 'a2510000-0000-4000-8000-000000000004' AND approved_at IS NOT NULL
+    AND created_by = '9701edd2-bd9d-4d57-9dd6-7235686103bf' AND approved_by = '9701edd2-bd9d-4d57-9dd6-7235686103bf' AND approved_at IS NOT NULL
     AND fiscal_year_id = 2097
     AND accounting_group_id IN (SELECT id FROM public.accounting_groups WHERE type = 'club')
     AND ((amount < 0 AND financial_account_id = 'a2530000-0000-4000-8000-000000000001') OR (amount > 0 AND financial_account_id = 'a2530000-0000-4000-8000-000000000002')))
