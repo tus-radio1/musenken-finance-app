@@ -5,7 +5,7 @@ import {
   MAX_RECEIPT_FILE_SIZE_BYTES,
 } from "@/lib/receipt-upload";
 
-const migrationPath = "supabase/migrations/20261210100000_reconcile_receipts_bucket_limits.sql";
+const migrationPath = "supabase/migrations/20261210130000_reconcile_receipts_bucket_limits.sql";
 
 describe("receipts bucket configuration migration", () => {
   it("matches the shared byte limit and exact MIME allowlist", () => {
