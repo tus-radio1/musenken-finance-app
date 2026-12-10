@@ -215,7 +215,6 @@ FROM (VALUES
   (18, -10000, 'expense', 'approved', true, 'd8300000-0000-4000-8000-000000000001', 2097, NULL, NULL, false),
   (19, -6000, 'expense', 'pending', true, 'd8300000-0000-4000-8000-000000000001', 2097, NULL, NULL, false),
   (20, -6000, 'expense', 'pending', true, 'd8300000-0000-4000-8000-000000000001', 2097, NULL, NULL, false),
-  (21, -1000, 'expense', 'pending', true, 'd8300000-0000-4000-8000-000000000001', NULL, NULL, NULL, false),
   (22, -1000, 'expense', 'pending', true, 'd8300000-0000-4000-8000-000000000001', 2096, NULL, NULL, false),
   (23, -2000, 'expense', 'pending', true, 'd8300000-0000-4000-8000-000000000001', 2097, NULL, 'd8500000-0000-4000-8000-000000000022', false),
   (24, -1000, 'expense', 'pending', true, 'd8300000-0000-4000-8000-000000000001', 2097, NULL, NULL, false),
@@ -551,7 +550,6 @@ INSERT INTO pr8_tx_case VALUES
   (18, 2000, '', 'an allocation that fills the remaining capacity'),
   (19, 1000, 'subsidy_purchase_locked', 'an expense whose sibling item is frozen'),
   (20, 1000, 'subsidy_transition_consult_required', 'an expense whose sibling item is in 領収書受領済'),
-  (21, 500, 'subsidy_purchase_fiscal_year_invalid', 'an expense without a fiscal year'),
   (22, 500, 'subsidy_past_year_denied', 'a past-FY expense for 会計');
 GRANT SELECT ON pr8_tx_case TO authenticated;
 SELECT is(pg_temp.codes(pg_temp.conv(pg_temp.item(30), jsonb_build_array(pg_temp.tx(pg_temp.t(c.t), c.a)))),
@@ -567,8 +565,9 @@ SELECT throws_ok($$SELECT pg_temp.conv(pg_temp.item(30), jsonb_build_array(pg_te
   'P0002', 'subsidy_purchase_not_found', 'a deleted expense is not found');
 SELECT throws_ok($$SELECT pg_temp.conv(pg_temp.item(30), jsonb_build_array(pg_temp.tx(gen_random_uuid(), 500)))$$,
   'P0002', 'subsidy_purchase_not_found', 'an unknown expense is not found');
-SELECT throws_ok($$SELECT pg_temp.conv(pg_temp.item(30), jsonb_build_array(pg_temp.tx(pg_temp.t(21), 500)), false)$$,
-  '22023', 'subsidy_purchase_fiscal_year_invalid', 'execution: a transaction without a fiscal year');
+-- T21 (an expense without a fiscal year) was removed: Issue #66 made
+-- transactions.fiscal_year_id NOT NULL, so that state can no longer exist
+-- (transaction_fiscal_year_required.test.sql covers the constraint).
 SELECT throws_ok($$SELECT pg_temp.conv(pg_temp.item(30), jsonb_build_array(pg_temp.tx(pg_temp.t(22), 500)), false)$$,
   '42501', 'subsidy_past_year_denied', 'execution: 会計 cannot attach a past-FY expense');
 SELECT throws_ok($$SELECT pg_temp.conv(pg_temp.item(30), jsonb_build_array(pg_temp.tx(pg_temp.t(18), 3000)), false)$$,

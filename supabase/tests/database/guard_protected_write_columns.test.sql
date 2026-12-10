@@ -171,10 +171,10 @@ SELECT lives_ok(
 );
 SELECT throws_ok(
   $$INSERT INTO public.transactions (
-      date, amount, description, accounting_group_id, approval_status,
+      date, amount, description, accounting_group_id, fiscal_year_id, approval_status,
       created_by, financial_account_id, transaction_kind
     ) VALUES (
-      '2099-05-02', -1, 'x', '90000000-0000-4000-8000-000000000009', 'approved',
+      '2099-05-02', -1, 'x', '90000000-0000-4000-8000-000000000009', 2099, 'approved',
       'a0000000-0000-4000-8000-00000000000a',
       (SELECT id FROM public.financial_accounts WHERE name = '金庫' LIMIT 1), 'expense'
     )$$,
@@ -182,10 +182,10 @@ SELECT throws_ok(
 );
 SELECT throws_ok(
   $$INSERT INTO public.transactions (
-      date, amount, description, accounting_group_id, approval_status,
+      date, amount, description, accounting_group_id, fiscal_year_id, approval_status,
       created_by, financial_account_id, transaction_kind
     ) VALUES (
-      '2099-05-02', -1, 'x', '90000000-0000-4000-8000-000000000009', 'pending',
+      '2099-05-02', -1, 'x', '90000000-0000-4000-8000-000000000009', 2099, 'pending',
       'c0000000-0000-4000-8000-00000000000c',
       (SELECT id FROM public.financial_accounts WHERE name = '金庫' LIMIT 1), 'expense'
     )$$,
@@ -193,10 +193,10 @@ SELECT throws_ok(
 );
 SELECT throws_ok(
   $$INSERT INTO public.transactions (
-      date, amount, description, accounting_group_id, approval_status,
+      date, amount, description, accounting_group_id, fiscal_year_id, approval_status,
       created_by, financial_account_id, transaction_kind
     ) VALUES (
-      '2099-05-02', -1, 'x', '90000000-0000-4000-8000-000000000009', 'pending',
+      '2099-05-02', -1, 'x', '90000000-0000-4000-8000-000000000009', 2099, 'pending',
       'a0000000-0000-4000-8000-00000000000a',
       (SELECT id FROM public.financial_accounts WHERE name = '金庫' LIMIT 1), 'transfer'
     )$$,
@@ -204,10 +204,10 @@ SELECT throws_ok(
 );
 SELECT lives_ok(
   $$INSERT INTO public.transactions (
-      date, amount, description, accounting_group_id, approval_status,
+      date, amount, description, accounting_group_id, fiscal_year_id, approval_status,
       created_by, financial_account_id, transaction_kind, receipt_url
     ) VALUES (
-      '2099-05-02', -1, 'x', '90000000-0000-4000-8000-000000000009', 'pending',
+      '2099-05-02', -1, 'x', '90000000-0000-4000-8000-000000000009', 2099, 'pending',
       'a0000000-0000-4000-8000-00000000000a',
       (SELECT id FROM public.financial_accounts WHERE name = '金庫' LIMIT 1), 'expense',
       'a0000000-0000-4000-8000-00000000000a/new.png'

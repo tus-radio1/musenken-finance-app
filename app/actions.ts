@@ -63,6 +63,28 @@ import { isReceiptPathOwnedBy } from "@/lib/receipt-upload";
 import { removeReplacedReceipt, removeUnreferencedReceipt } from "@/lib/receipt-storage";
 
 const RECEIPT_PATH_ERROR = "領収書URLの形式が不正です";
+// Shown when the fiscal-year lookup itself fails.
+const FISCAL_YEAR_LOOKUP_ERROR = "会計年度の取得に失敗しました";
+// Shown when no fiscal year covers the transaction date.
+const FISCAL_YEAR_NOT_FOUND_ERROR = "取引日に対応する会計年度がありません";
+// PostgREST code returned by `.single()` when no row matches.
+const POSTGREST_NO_ROWS_CODE = "PGRST116";
+
+/**
+ * User-facing message for a failed `.single()` fiscal-year lookup (caller
+ * checked `fyError || !fy`). A missing row means no fiscal year covers the
+ * date; any other error is logged and reported as a lookup failure.
+ */
+function fiscalYearFailureMessage(
+  fyError: { code?: string } | null,
+  logLabel: string,
+): string {
+  if (!fyError || fyError.code === POSTGREST_NO_ROWS_CODE) {
+    return FISCAL_YEAR_NOT_FOUND_ERROR;
+  }
+  console.error(`[${logLabel}] Fiscal year fetch error:`, fyError);
+  return FISCAL_YEAR_LOOKUP_ERROR;
+}
 
 function normalizeAccountingUserId(
   userId: string | null | undefined,
@@ -285,9 +307,10 @@ async function persistTransaction(
     .gte("end_date", transactionDate)
     .single();
 
-  if (fyError) {
-    console.error("[createTransaction] Fiscal year fetch error:", fyError);
-    return { error: "会計年度の取得に失敗しました" };
+  // Every transaction must belong to a fiscal year (Issue #66): a date no
+  // fiscal year covers would hide the row from the ledger.
+  if (fyError || !fy) {
+    return { error: fiscalYearFailureMessage(fyError, "createTransaction") };
   }
 
   const requestedWalletId = parsedValues.financial_account_id || undefined;
@@ -322,7 +345,6 @@ async function persistTransaction(
     requestedWalletId !== defaultWallet.id &&
     !isAdmin(authResult.access)
   ) {
-    if (!fy?.year) return { error: "会計年度を確認できないため財布を変更できません" };
     const isCurrent = await isCurrentFiscalYear(auth.supabase, fy.year);
     if (isCurrent !== true) {
       return { error: "過年度の財布を選択できるのは管理者のみです" };
@@ -355,7 +377,7 @@ async function persistTransaction(
     transaction_kind: transactionKind,
     description: parsedValues.description,
     created_by: auth.profileId,
-    fiscal_year_id: fy?.year ?? null,
+    fiscal_year_id: fy.year,
     receipt_url: parsedValues.receipt_url ?? null,
     remarks: parsedValues.remarks ?? null,
     // All transactions start as pending; leader/admin approval required.
@@ -388,14 +410,13 @@ const STALE_TRANSACTION_ERROR =
   "他の操作で内容が変更されたため更新できませんでした。再読み込みしてください";
 
 /**
- * Whether the fiscal year is the current one. null fiscal years count as past;
- * a lookup error returns null so callers can fail closed.
+ * Whether the fiscal year is the current one. A lookup error returns null so
+ * callers can fail closed.
  */
 async function isCurrentFiscalYear(
   supabase: SupabaseServerClient,
-  fiscalYearId: number | null,
+  fiscalYearId: number,
 ): Promise<boolean | null> {
-  if (fiscalYearId === null) return false;
   const { data, error } = await supabase
     .from("fiscal_years")
     .select("is_current")
@@ -503,10 +524,7 @@ export async function updateTransactionStatus(
     transaction.created_by === null
       ? updateQuery.is("created_by", null)
       : updateQuery.eq("created_by", transaction.created_by);
-  updateQuery =
-    transaction.fiscal_year_id === null
-      ? updateQuery.is("fiscal_year_id", null)
-      : updateQuery.eq("fiscal_year_id", transaction.fiscal_year_id);
+  updateQuery = updateQuery.eq("fiscal_year_id", transaction.fiscal_year_id);
   updateQuery =
     transaction.financial_account_id === null
       ? updateQuery.is("financial_account_id", null)
@@ -631,15 +649,17 @@ export async function updateTransaction(
     .gte("end_date", updateDate)
     .single();
 
+  // Every transaction must belong to a fiscal year (Issue #66): a date no
+  // fiscal year covers would hide the row from the ledger.
+  if (fyError || !fy) {
+    return { error: fiscalYearFailureMessage(fyError, "updateTransaction") };
+  }
+
   // Moving a past fiscal year's transaction into another year is admin-only;
   // otherwise 会計 could move a past row into the current year and approve it
-  // (D7). Rows without a fiscal year can still be corrected.
-  const newFiscalYearId = fy?.year ?? null;
-  if (
-    !isAdmin(access) &&
-    transaction.fiscal_year_id !== null &&
-    newFiscalYearId !== transaction.fiscal_year_id
-  ) {
+  // (D7).
+  const newFiscalYearId = fy.year;
+  if (!isAdmin(access) && newFiscalYearId !== transaction.fiscal_year_id) {
     const isStoredYearCurrent = await isCurrentFiscalYear(
       auth.supabase,
       transaction.fiscal_year_id,
@@ -653,14 +673,12 @@ export async function updateTransaction(
   }
 
   if (walletChanged) {
-    if (fyError || fy?.year === undefined) {
-      return { error: "会計年度を確認できないため財布を変更できません" };
-    }
     const fiscalYears = {
       storedIsCurrent:
         (await isCurrentFiscalYear(auth.supabase, transaction.fiscal_year_id)) ===
         true,
-      newIsCurrent: (await isCurrentFiscalYear(auth.supabase, fy.year)) === true,
+      newIsCurrent:
+        (await isCurrentFiscalYear(auth.supabase, newFiscalYearId)) === true,
     };
     if (!canChangeTransactionWallet(access, fiscalYears)) {
       return { error: "過年度の財布を変更できるのは管理者のみです" };
@@ -804,10 +822,7 @@ export async function updateTransaction(
     transaction.rejected_reason === null
       ? updateQuery.is("rejected_reason", null)
       : updateQuery.eq("rejected_reason", transaction.rejected_reason);
-  updateQuery =
-    transaction.fiscal_year_id === null
-      ? updateQuery.is("fiscal_year_id", null)
-      : updateQuery.eq("fiscal_year_id", transaction.fiscal_year_id);
+  updateQuery = updateQuery.eq("fiscal_year_id", transaction.fiscal_year_id);
   updateQuery =
     transaction.financial_account_id === null
       ? updateQuery.is("financial_account_id", null)
@@ -839,11 +854,11 @@ export async function updateTransaction(
   return { success: true };
 }
 
-/** Both the stored and the new fiscal year must be current (null → past). */
+/** Both the stored and the new fiscal year must be current. */
 async function isCurrentFiscalYearPair(
   supabase: SupabaseServerClient,
-  storedFiscalYearId: number | null,
-  newFiscalYearId: number | null,
+  storedFiscalYearId: number,
+  newFiscalYearId: number,
 ): Promise<boolean | null> {
   const stored = await isCurrentFiscalYear(supabase, storedFiscalYearId);
   if (stored !== true || newFiscalYearId === storedFiscalYearId) return stored;

@@ -19,6 +19,9 @@ import { revalidatePath } from "next/cache";
 import { canCreateClubTransaction, isTier7 } from "@/lib/roles/permissions";
 import { readLedgerTransactions } from "@/lib/ledger-data";
 
+// Raised by create_transfer when no fiscal year covers the date (Issue #66).
+const TRANSFER_NO_FISCAL_YEAR_MESSAGE = "No fiscal year covers the transfer date";
+
 export async function fetchLedgerTransactions(params: {
   accountingGroupId: string;
   fyYear?: number;
@@ -107,6 +110,9 @@ export async function createTransfer(params: {
 
   if (rpcError) {
     console.error("[createTransfer] RPC error:", rpcError);
+    if (rpcError.message === TRANSFER_NO_FISCAL_YEAR_MESSAGE) {
+      return { error: "取引日に対応する会計年度がありません" };
+    }
     return { error: "資金移動の作成に失敗しました" };
   }
 
