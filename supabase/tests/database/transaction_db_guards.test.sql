@@ -400,7 +400,8 @@ SELECT throws_ok(
 -- The SECURITY DEFINER transfer RPC still inserts both approved legs, even with
 -- the accountant JWT present. It executes as its owner, not authenticated.
 SELECT lives_ok(
-  $$SELECT public.create_transfer('2026-05-01', 10,
+  $$SELECT public.create_transfer(
+    (SELECT start_date FROM public.fiscal_years WHERE is_current), 10,
     (SELECT id FROM public.financial_accounts WHERE name = '金庫' LIMIT 1),
     (SELECT id FROM public.financial_accounts WHERE name <> '金庫' LIMIT 1),
     'prb transfer', NULL, NULL, auth.uid())$$,

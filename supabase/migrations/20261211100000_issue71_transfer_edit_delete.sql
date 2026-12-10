@@ -20,8 +20,11 @@ BEGIN;
 -- 1. Accounting system user resolution
 -- ---------------------------------------------------------------------------
 
--- Same resolution order as the app (system_config, then the fixed fallback in
--- lib/system-config.shared.ts), and the profile must exist (FK target).
+-- Resolves system_config.accounting_user_id, then the fixed fallback in
+-- lib/system-config.shared.ts, and the profile must exist (FK target). The app
+-- resolves system_config, then the ACCOUNTING_SYSTEM_USER_ID env var, then the
+-- same fallback; the database cannot see the env var, so a deployment that
+-- relies on it must keep system_config.accounting_user_id in sync.
 CREATE FUNCTION private.accounting_system_user_id()
 RETURNS uuid
 LANGUAGE plpgsql
@@ -360,6 +363,8 @@ REVOKE ALL ON FUNCTION public.update_transfer(UUID, INTEGER, INTEGER, DATE, INTE
 GRANT EXECUTE ON FUNCTION public.update_transfer(UUID, INTEGER, INTEGER, DATE, INTEGER, UUID, UUID, TEXT, TEXT)
   TO authenticated;
 
+ALTER FUNCTION public.update_transfer(UUID, INTEGER, INTEGER, DATE, INTEGER, UUID, UUID, TEXT, TEXT) OWNER TO postgres;
+
 COMMENT ON FUNCTION public.update_transfer(UUID, INTEGER, INTEGER, DATE, INTEGER, UUID, UUID, TEXT, TEXT) IS
   'Issue #71: edits both legs of a transfer atomically (date, amount, wallets, description, remarks). Optimistic version check on both legs (55000 transfer_conflict); accounting only in the current fiscal year, admins in any year.';
 
@@ -453,6 +458,8 @@ REVOKE ALL ON FUNCTION public.delete_transfer(UUID, INTEGER, INTEGER)
   FROM PUBLIC, anon, service_role;
 GRANT EXECUTE ON FUNCTION public.delete_transfer(UUID, INTEGER, INTEGER)
   TO authenticated;
+
+ALTER FUNCTION public.delete_transfer(UUID, INTEGER, INTEGER) OWNER TO postgres;
 
 COMMENT ON FUNCTION public.delete_transfer(UUID, INTEGER, INTEGER) IS
   'Issue #71: physically deletes both legs of a transfer atomically (the row audit trigger keeps the DELETE snapshots). Optimistic version check on both legs; accounting only in the current fiscal year, admins in any year.';

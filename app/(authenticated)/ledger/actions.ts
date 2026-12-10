@@ -32,26 +32,49 @@ const TRANSFER_PAST_YEAR_MESSAGE = "transfer_past_fiscal_year";
 const TRANSFER_INACTIVE_WALLET_MESSAGE = "Transfer wallet must be active";
 const TRANSFER_CONFLICT_MESSAGES = ["transfer_conflict", "transfer_inconsistent"];
 const TRANSFER_NOT_FOUND_CODE = "P0002";
+// P0002 is also raised when the 会計 system user profile is missing.
+const TRANSFER_NO_ACCOUNTING_USER_MESSAGE = "Accounting system user not configured";
 
 const TRANSFER_ERROR_NO_FISCAL_YEAR = "取引日に対応する会計年度がありません";
 const TRANSFER_ERROR_PAST_YEAR = "過年度の資金移動を変更できるのは管理者のみです";
+const TRANSFER_ERROR_PAST_YEAR_CREATE = "過年度の資金移動を登録できるのは管理者のみです";
 const TRANSFER_ERROR_INACTIVE_WALLET = "有効な財布を選択してください";
 const TRANSFER_ERROR_CONFLICT = "他の操作で更新されています。再読み込みしてください";
 const TRANSFER_ERROR_NOT_FOUND = "対象のデータが見つかりません";
+const TRANSFER_ERROR_NO_ACCOUNTING_USER = "会計アカウントが設定されていません。管理者に連絡してください。";
 
 type TransferRpcError = { message: string; code?: string };
-type TransferActionError = { error: string; errorKey?: "transfer_conflict" };
+type TransferActionError = {
+  error: string;
+  errorKey?: "transfer_conflict" | "transfer_not_found";
+};
 
-/** Maps a transfer RPC failure to a Japanese message, or null when unknown. */
-function mapTransferRpcError(error: TransferRpcError): TransferActionError | null {
+/**
+ * Maps a transfer RPC failure to a Japanese message, or null when unknown.
+ * `operation` picks the wording of the past-fiscal-year refusal.
+ */
+function mapTransferRpcError(
+  error: TransferRpcError,
+  operation: "create" | "change",
+): TransferActionError | null {
   if (error.message === TRANSFER_NO_FISCAL_YEAR_MESSAGE) return { error: TRANSFER_ERROR_NO_FISCAL_YEAR };
-  if (error.message === TRANSFER_PAST_YEAR_MESSAGE) return { error: TRANSFER_ERROR_PAST_YEAR };
+  if (error.message === TRANSFER_PAST_YEAR_MESSAGE) {
+    return {
+      error: operation === "create" ? TRANSFER_ERROR_PAST_YEAR_CREATE : TRANSFER_ERROR_PAST_YEAR,
+    };
+  }
   if (error.message === TRANSFER_INACTIVE_WALLET_MESSAGE) return { error: TRANSFER_ERROR_INACTIVE_WALLET };
   // The caller's copy of the transfer is stale: the form closes and reloads.
   if (TRANSFER_CONFLICT_MESSAGES.includes(error.message)) {
     return { error: TRANSFER_ERROR_CONFLICT, errorKey: "transfer_conflict" };
   }
-  if (error.code === TRANSFER_NOT_FOUND_CODE) return { error: TRANSFER_ERROR_NOT_FOUND };
+  if (error.message === TRANSFER_NO_ACCOUNTING_USER_MESSAGE) {
+    return { error: TRANSFER_ERROR_NO_ACCOUNTING_USER };
+  }
+  // The transfer is gone: the form closes and reloads, like a conflict.
+  if (error.code === TRANSFER_NOT_FOUND_CODE) {
+    return { error: TRANSFER_ERROR_NOT_FOUND, errorKey: "transfer_not_found" };
+  }
   return null;
 }
 
@@ -146,7 +169,7 @@ export async function createTransfer(params: {
       code: rpcError.code,
       message: rpcError.message,
     });
-    return mapTransferRpcError(rpcError) ?? { error: "資金移動の作成に失敗しました" };
+    return mapTransferRpcError(rpcError, "create") ?? { error: "資金移動の作成に失敗しました" };
   }
 
   revalidatePath("/ledger");
@@ -202,7 +225,7 @@ export async function updateTransfer(params: {
       code: rpcError.code,
       message: rpcError.message,
     });
-    return mapTransferRpcError(rpcError) ?? { error: "資金移動の更新に失敗しました" };
+    return mapTransferRpcError(rpcError, "change") ?? { error: "資金移動の更新に失敗しました" };
   }
 
   revalidatePath("/ledger");
@@ -243,7 +266,7 @@ export async function deleteTransfer(params: {
       code: rpcError.code,
       message: rpcError.message,
     });
-    return mapTransferRpcError(rpcError) ?? { error: "資金移動の削除に失敗しました" };
+    return mapTransferRpcError(rpcError, "change") ?? { error: "資金移動の削除に失敗しました" };
   }
 
   revalidatePath("/ledger");

@@ -150,8 +150,11 @@ function TransferFormInner({
 
       if ("error" in result) {
         toast.error(result.error);
-        if ("errorKey" in result && result.errorKey === "transfer_conflict") {
-          // Another change won: reload and let the user reopen the form.
+        if (
+          "errorKey" in result
+          && (result.errorKey === "transfer_conflict" || result.errorKey === "transfer_not_found")
+        ) {
+          // Another change won or the transfer is gone: reload and let the user reopen the form.
           onClose();
           window.dispatchEvent(new Event("ledger-refresh"));
           router.refresh();

@@ -39,6 +39,8 @@ describe("buildTransferPairs", () => {
     ["three legs", [leg({ id: "a", amount: -5 }), leg({ id: "b", amount: 5 }), leg({ id: "c", amount: 5 })]],
     ["two negative legs", [leg({ id: "a", amount: -5 }), leg({ id: "b", amount: -5 })]],
     ["legs that do not cancel", [leg({ id: "a", amount: -5 }), leg({ id: "b", amount: 6 })]],
+    ["legs on different dates", [leg({ id: "a", amount: -5 }), leg({ id: "b", amount: 5, date: "2026-05-02" })]],
+    ["legs in different groups", [leg({ id: "a", amount: -5, accounting_group_id: "g1" }), leg({ id: "b", amount: 5, accounting_group_id: "g2" })]],
     ["a leg without a version", [leg({ id: "a", amount: -5 }), leg({ id: "b", amount: 5, version: undefined })]],
   ])("gives no pair for %s", (_label, rows) => {
     expect(buildTransferPairs(rows).size).toBe(0);

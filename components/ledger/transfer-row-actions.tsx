@@ -88,7 +88,10 @@ export function TransferRowActions({ pair, canEdit, canDelete, walletAccounts }:
     setDeleting(false);
     if ("error" in res) {
       toast.error(res.error);
-      if ("errorKey" in res && res.errorKey === "transfer_conflict") {
+      if (
+        "errorKey" in res
+        && (res.errorKey === "transfer_conflict" || res.errorKey === "transfer_not_found")
+      ) {
         setShowDeleteDialog(false);
         router.refresh();
         window.dispatchEvent(new Event("ledger-refresh"));

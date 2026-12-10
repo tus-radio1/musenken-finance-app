@@ -128,8 +128,9 @@ describe("createTransfer error mapping (Issue #71)", () => {
   beforeEach(() => { roleName = "会計"; });
 
   it.each([
-    ["transfer_past_fiscal_year", "42501", "過年度の資金移動を変更できるのは管理者のみです"],
+    ["transfer_past_fiscal_year", "42501", "過年度の資金移動を登録できるのは管理者のみです"],
     ["Transfer wallet must be active", "22023", "有効な財布を選択してください"],
+    ["Accounting system user not configured", "P0002", "会計アカウントが設定されていません。管理者に連絡してください。"],
   ])("maps %s", async (message, code, expected) => {
     rpc.mockResolvedValue({ data: null, error: { message, code } });
     expect(await createTransfer({ date: "2026-05-01", amount: 100,
@@ -187,7 +188,8 @@ describe("updateTransfer (Issue #71)", () => {
     ["transfer_past_fiscal_year", "42501", { error: "過年度の資金移動を変更できるのは管理者のみです" }],
     ["No fiscal year covers the transfer date", "22023", { error: "取引日に対応する会計年度がありません" }],
     ["Transfer wallet must be active", "22023", { error: "有効な財布を選択してください" }],
-    ["transfer_not_found", "P0002", { error: "対象のデータが見つかりません" }],
+    ["transfer_not_found", "P0002", { error: "対象のデータが見つかりません", errorKey: "transfer_not_found" }],
+    ["Accounting system user not configured", "P0002", { error: "会計アカウントが設定されていません。管理者に連絡してください。" }],
     ["db down", "XX000", { error: "資金移動の更新に失敗しました" }],
   ])("maps the RPC error %s", async (message, code, expected) => {
     rpc.mockResolvedValue({ data: null, error: { message, code } });
@@ -227,7 +229,8 @@ describe("deleteTransfer (Issue #71)", () => {
   it.each([
     ["transfer_conflict", "55000", { error: "他の操作で更新されています。再読み込みしてください", errorKey: "transfer_conflict" }],
     ["transfer_past_fiscal_year", "42501", { error: "過年度の資金移動を変更できるのは管理者のみです" }],
-    ["transfer_not_found", "P0002", { error: "対象のデータが見つかりません" }],
+    ["transfer_not_found", "P0002", { error: "対象のデータが見つかりません", errorKey: "transfer_not_found" }],
+    ["Accounting system user not configured", "P0002", { error: "会計アカウントが設定されていません。管理者に連絡してください。" }],
     ["db down", "XX000", { error: "資金移動の削除に失敗しました" }],
   ])("maps the RPC error %s", async (message, code, expected) => {
     rpc.mockResolvedValue({ data: null, error: { message, code } });

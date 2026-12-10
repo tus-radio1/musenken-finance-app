@@ -157,10 +157,13 @@ describe("status display registry", () => {
 });
 
 describe("transfer status display (Issue #71)", () => {
-  it("shows 処理済 for a transfer whatever its stored status", () => {
+  it("shows 処理済 for an approved transfer", () => {
     expect(TRANSFER_STATUS_DISPLAY.label).toBe("処理済");
     expect(getTransactionStatusDisplay("approved", "transfer")).toBe(TRANSFER_STATUS_DISPLAY);
-    expect(getTransactionStatusDisplay("pending", "transfer").label).toBe("処理済");
+  });
+
+  it("keeps 受付中 for a legacy pending transfer leg", () => {
+    expect(getTransactionStatusDisplay("pending", "transfer").label).toBe("受付中");
   });
 
   it("keeps the ordinary labels for other rows and never reuses the refunded label", () => {

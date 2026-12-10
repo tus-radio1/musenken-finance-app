@@ -62,7 +62,10 @@ export function getTransactionStatusDisplay(
   status: string,
   transactionKind?: string | null,
 ): StatusDisplay {
-  if (transactionKind === "transfer") return TRANSFER_STATUS_DISPLAY;
+  // Legacy pending transfer legs keep the ordinary 受付中 label.
+  if (transactionKind === "transfer" && status === "approved") {
+    return TRANSFER_STATUS_DISPLAY;
+  }
   return getStatusDisplay("transaction", status);
 }
 
