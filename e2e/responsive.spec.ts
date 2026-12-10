@@ -14,6 +14,9 @@ import { authPath, groups, openLedger, seedExpense, type UserRole, uniqueDescrip
 const MD_BREAKPOINT_PX = 768;
 // Tolerates sub-pixel rounding of scroll and inner widths.
 const OVERFLOW_TOLERANCE_PX = 1;
+// Tailwind `xl`: at or above this width the home approval queue is a table;
+// below it, a card list.
+const QUEUE_TABLE_BREAKPOINT_PX = 1280;
 
 type Screen = {
   path: string;
@@ -179,5 +182,20 @@ test.describe("mobile wallet selector", () => {
     await page.getByRole("option", { name: "銀行口座", exact: true }).click();
     await expect(wallet).toContainText("銀行口座");
     await dialog.getByRole("button", { name: "キャンセル", exact: true }).click();
+  });
+
+  test("home approval queue shows cards below the desktop table breakpoint", async ({ page }) => {
+    if ((page.viewportSize()?.width ?? QUEUE_TABLE_BREAKPOINT_PX) >= QUEUE_TABLE_BREAKPOINT_PX) test.skip();
+    const description = uniqueDescription("responsive queue card");
+    await seedExpense("memberA", description, groups.team.id);
+    await page.goto("/");
+    const queue = page.getByRole("region", { name: "承認待ちの申請" });
+    const card = queue.locator("div.border.rounded-lg").filter({ hasText: description }).filter({ visible: true });
+    await expect(card).toBeVisible();
+    await expect(queue.getByRole("table")).toBeHidden();
+    await card.getByRole("button", { name: "承認する", exact: true }).click();
+    const wallet = page.getByRole("alertdialog").getByRole("combobox", { name: "財布", exact: true });
+    await expect(wallet).toBeVisible();
+    await page.getByRole("alertdialog").getByRole("button", { name: "キャンセル", exact: true }).click();
   });
 });
