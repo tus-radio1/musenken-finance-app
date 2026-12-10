@@ -21,7 +21,7 @@
 | 書き込み（Server Actions） | `app/actions.ts`、`app/(authenticated)/*/actions.ts` | 1 関数の中で「認証 → 入力検証 → 権限判定 → DB 書き込み → 監査ログ → `revalidatePath`」をすべて行います。データアクセス層はありません。API Route（`app/api`）はありません。 |
 | 認証・権限 | `lib/auth/*`、`lib/roles/*` | `resolveAuthWithRoles()` と `getUserRoleAccess()` が正規の入口です。ただしページや `lib/teams.ts`、クライアント側の `lib/use-sidebar-data.ts` がそれぞれ独自にロールを解析しています。 |
 | サービスロール | `createAdminClient()` | `app/actions.ts`、`budget/actions.ts`、`members/manage/actions.ts`、`subsidies/actions.ts`、`admin/create-user.ts`、`lib/cache.ts`、`lib/system-config.ts` で RLS（行レベルセキュリティ）をバイパスして使われています。 |
-| クライアント | `components/*`、`app/**/_components/*` | フォームやテーブルの中でアップロード処理（圧縮 → `FormData` → `uploadReceiptAction`）を直接書いています。`components/ledger-view.tsx` はブラウザ用クライアントで Realtime を購読しています。 |
+| クライアント | `components/*`、`app/**/_components/*` | 取引・支援金フォームのアップロード処理は `useReceiptUpload()` に集約され、ブラウザから Storage へ直接転送します。`components/ledger-view.tsx` はブラウザ用クライアントで Realtime を購読しています。 |
 | 純粋ロジック | `lib/ledger.ts`、`lib/date.ts`、`lib/format.ts`、`lib/validations.ts` など | テストがあるのはここ（`tests/lib/*`）だけです。Server Actions とページはテストされていません。 |
 | 型 | `lib/database.types.ts` | 生成型はあります。ただし `lib/auth/types.ts:3` が `SupabaseServerClient = SupabaseClient`（`Database` 型引数なし）のため、Server Actions 内の `auth.supabase` 経由のクエリはすべて型なしになっています。生成型自体もマイグレーションとずれています（`.github/workflows/ci.yml:56-60` のドリフトチェックは `continue-on-error`）。 |
 
@@ -35,7 +35,7 @@
 |---|------|------|--------|
 | S1 | `app/(authenticated)/members/manage/actions.ts:140-216`、`members/manage/page.tsx:101-110` | `updateMember` は部員管理権限（部長・副部長・会計）しか確認しないまま、サービスロールで任意の `role_ids` を削除・付与します。画面にも admin 種別を含む全ロールが並ぶため、部長などが自分自身にグローバル管理者ロールを付与できます。 | P0 |
 | S2 | `app/(authenticated)/subsidies/actions.ts:143-200` | `updateMySubsidyItem` は検証済みデータではなく元の `values` を展開して（:186-187）、サービスロールで更新します（:195-200）。そのため Zod が除去するはずの `status`、`approved_amount`、`applicant_id` などがそのまま書き込まれます（Codex がローカルで再現し、コードでも確認済み）。 | P0 |
-| S3 | `app/actions.ts:73-160` | `uploadReceiptAction` は、クライアントが指定した `existingPath` を書式チェックだけで削除し（:131-146）、クライアントが決めた `fileName` に `upsert: true` で書き込みます（:149-151）。いずれもサービスロールで実行されるため、ログイン済みユーザーなら誰でも他人の領収書を削除・上書きできます。 | P0 |
+| S3 | `app/receipt-upload-actions.ts` | ~~クライアント指定のパスやファイル名を service role で使い、他人の領収書を削除・上書きできる~~ **対応済み（2026-12-10）**：パス・拡張子はサーバー生成、署名 URL は `upsert: false`、完了時に所有パスと Storage メタデータを確認 | 解消 |
 | S4 | `app/actions.ts:405-468` | `updateTransaction` は変更前のグループで権限を判定しますが、変更先の `accounting_group_id`（:464）は検証しません。部全体（club）グループへの移動に対する権限チェック（`createTransaction` の :238-251 にはある）が欠けています。 | P1 |
 | S5 | `supabase/migrations/20261008120000_ensure_receipts_bucket.sql:13`、`20260325120000_add_storage_policies.sql:16-18` | `receipts` バケットは public で、SELECT ポリシーも認証済みユーザー全員に読み取りを許可しています。本番バケットの実際の設定は未確認です（このマイグレーションは既存バケットを変更しないため）。 | P1 |
 | S6 | `app/(authenticated)/page.tsx:131-136` | DB エラーの `message` をそのまま画面に表示しています。 | P2 |
@@ -51,7 +51,7 @@
 
 | # | 箇所 | 問題 | 影響 | リスク | 工数感 | 関連する今後の作業 |
 |---|------|------|------|--------|--------|------------------|
-| R1 | `components/transaction-form.tsx:185-215`、`components/subsidy-form.tsx:160-185`、`components/subsidy-items-table.tsx:193-215`、`subsidies/manage/client-page.tsx:216-236`・`:248-268` | 「圧縮 → ファイル名生成 → `FormData` → `uploadReceiptAction` → トースト」が 5 か所にコピーされています。ファイル名の規則も `${id}_${uuid}`、`${id}_${Date.now()}`、`evidence_…` とばらばらです。`<input type="file">` も 6 か所で手書きされています（`receipt-upload.tsx:79`、`subsidy-form.tsx:541`、`subsidy/items-edit-dialog.tsx:111,375`、`manage-edit-dialog.tsx:208,376`）。 | D&D を入れるには 5 か所すべてを改修する必要があり、挙動もずれます。 | 中 | L（共通フック＋ピッカー化に 12〜20 時間。D&D は別途） | **A の直接の前提です。** `useReceiptUpload()` と `<FileDropzone>` に集約すれば、D&D は 1 か所の変更で済みます。C にも再利用でき、B ではアップロードの E2E を 1 経路に絞れます。S3 の修正（キーをサーバー側で生成）と同時に行ってください。 |
+| R1 | `lib/receipt-upload-controller.ts`、`app/receipt-upload-actions.ts`、`components/receipt/file-dropzone.tsx` | ~~アップロード処理・ファイル名生成が各フォームに重複~~ **対応済み（2026-12-10）**：共通コントローラーで準備・検証・署名 URL 発行・ブラウザからの直接転送・完了確認を実施。4 つの利用フォームが共通フックを使います。 | 対応済み | 低 | — | 過去の重複解消に加え、Server Action にファイル本体を渡さない構成になりました。 |
 | R2 | `ledger/actions.ts:190-192`、`applications/page.tsx:54-56`、`subsidies/page.tsx:78-84`（2 回）、`subsidy-items-table.tsx:252-254`、`subsidies/manage/client-page.tsx:89-91` | public URL（`…/storage/v1/object/public/receipts/`）の組み立てが 6 か所に重複しています。 | S5 で private バケット＋署名付き URL に移行するときに、6 か所を個別に直す必要があります。 | 低 | S | A、S5。単純な URL ヘルパーではなく、後で署名 URL に差し替えられる「添付ファイル解決関数」として 1 つにまとめます。 |
 | R3 | `lib/auth/types.ts:3`、`lib/database.types.ts`、`ci.yml:56-60` | Server Actions のクライアントが型なしです。生成型を当てると `tsc` エラーが 4 件出ます（`app/actions.ts:273`、`subsidies/actions.ts:56`、`subsidies/manage/actions.ts:153`・`:248`）。生成型はマイグレーションともずれています（例: `transaction_kind` はマイグレーションでは `TEXT`＋CHECK 制約なのに、型では enum）。 | 列名の誤りや enum 外の値を型で検出できません（S2 のような任意フィールド混入も見逃します）。 | 低〜中 | M（ローカルで型を再生成してから 4〜8 時間） | B（ドリフトチェックを必須化できる）、ほかの全作業の安全網になります。 |
 | R4 | `lib/roles/access.ts:28-38`（正規の実装）に対して、`lib/teams.ts:36-70`、`budget/page.tsx:87-116`、`members/manage/page.tsx:42-90`、`members/page.tsx:34-53`、`lib/use-sidebar-data.ts:65-82`・`:154-159`、`ledger/actions.ts:46-53` | ロール解析が 6 か所以上に重複しています。「部長・副部長・会計・管理者」の判定を `ledger/actions.ts` と `lib/teams.ts:67-70` で再計算しています。グループリーダー判定も `app/actions.ts:328-332`・`:423-427` でインライン化されていて、既存の `isGroupLeader`（`lib/roles/access.ts:78`）を使っていません。`isAdmin \|\| hasAccountingRole` は約 8 か所にあります。 | 権限仕様の変更漏れや、画面とサーバーの食い違い（R5）の原因になります。 | 中（認可ロジックのため） | M（6〜10 時間。呼び出し元を 1 つずつ移行） | B（権限マトリクスのテストを 1 か所に書ける）、C（ボタン表示条件の統一）、D（ロールの重複取得の削減と連動）。 |
@@ -84,4 +84,4 @@
 - **全 Server Actions の戻り値型を一度に統一すること**: 呼び出し側の UI も同時に直す必要があります。触るアクションから順に移行します。`lib/types.ts` の `ActionResult` は成功側の型に欠陥があるため、そのまま採用しないでください。
 - **資金移動機能（`transfer-form.tsx`、`createTransfer`）の削除**: 未マウントなだけで、RPC とマイグレーションは生きています。残すか廃止するかを先に決めてください。
 - **`lib/server`・`lib/client`・`lib/shared` への一斉移動**: `server-only` ガードはすでに要所に入っています。移動は import 事故が起きたときに個別に行えば十分です。
-- **領収書の受け入れ条件（MIME 種別・10MB）を、ストレージアクセス方針（S5）を決める前に固めること**: 受け入れ条件はマイグレーション（`20261008120000_ensure_receipts_bucket.sql:14-24`）、サーバー（`app/actions.ts:99-121`）、UI 文言（`receipt-upload.tsx:62`）の 3 か所にあります。R1 では 1 つの定数に集約しますが、private 化の方針と合わせて決めてください。
+- **受け入れ条件の記録（対応済み 2026-12-10）**: `lib/receipt-upload.ts` が 10 MiB と MIME 許可リストの基準です。Storage バケット設定を更新するマイグレーションを追加し、Vitest と pgTAP で byte limit と MIME set を照合します。

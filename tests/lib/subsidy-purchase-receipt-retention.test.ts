@@ -1,11 +1,15 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { createReceiptUploadController } from "@/lib/receipt-upload-controller";
-import { uploadReceiptAction, discardReceiptUpload } from "@/app/actions";
-vi.mock("@/app/actions", () => ({ uploadReceiptAction: vi.fn(), discardReceiptUpload: vi.fn() }));
+import { completeReceiptUploadAction, createReceiptUploadUrlAction } from "@/app/receipt-upload-actions";
+import { discardReceiptUpload } from "@/app/actions";
+vi.mock("@/app/receipt-upload-actions", () => ({ createReceiptUploadUrlAction: vi.fn(), completeReceiptUploadAction: vi.fn() }));
+vi.mock("@/app/actions", () => ({ discardReceiptUpload: vi.fn() }));
+vi.mock("@/utils/supabase/client", () => ({ createClient: () => ({ storage: { from: () => ({ uploadToSignedUrl: async () => ({ data: {}, error: null }) }) } }) }));
 vi.mock("@/lib/image", () => ({ prepareReceiptFile: async (file: File) => file, getReceiptFileErrorMessage: () => "error" }));
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(uploadReceiptAction).mockResolvedValue({ success: true, filePath: "actor/purchase.pdf" });
+  vi.mocked(createReceiptUploadUrlAction).mockResolvedValue({ success: true, filePath: "actor/purchase.pdf", token: "test-token" });
+  vi.mocked(completeReceiptUploadAction).mockResolvedValue({ success: true, filePath: "actor/purchase.pdf" });
   vi.mocked(discardReceiptUpload).mockResolvedValue({ success: true });
 });
 it("retains an uploaded receipt across uncertain purchase submission and dialog disposal", async () => {
@@ -19,6 +23,6 @@ it("retains an uploaded receipt across uncertain purchase submission and dialog 
   });
   controller.cancel();
   await Promise.resolve();
-  expect(uploadReceiptAction).toHaveBeenCalledOnce();
+  expect(createReceiptUploadUrlAction).toHaveBeenCalledOnce();
   expect(discardReceiptUpload).not.toHaveBeenCalled();
 });

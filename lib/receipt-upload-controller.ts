@@ -1,7 +1,16 @@
-import { uploadReceiptAction, discardReceiptUpload } from "@/app/actions";
+import {
+  completeReceiptUploadAction,
+  createReceiptUploadUrlAction,
+} from "@/app/receipt-upload-actions";
+import { discardReceiptUpload } from "@/app/actions";
 import { getReceiptFileErrorMessage, prepareReceiptFile } from "@/lib/image";
 import { validateReceiptFileBeforePreparation } from "@/lib/receipt-file-selection";
-import { validateReceiptFile } from "@/lib/receipt-upload";
+import {
+  RECEIPT_SIZE_ERROR_MESSAGE,
+  RECEIPT_TYPE_ERROR_MESSAGE,
+  validateReceiptFile,
+} from "@/lib/receipt-upload";
+import { createClient } from "@/utils/supabase/client";
 
 export type ReceiptUploadStatus = "idle" | "preparing" | "uploading" | "done" | "error";
 export type ReceiptUploadState = {
@@ -12,6 +21,29 @@ export type ReceiptUploadState = {
 export type ReceiptUploadResult = { filePath: string; error?: never } | { error: string; filePath?: never };
 
 const UPLOAD_SESSION_CANCELED_ERROR = "アップロードはキャンセルされました";
+const UPLOAD_NETWORK_ERROR = "通信に失敗しました。ネットワークを確認して再試行してください";
+
+function storageErrorMessage(error: unknown): string {
+  const detail = error && typeof error === "object"
+    ? [
+      typeof (error as { message?: unknown }).message === "string"
+        ? (error as { message: string }).message
+        : "",
+      ...Object.values(error).filter((value) => typeof value === "string"),
+    ].join(" ").toLowerCase()
+    : typeof error === "string" ? error.toLowerCase() : "";
+
+  if (/413|payload too large|entity too large|file size|maximum allowed size/.test(detail)) {
+    return RECEIPT_SIZE_ERROR_MESSAGE;
+  }
+  if (/415|mime|content.?type|unsupported media/.test(detail)) {
+    return RECEIPT_TYPE_ERROR_MESSAGE;
+  }
+  if (/network|fetch failed|failed to fetch|timeout|connection/.test(detail)) {
+    return UPLOAD_NETWORK_ERROR;
+  }
+  return "書類のアップロード中にエラーが発生しました";
+}
 
 /** External store keeps the upload lifecycle directly testable without a DOM. */
 export function createReceiptUploadController() {
@@ -81,32 +113,87 @@ export function createReceiptUploadController() {
       const uploadGeneration = generation;
       const file = state.file;
       if (!file) return fail("ファイルを選択してください");
-      const error = validateReceiptFileBeforePreparation(file);
-      if (error) return fail(error);
+      const selectionError = validateReceiptFileBeforePreparation(file);
+      if (selectionError) return fail(selectionError);
       update({ ...state, status: "preparing", error: null });
+      let stage: "preparing" | "uploading" = "preparing";
+      let activePath: string | null = null;
+
       try {
         const preparedFile = await prepareReceiptFile(file);
         if (uploadGeneration !== generation) return { error: UPLOAD_SESSION_CANCELED_ERROR };
+
         const preparedError = validateReceiptFile(preparedFile);
         if (preparedError) return fail(preparedError);
-        const formData = new FormData();
-        formData.append("file", preparedFile);
+        stage = "uploading";
         update({ ...state, status: "uploading" });
-        if (uploadGeneration !== generation) return { error: UPLOAD_SESSION_CANCELED_ERROR };
-        const result = await uploadReceiptAction(formData);
-        if (result.filePath) pendingPaths.add(result.filePath);
+
+        const issued = await createReceiptUploadUrlAction({
+          size: preparedFile.size,
+          mimeType: preparedFile.type,
+        });
+        const issuedPath = "filePath" in issued ? issued.filePath : undefined;
+        if (issuedPath) {
+          activePath = issuedPath;
+          pendingPaths.add(issuedPath);
+        }
         if (uploadGeneration !== generation) {
+          if (activePath) pendingPaths.add(activePath);
           await cleanup();
           return { error: UPLOAD_SESSION_CANCELED_ERROR };
         }
-        if (result.error) return fail(result.error);
-        if (!result.filePath) return fail("書類のアップロードに失敗しました");
+        if ("error" in issued) return fail(issued.error ?? "書類のアップロードに失敗しました");
+        if (!issued.filePath || !issued.token) return fail("書類のアップロードに失敗しました");
+
+        const supabase = createClient();
+        const transfer = await supabase.storage
+          .from("receipts")
+          .uploadToSignedUrl(issued.filePath, issued.token, preparedFile, {
+            contentType: preparedFile.type,
+          });
+        if (uploadGeneration !== generation) {
+          if (activePath) pendingPaths.add(activePath);
+          await cleanup();
+          return { error: UPLOAD_SESSION_CANCELED_ERROR };
+        }
+        if (transfer.error) {
+          await cleanup();
+          return fail(storageErrorMessage(transfer.error));
+        }
+
+        const completed = await completeReceiptUploadAction({ filePath: issued.filePath });
+        if (uploadGeneration !== generation) {
+          pendingPaths.add(issued.filePath);
+          await cleanup();
+          return { error: UPLOAD_SESSION_CANCELED_ERROR };
+        }
+        if ("error" in completed) {
+          await cleanup();
+          return fail(completed.error ?? "書類のアップロードに失敗しました");
+        }
+        if (!completed.filePath || completed.filePath !== issued.filePath) {
+          await cleanup();
+          return fail("書類のアップロードに失敗しました");
+        }
+
         update({ ...state, status: "done", error: null });
-        if (uploadGeneration !== generation) return { error: UPLOAD_SESSION_CANCELED_ERROR };
-        return { filePath: result.filePath };
+        if (uploadGeneration !== generation) {
+          if (activePath) pendingPaths.add(activePath);
+          await cleanup();
+          return { error: UPLOAD_SESSION_CANCELED_ERROR };
+        }
+        return { filePath: completed.filePath };
       } catch (error) {
-        if (uploadGeneration !== generation) return { error: UPLOAD_SESSION_CANCELED_ERROR };
-        return fail(getReceiptFileErrorMessage(error, "書類のアップロード中にエラーが発生しました"));
+        if (uploadGeneration !== generation) {
+          if (activePath) pendingPaths.add(activePath);
+          await cleanup();
+          return { error: UPLOAD_SESSION_CANCELED_ERROR };
+        }
+        if (activePath) await cleanup();
+        const message = stage === "preparing"
+          ? getReceiptFileErrorMessage(error, "書類の準備中にエラーが発生しました")
+          : storageErrorMessage(error);
+        return fail(message);
       }
     },
   };

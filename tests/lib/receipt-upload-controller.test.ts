@@ -1,65 +1,106 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { uploadReceiptAction, discardReceiptUpload } from "@/app/actions";
+import {
+  completeReceiptUploadAction,
+  createReceiptUploadUrlAction,
+} from "@/app/receipt-upload-actions";
+import { discardReceiptUpload } from "@/app/actions";
 import { prepareReceiptFile, ReceiptFileError } from "@/lib/image";
 import { createReceiptUploadController, type ReceiptUploadStatus } from "@/lib/receipt-upload-controller";
 import { selectReceiptFile } from "@/lib/receipt-file-selection";
 import { MAX_RECEIPT_FILE_SIZE_BYTES, RECEIPT_TYPE_ERROR_MESSAGE } from "@/lib/receipt-upload";
 
-vi.mock("@/app/actions", () => ({ uploadReceiptAction: vi.fn(), discardReceiptUpload: vi.fn() }));
+const { uploadToSignedUrl, createBrowserClient } = vi.hoisted(() => ({
+  uploadToSignedUrl: vi.fn(),
+  createBrowserClient: vi.fn(),
+}));
+
+vi.mock("@/app/receipt-upload-actions", () => ({
+  createReceiptUploadUrlAction: vi.fn(),
+  completeReceiptUploadAction: vi.fn(),
+}));
+vi.mock("@/app/actions", () => ({ discardReceiptUpload: vi.fn() }));
+vi.mock("@/utils/supabase/client", () => ({ createClient: createBrowserClient }));
 vi.mock("@/lib/image", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/image")>(),
   prepareReceiptFile: vi.fn(),
 }));
 
 const pdf = (): File => new File(["receipt"], "receipt.pdf", { type: "application/pdf" });
+const FILE_PATH = "member/receipt.pdf";
 
 beforeEach(() => {
   vi.resetAllMocks();
+  createBrowserClient.mockImplementation(() => ({
+    storage: { from: () => ({ uploadToSignedUrl }) },
+  }));
   vi.mocked(discardReceiptUpload).mockResolvedValue({ success: true });
   vi.mocked(prepareReceiptFile).mockImplementation(async (file) => file);
-  vi.mocked(uploadReceiptAction).mockResolvedValue({ success: true, filePath: "member/receipt.pdf" });
+  vi.mocked(createReceiptUploadUrlAction).mockResolvedValue({
+    success: true,
+    filePath: FILE_PATH,
+    token: "opaque-upload-token",
+  });
+  vi.mocked(completeReceiptUploadAction).mockResolvedValue({ success: true, filePath: FILE_PATH });
+  uploadToSignedUrl.mockResolvedValue({ data: { path: FILE_PATH }, error: null });
 });
 
-describe("useReceiptUpload controller", () => {
-  it("prepares and uploads only on submission, exposing idle → preparing → uploading → done", async () => {
+describe("receipt upload controller", () => {
+  it("prepares, issues, transfers, and completes in order using only descriptors in Server Actions", async () => {
+    const events: string[] = [];
     const controller = createReceiptUploadController();
     const statuses: ReceiptUploadStatus[] = [controller.getSnapshot().status];
     controller.subscribe(() => statuses.push(controller.getSnapshot().status));
-    const original = pdf();
-    const prepared = new File(["prepared"], "prepared.pdf", { type: "application/pdf" });
-    vi.mocked(prepareReceiptFile).mockResolvedValue(prepared);
-    controller.setFile(original);
-    expect(uploadReceiptAction).not.toHaveBeenCalled();
+    const prepared = new File(["prepared bytes"], "prepared.pdf", { type: "application/pdf" });
+    vi.mocked(prepareReceiptFile).mockImplementation(async () => { events.push("prepare"); return prepared; });
+    vi.mocked(createReceiptUploadUrlAction).mockImplementation(async (input) => {
+      events.push("issue");
+      expect(input).toEqual({ size: prepared.size, mimeType: prepared.type });
+      return { success: true, filePath: FILE_PATH, token: "opaque-upload-token" };
+    });
+    uploadToSignedUrl.mockImplementation(async (...args: unknown[]) => {
+      events.push("transfer");
+      expect(args).toEqual([FILE_PATH, "opaque-upload-token", prepared, { contentType: prepared.type }]);
+      return { data: { path: FILE_PATH }, error: null };
+    });
+    vi.mocked(completeReceiptUploadAction).mockImplementation(async (input) => {
+      events.push("complete");
+      expect(input).toEqual({ filePath: FILE_PATH });
+      return { success: true, filePath: FILE_PATH };
+    });
 
-    const result = await controller.upload();
+    controller.setFile(pdf());
+    expect(await controller.upload()).toEqual({ filePath: FILE_PATH });
 
-    expect(result).toEqual({ filePath: "member/receipt.pdf" });
+    expect(events).toEqual(["prepare", "issue", "transfer", "complete"]);
     expect(statuses).toEqual(["idle", "idle", "preparing", "uploading", "done"]);
-    const form = vi.mocked(uploadReceiptAction).mock.calls[0][0];
-    expect(Array.from(form.keys())).toEqual(["file"]);
-    expect(form.get("file")).toBe(prepared);
+    expect(createReceiptUploadUrlAction).toHaveBeenCalledOnce();
+    expect(completeReceiptUploadAction).toHaveBeenCalledOnce();
+    expect(createBrowserClient).toHaveBeenCalledOnce();
+    expect(JSON.stringify(vi.mocked(createReceiptUploadUrlAction).mock.calls)).not.toContain(prepared.name);
+    expect(JSON.stringify(vi.mocked(createReceiptUploadUrlAction).mock.calls)).not.toContain("prepared bytes");
+    expect(JSON.stringify(vi.mocked(completeReceiptUploadAction).mock.calls)).not.toContain("prepared bytes");
   });
 
   it("clears the selected file and errors with the remove action", async () => {
     const controller = createReceiptUploadController();
     controller.setFile(pdf());
-    vi.mocked(uploadReceiptAction).mockResolvedValue({ error: "送信に失敗しました" });
+    vi.mocked(createReceiptUploadUrlAction).mockResolvedValueOnce({ error: "送信に失敗しました" });
     await controller.upload();
 
     controller.setFile(null);
 
     expect(controller.getSnapshot()).toEqual({ file: null, status: "idle", error: null });
     expect(await controller.upload()).toEqual({ error: "ファイルを選択してください" });
-    expect(uploadReceiptAction).toHaveBeenCalledTimes(1);
+    expect(createReceiptUploadUrlAction).toHaveBeenCalledTimes(1);
   });
 
-  it("replaces the selected file without uploading", () => {
+  it("replaces a selected file without uploading", () => {
     const controller = createReceiptUploadController();
     controller.setFile(pdf());
     const replacement = pdf();
     controller.setFile(replacement);
     expect(controller.getSnapshot().file).toBe(replacement);
-    expect(uploadReceiptAction).not.toHaveBeenCalled();
+    expect(createReceiptUploadUrlAction).not.toHaveBeenCalled();
   });
 
   it("rejects invalid input before preparation and retains the previous file", () => {
@@ -71,59 +112,158 @@ describe("useReceiptUpload controller", () => {
     expect(prepareReceiptFile).not.toHaveBeenCalled();
   });
 
-  it("shows preparation errors inline and never calls the server action", async () => {
+  it("shows preparation errors inline and never issues a URL", async () => {
     const controller = createReceiptUploadController();
     controller.setFile(pdf());
     vi.mocked(prepareReceiptFile).mockRejectedValue(new ReceiptFileError("画像を読み込めませんでした"));
     expect(await controller.upload()).toEqual({ error: "画像を読み込めませんでした" });
     expect(controller.getSnapshot().status).toBe("error");
-    expect(uploadReceiptAction).not.toHaveBeenCalled();
+    expect(createReceiptUploadUrlAction).not.toHaveBeenCalled();
   });
 
-  it("validates prepared output before upload", async () => {
+  it("validates prepared output before requesting an upload URL", async () => {
     const controller = createReceiptUploadController();
     controller.setFile(pdf());
     vi.mocked(prepareReceiptFile).mockResolvedValue(new File(["bad"], "bad.svg", { type: "image/svg+xml" }));
     expect(await controller.upload()).toEqual({ error: RECEIPT_TYPE_ERROR_MESSAGE });
-    expect(uploadReceiptAction).not.toHaveBeenCalled();
+    expect(createReceiptUploadUrlAction).not.toHaveBeenCalled();
   });
 
-  it("reports server errors and permits retry", async () => {
+  it("allows an empty HEIC MIME through preparation and issues the converted MIME", async () => {
+    const heic = new File(["raw heic"], "receipt.heic", { type: "" });
+    const converted = new File(["jpeg"], "receipt.jpg", { type: "image/jpeg" });
     const controller = createReceiptUploadController();
-    const states: ReceiptUploadStatus[] = [];
-    controller.subscribe(() => states.push(controller.getSnapshot().status));
+    vi.mocked(prepareReceiptFile).mockResolvedValue(converted);
+    controller.setFile(heic);
+
+    expect(await controller.upload()).toEqual({ filePath: FILE_PATH });
+    expect(prepareReceiptFile).toHaveBeenCalledWith(heic);
+    expect(createReceiptUploadUrlAction).toHaveBeenCalledWith({ size: converted.size, mimeType: "image/jpeg" });
+  });
+
+  it("rejects a second upload and file replacement while preparing or transferring", async () => {
+    const controller = createReceiptUploadController();
+    const selected = pdf();
+    const replacement = new File(["next"], "next.pdf", { type: "application/pdf" });
+    let finishPreparation!: (file: File) => void;
+    let finishTransfer!: (result: { data: { path: string }; error: null }) => void;
+    vi.mocked(prepareReceiptFile).mockImplementation(() => new Promise((resolve) => { finishPreparation = resolve; }));
+    uploadToSignedUrl.mockImplementation(() => new Promise((resolve) => { finishTransfer = resolve; }));
+    controller.setFile(selected);
+
+    const pending = controller.upload();
+    expect(controller.getSnapshot().status).toBe("preparing");
+    controller.setFile(replacement);
+    expect(controller.getSnapshot().file).toBe(selected);
+    expect(await controller.upload()).toEqual({ error: "アップロード中です。しばらくお待ちください。" });
+
+    finishPreparation(selected);
+    await vi.waitFor(() => expect(uploadToSignedUrl).toHaveBeenCalledOnce());
+    expect(controller.getSnapshot().status).toBe("uploading");
+    controller.setFile(replacement);
+    expect(controller.getSnapshot().file).toBe(selected);
+    expect(await controller.upload()).toEqual({ error: "アップロード中です。しばらくお待ちください。" });
+
+    finishTransfer({ data: { path: FILE_PATH }, error: null });
+    expect(await pending).toEqual({ filePath: FILE_PATH });
+    expect(createReceiptUploadUrlAction).toHaveBeenCalledOnce();
+  });
+
+  it("returns issuance errors and allows a retry", async () => {
+    const controller = createReceiptUploadController();
     controller.setFile(pdf());
-    vi.mocked(uploadReceiptAction).mockResolvedValueOnce({ error: "アップロード回数の上限です" });
+    vi.mocked(createReceiptUploadUrlAction).mockResolvedValueOnce({ error: "アップロード回数の上限です" });
     expect(await controller.upload()).toEqual({ error: "アップロード回数の上限です" });
     expect(controller.getSnapshot().error).toBe("アップロード回数の上限です");
-    expect(states).toEqual(["idle", "preparing", "uploading", "error"]);
-    expect(await controller.upload()).toEqual({ filePath: "member/receipt.pdf" });
-    expect(controller.getSnapshot().error).toBeNull();
+    expect(await controller.upload()).toEqual({ filePath: FILE_PATH });
+    expect(createReceiptUploadUrlAction).toHaveBeenCalledTimes(2);
   });
 
-  it("resets the upload session and ignores a late failure from the previous file", async () => {
+  it("cleans an issued path when cancellation happens while the issuance action is pending", async () => {
     const controller = createReceiptUploadController();
-    const firstFile = pdf();
-    const nextFile = new File(["next"], "next.pdf", { type: "application/pdf" });
-    controller.setFile(firstFile);
-
-    let finishUpload!: (result: Awaited<ReturnType<typeof uploadReceiptAction>>) => void;
-    vi.mocked(uploadReceiptAction).mockImplementation(() => new Promise((resolve) => {
-      finishUpload = resolve;
-    }));
-    const pendingUpload = controller.upload();
-    await vi.waitFor(() => expect(uploadReceiptAction).toHaveBeenCalledTimes(1));
-
-    controller.setFile(null);
-    expect(controller.getSnapshot()).toEqual({ file: null, status: "idle", error: null });
-    controller.setFile(nextFile);
-    finishUpload({ error: "前の書類のアップロードに失敗しました" });
-    await pendingUpload;
-
-    expect(controller.getSnapshot()).toEqual({ file: nextFile, status: "idle", error: null });
+    controller.setFile(pdf());
+    let finishIssue!: (result: { success: true; filePath: string; token: string }) => void;
+    vi.mocked(createReceiptUploadUrlAction).mockImplementation(() => new Promise((resolve) => { finishIssue = resolve; }));
+    const pending = controller.upload();
+    await vi.waitFor(() => expect(createReceiptUploadUrlAction).toHaveBeenCalled());
+    controller.cancel();
+    finishIssue({ success: true, filePath: FILE_PATH, token: "opaque-upload-token" });
+    expect(await pending).toHaveProperty("error");
+    await vi.waitFor(() => expect(discardReceiptUpload).toHaveBeenCalledWith(FILE_PATH));
+    expect(uploadToSignedUrl).not.toHaveBeenCalled();
   });
 
-  it("allows oversized images through selection and checks size after compression", async () => {
+  it("ignores an issuance failure returned after cancellation", async () => {
+    const controller = createReceiptUploadController();
+    controller.setFile(pdf());
+    let finishIssue!: (result: { error: string }) => void;
+    vi.mocked(createReceiptUploadUrlAction).mockImplementation(() => new Promise((resolve) => { finishIssue = resolve; }));
+    const pending = controller.upload();
+    await vi.waitFor(() => expect(createReceiptUploadUrlAction).toHaveBeenCalled());
+    controller.cancel();
+    finishIssue({ error: "late failure" });
+
+    expect(await pending).toHaveProperty("error");
+    expect(controller.getSnapshot()).toEqual({ file: null, status: "idle", error: null });
+    expect(discardReceiptUpload).not.toHaveBeenCalled();
+  });
+
+  it("does not issue an upload URL when preparation finishes after cancellation", async () => {
+    const controller = createReceiptUploadController();
+    controller.setFile(pdf());
+    let finishPreparation!: (file: File) => void;
+    vi.mocked(prepareReceiptFile).mockImplementation(() => new Promise((resolve) => { finishPreparation = resolve; }));
+    const pending = controller.upload();
+    controller.cancel();
+    finishPreparation(pdf());
+    expect(await pending).toHaveProperty("error");
+    expect(createReceiptUploadUrlAction).not.toHaveBeenCalled();
+  });
+
+  it("cleans a late transfer after cancellation and never runs completion", async () => {
+    const controller = createReceiptUploadController();
+    controller.setFile(pdf());
+    let finishTransfer!: (result: { data: { path: string }; error: null }) => void;
+    uploadToSignedUrl.mockImplementation(() => new Promise((resolve) => { finishTransfer = resolve; }));
+    const pending = controller.upload();
+    await vi.waitFor(() => expect(uploadToSignedUrl).toHaveBeenCalled());
+    controller.setFile(null);
+    finishTransfer({ data: { path: FILE_PATH }, error: null });
+    expect(await pending).toHaveProperty("error");
+    await vi.waitFor(() => expect(discardReceiptUpload).toHaveBeenCalledWith(FILE_PATH));
+    expect(completeReceiptUploadAction).not.toHaveBeenCalled();
+  });
+
+  it("cleans a completed upload returned after cancellation", async () => {
+    const controller = createReceiptUploadController();
+    controller.setFile(pdf());
+    let finishComplete!: (result: { success: true; filePath: string }) => void;
+    vi.mocked(completeReceiptUploadAction).mockImplementation(() => new Promise((resolve) => { finishComplete = resolve; }));
+    const pending = controller.upload();
+    await vi.waitFor(() => expect(completeReceiptUploadAction).toHaveBeenCalled());
+    controller.cancel();
+    finishComplete({ success: true, filePath: FILE_PATH });
+    expect(await pending).toHaveProperty("error");
+    await vi.waitFor(() => expect(discardReceiptUpload).toHaveBeenCalledWith(FILE_PATH));
+  });
+
+  it("maps Storage payload, MIME, and network errors to clear Japanese messages", async () => {
+    const controller = createReceiptUploadController();
+    controller.setFile(pdf());
+    uploadToSignedUrl.mockResolvedValueOnce({ data: null, error: { statusCode: "413", message: "Payload too large" } });
+    expect(await controller.upload()).toEqual({ error: "ファイルサイズが大きすぎます（最大10MB）" });
+
+    vi.mocked(discardReceiptUpload).mockClear();
+    vi.mocked(completeReceiptUploadAction).mockClear();
+    uploadToSignedUrl.mockResolvedValueOnce({ data: null, error: { statusCode: "415", message: "mime type is not supported" } });
+    expect(await controller.upload()).toEqual({ error: RECEIPT_TYPE_ERROR_MESSAGE });
+    expect(completeReceiptUploadAction).not.toHaveBeenCalled();
+
+    uploadToSignedUrl.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    expect(await controller.upload()).toEqual({ error: "通信に失敗しました。ネットワークを確認して再試行してください" });
+  });
+
+  it("checks size after image compression and sends the prepared descriptor", async () => {
     const largeImage = new File(
       [new Uint8Array(MAX_RECEIPT_FILE_SIZE_BYTES + 1)],
       "large.jpg",
@@ -136,83 +276,12 @@ describe("useReceiptUpload controller", () => {
     vi.mocked(prepareReceiptFile).mockResolvedValue(compressedImage);
     controller.setFile(largeImage);
 
-    expect(await controller.upload()).toEqual({ filePath: "member/receipt.pdf" });
+    expect(await controller.upload()).toEqual({ filePath: FILE_PATH });
     expect(prepareReceiptFile).toHaveBeenCalledWith(largeImage);
-    expect(uploadReceiptAction).toHaveBeenCalledTimes(1);
+    expect(createReceiptUploadUrlAction).toHaveBeenCalledWith({ size: compressedImage.size, mimeType: "image/webp" });
   });
 
-  it("defers empty MIME type validation until HEIC preparation", async () => {
-    const heic = new File(["raw heic"], "receipt.heic", { type: "" });
-    const converted = new File(["jpeg"], "receipt.jpg", { type: "image/jpeg" });
-    expect(selectReceiptFile([heic])).toEqual({ file: heic, error: null });
-
-    const controller = createReceiptUploadController();
-    vi.mocked(prepareReceiptFile).mockResolvedValue(converted);
-    controller.setFile(heic);
-
-    expect(await controller.upload()).toEqual({ filePath: "member/receipt.pdf" });
-    expect(prepareReceiptFile).toHaveBeenCalledWith(heic);
-    expect(uploadReceiptAction).toHaveBeenCalledTimes(1);
-  });
-
-  it("converts network failures to a Japanese error", async () => {
-    const controller = createReceiptUploadController();
-    controller.setFile(pdf());
-    vi.mocked(uploadReceiptAction).mockRejectedValue(new Error("network details"));
-    expect(await controller.upload()).toEqual({ error: "書類のアップロード中にエラーが発生しました" });
-    expect(controller.getSnapshot().status).toBe("error");
-  });
-
-  it("does not accept replacement files or a second upload during preparation or upload", async () => {
-    const controller = createReceiptUploadController();
-    const file = pdf();
-    controller.setFile(file);
-    let finishPreparation!: (file: File) => void;
-    let finishUpload!: (result: { success: boolean; filePath: string }) => void;
-    vi.mocked(prepareReceiptFile).mockImplementation(() => new Promise((resolve) => { finishPreparation = resolve; }));
-    vi.mocked(uploadReceiptAction).mockImplementation(() => new Promise((resolve) => { finishUpload = resolve; }));
-    const pending = controller.upload();
-    expect(controller.getSnapshot().status).toBe("preparing");
-    controller.setFile(pdf());
-    expect(controller.getSnapshot().file).toBe(file);
-    expect(await controller.upload()).toHaveProperty("error");
-    finishPreparation(file);
-    await Promise.resolve();
-    expect(controller.getSnapshot().status).toBe("uploading");
-    controller.setFile(pdf());
-    expect(controller.getSnapshot().file).toBe(file);
-    expect(await controller.upload()).toHaveProperty("error");
-    finishUpload({ success: true, filePath: "member/receipt.pdf" });
-    await pending;
-    expect(uploadReceiptAction).toHaveBeenCalledTimes(1);
-  });
-
-  it("unsubscribes store listeners on cleanup", () => {
-    const controller = createReceiptUploadController();
-    const listener = vi.fn();
-    const cleanup = controller.subscribe(listener);
-    cleanup();
-    controller.setFile(pdf());
-    expect(listener).not.toHaveBeenCalled();
-  });
-});
-
-
-describe("receipt upload cleanup lifecycle", () => {
-  it("cleans up a successful upload arriving after cancellation", async () => {
-    const controller = createReceiptUploadController();
-    controller.setFile(pdf());
-    let finish!: (result: { success: true; filePath: string }) => void;
-    vi.mocked(uploadReceiptAction).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
-    const pending = controller.upload();
-    await vi.waitFor(() => expect(uploadReceiptAction).toHaveBeenCalled());
-    controller.cancel();
-    finish({ success: true, filePath: "member/late.pdf" });
-    expect(await pending).toHaveProperty("error");
-    expect(discardReceiptUpload).toHaveBeenCalledWith("member/late.pdf");
-  });
-
-  it("defers cancel cleanup until the in-flight save finishes", async () => {
+  it("defers cleanup until the in-flight save finishes", async () => {
     const controller = createReceiptUploadController();
     controller.setFile(pdf());
     let finishSave!: () => void;
@@ -225,16 +294,25 @@ describe("receipt upload cleanup lifecycle", () => {
     expect(discardReceiptUpload).not.toHaveBeenCalled();
     finishSave();
     await saving;
-    expect(discardReceiptUpload).toHaveBeenCalledWith("member/receipt.pdf");
+    expect(discardReceiptUpload).toHaveBeenCalledWith(FILE_PATH);
   });
 
-  it("cleans uploads on save rejection", async () => {
+  it("cleans a completed upload when the save action rejects", async () => {
     const controller = createReceiptUploadController();
     controller.setFile(pdf());
     await expect(controller.withSubmission(async () => {
-      await controller.upload();
+      expect(await controller.upload()).toEqual({ filePath: FILE_PATH });
       throw new Error("save failed");
     })).rejects.toThrow("save failed");
-    expect(discardReceiptUpload).toHaveBeenCalledWith("member/receipt.pdf");
+    expect(discardReceiptUpload).toHaveBeenCalledWith(FILE_PATH);
+  });
+
+  it("unsubscribes store listeners on cleanup", () => {
+    const controller = createReceiptUploadController();
+    const listener = vi.fn();
+    const unsubscribe = controller.subscribe(listener);
+    unsubscribe();
+    controller.setFile(pdf());
+    expect(listener).not.toHaveBeenCalled();
   });
 });
