@@ -147,6 +147,28 @@ describe("audit logs server page", () => {
     expect(filters).toContainEqual({ method: "eq", args: ["action", "UPDATE"] });
     expect(filters).toContainEqual({ method: "eq", args: ["changed_by", ACTOR] });
   });
+  it("keeps the explicit submit form with labelled fields so it works without JavaScript", async () => {
+    const html = await render({ table: "profiles", action: "UPDATE", from: "2026-10-01", to: "2026-10-31" });
+
+    expect(html).toContain('method="get"');
+    expect(html).toContain('action="/audit-logs"');
+    for (const [id, label] of [
+      ["audit-table", "対象"],
+      ["audit-action", "操作"],
+      ["audit-actor", "変更者"],
+      ["audit-from", "開始日"],
+      ["audit-to", "終了日"],
+    ]) {
+      expect(html).toMatch(new RegExp(`<label[^>]*for="${id}"[^>]*>${label}</label>`));
+    }
+    expect(html).toContain('<option value="profiles" selected="">部員</option>');
+    expect(html).toContain('<option value="UPDATE" selected="">更新</option>');
+    expect(html).toContain('name="from"');
+    expect(html).toContain('value="2026-10-01"');
+    expect(html).toContain('value="2026-10-31"');
+    expect(html).toContain("絞り込む");
+    expect(html).toContain('href="/audit-logs"');
+  });
   it("offers filters for all ten audited tables", async () => {
     const html = await render();
 
