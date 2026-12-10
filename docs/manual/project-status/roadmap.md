@@ -26,7 +26,7 @@
 | S2 | 補助金の自分の申請を更新するときに生の `values` を展開しているため、`status`・`approved_amount`・`applicant_id` を書き換えられる | `app/(authenticated)/subsidies/actions.ts:186-187` | S |
 | S3 | ~~クライアント指定のパスやファイル名で他人の領収書を削除・上書きできる~~ **対応済み（2026-12-10）**：パスはサーバー生成、署名 URL は `upsert: false` とし、完了時に所有権とオブジェクトメタデータを確認 | `app/receipt-upload-actions.ts` | 解消 |
 | S4 | ~~`receipts` バケットが public 設定で、URL を知っていれば誰でも閲覧できる~~ **対応済み**：バケットを private にし、閲覧はログイン確認後に発行する 5 分間の署名付き URL のみにした（`GET /api/receipts`）。デプロイはアプリを先、マイグレーションを後にすること | `supabase/migrations/20261022130000_make_receipts_bucket_private.sql`、`app/api/receipts/route.ts` | M |
-| B1 | ~~Server Actions の受信上限により 10MB の PDF が失敗する~~ **対応済み（2026-12-10）**：ファイル本体をブラウザから署名 URL で Storage に直接送信し、Server Action の body size override を削除。Storage 上限を 10,485,760 bytes に統一 | `lib/receipt-upload-controller.ts`、`app/receipt-upload-actions.ts`、`20261210100000_reconcile_receipts_bucket_limits.sql` | S |
+| B1 | ~~Server Actions の受信上限により 10MB の PDF が失敗する~~ **対応済み（2026-12-10）**：ファイル本体をブラウザから署名 URL で Storage に直接送信し、Server Action の body size override を削除。Storage 上限を 10,485,760 bytes に統一 | `lib/receipt-upload-controller.ts`、`app/receipt-upload-actions.ts`、`20261210130000_reconcile_receipts_bucket_limits.sql` | S |
 | B2 | Safari・iOS では WebP に変換できず、中身が PNG のファイルを `.webp` として保存している | `lib/image.ts:52-77` | S |
 | B3 | 領収書を差し替えるとき、古いファイルを先に削除しているため、アップロードが失敗すると参照先が消える | `app/actions.ts:129-152` | S |
 
