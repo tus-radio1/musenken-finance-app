@@ -44,7 +44,8 @@ export async function readApplications(
   query =
     filters.sort === "amount"
       ? query
-          .order("amount", { ascending })
+          // 金額の絶対値 (支出は負で保存される)。DB の計算フィールド public.amount_abs
+          .order("amount_abs", { ascending })
           .order("date", { ascending: false })
       : query.order("date", { ascending: filters.sort ? ascending : false });
 

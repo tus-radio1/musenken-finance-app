@@ -18,6 +18,12 @@ import { nextSortState, type SortState } from "@/lib/filter-params";
 export const APPLICATION_SORT_KEYS = ["date", "amount"] as const;
 export type ApplicationSortKey = (typeof APPLICATION_SORT_KEYS)[number];
 
+/** 初回クリックの向き。金額は大きい順から (従来の動き)、日付は昇順から */
+const SORT_INITIAL_DIRECTION: Record<ApplicationSortKey, "asc" | "desc"> = {
+  date: "asc",
+  amount: "desc",
+};
+
 export const APPLICATION_INCOME_VALUES = ["expense", "income"] as const;
 
 export const applicationFilterSchema = z.object({
@@ -70,6 +76,10 @@ export function nextApplicationSortPatch(
   filters: ApplicationFilters,
   key: ApplicationSortKey,
 ): { sort: ApplicationSortKey | undefined; dir: "asc" | "desc" } {
-  const next = nextSortState(applicationSortState(filters), key);
+  const next = nextSortState(
+    applicationSortState(filters),
+    key,
+    SORT_INITIAL_DIRECTION[key],
+  );
   return { sort: next?.key, dir: next?.direction ?? "asc" };
 }

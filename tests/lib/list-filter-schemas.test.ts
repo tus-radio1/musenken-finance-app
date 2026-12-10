@@ -92,6 +92,21 @@ describe("applicationFilterSchema", () => {
     expect(applicationSortState(filters)).toBeNull();
   });
 
+  it("starts 金額 descending, then ascending, then off", () => {
+    const first = nextApplicationSortPatch(parseApp(""), "amount");
+    expect(first).toEqual({ sort: "amount", dir: "desc" });
+    const second = nextApplicationSortPatch(
+      parseApp("sort=amount&dir=desc"),
+      "amount",
+    );
+    expect(second).toEqual({ sort: "amount", dir: "asc" });
+    const third = nextApplicationSortPatch(
+      parseApp("sort=amount&dir=asc"),
+      "amount",
+    );
+    expect(third.sort).toBeUndefined();
+  });
+
   it("removes default values and resets page when a filter changes", () => {
     const search = buildFilterSearch(
       applicationFilterSchema,
@@ -150,10 +165,14 @@ describe("subsidyItemFilterSchema", () => {
     expect(hasActiveSubsidyItemFilter(parseSubsidy("category=special"))).toBe(true);
   });
 
-  it("starts the sort ascending on first click", () => {
+  it("starts 申請日 ascending and 申請金額 descending, as before", () => {
     expect(nextSubsidyItemSortPatch(parseSubsidy(""), "created_at")).toEqual({
       sort: "created_at",
       dir: "asc",
+    });
+    expect(nextSubsidyItemSortPatch(parseSubsidy(""), "requested_amount")).toEqual({
+      sort: "requested_amount",
+      dir: "desc",
     });
   });
 });

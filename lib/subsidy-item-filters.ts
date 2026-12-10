@@ -18,6 +18,12 @@ import { nextSortState, type SortState } from "@/lib/filter-params";
 export const SUBSIDY_ITEM_SORT_KEYS = ["created_at", "requested_amount"] as const;
 export type SubsidyItemSortKey = (typeof SUBSIDY_ITEM_SORT_KEYS)[number];
 
+/** 初回クリックの向き。金額は大きい順から (従来の動き)、申請日は昇順から */
+const SORT_INITIAL_DIRECTION: Record<SubsidyItemSortKey, "asc" | "desc"> = {
+  created_at: "asc",
+  requested_amount: "desc",
+};
+
 export const subsidyItemFilterSchema = z.object({
   /** 項目名 (部分一致) */
   q: searchTextSchema,
@@ -66,6 +72,10 @@ export function nextSubsidyItemSortPatch(
   filters: SubsidyItemFilters,
   key: SubsidyItemSortKey,
 ): { sort: SubsidyItemSortKey | undefined; dir: "asc" | "desc" } {
-  const next = nextSortState(subsidyItemSortState(filters), key);
+  const next = nextSortState(
+    subsidyItemSortState(filters),
+    key,
+    SORT_INITIAL_DIRECTION[key],
+  );
   return { sort: next?.key, dir: next?.direction ?? "asc" };
 }

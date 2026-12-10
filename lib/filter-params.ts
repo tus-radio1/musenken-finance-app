@@ -112,13 +112,20 @@ export type SortState<K extends string> = {
   direction: SortDirection;
 } | null;
 
-/** 見出しクリックの並び替え。同じ列は 昇順 → 降順 → 解除 の順に進む */
+/**
+ * 見出しクリックの並び替え。同じ列は 初回の向き → 逆向き → 解除 の順に進む。
+ * 初回の向き (initialDirection) の既定は昇順。金額のように降順から始めたい列だけ
+ * "desc" を渡す。
+ */
 export function nextSortState<K extends string>(
   current: SortState<K>,
   key: K,
+  initialDirection: SortDirection = "asc",
 ): SortState<K> {
-  if (current?.key !== key) return { key, direction: "asc" };
-  if (current.direction === "asc") return { key, direction: "desc" };
+  if (current?.key !== key) return { key, direction: initialDirection };
+  if (current.direction === initialDirection) {
+    return { key, direction: initialDirection === "asc" ? "desc" : "asc" };
+  }
   return null;
 }
 

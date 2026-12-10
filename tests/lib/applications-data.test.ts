@@ -52,10 +52,10 @@ describe("readApplications", () => {
     ]);
   });
 
-  it("sorts by amount, then date, created_at and id", async () => {
+  it("sorts by the absolute amount (amount_abs), then date, created_at and id", async () => {
     const call = await run("sort=amount&dir=desc");
     expect(args(call, "order")).toEqual([
-      ["amount", { ascending: false }],
+      ["amount_abs", { ascending: false }],
       ["date", { ascending: false }],
       ["created_at", { ascending: false }],
       ["id", { ascending: false }],
