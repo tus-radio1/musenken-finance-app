@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   decodeSubsidyStatusResult,
+  getSubsidyItemGuardMessage,
   getSubsidyStatusErrorKey,
   getSubsidyStatusTargetRestriction,
   mapSubsidyStatusError,
@@ -69,6 +70,8 @@ describe("subsidy status error and warning mapping", () => {
     expect(mapSubsidyStatusWarning("transactions_preserved")).toContain("変更・削除されず");
     expect(subsidyStatusBlockerMessage("subsidy_reason_required")).toBe("変更理由を入力してください");
     expect(subsidyStatusBlockerMessage("unknown_blocker")).toContain("入力内容を確認");
+    expect(getSubsidyItemGuardMessage({ message: "subsidy_items: linked item must be changed through its RPC" }))
+      .toBe("新しい管理方式の申請は、この項目を直接変更できません");
   });
 });
 

@@ -319,8 +319,16 @@ export async function readGrantCandidates(auth: AuthContext, options: { isAdmin:
     rows.push(...parsed.data);
     if ((data?.length ?? 0) < PAGE_SIZE) break;
   }
-  const names = await readProfileNames(auth, rows.map((row) => row.applicant_id).filter((id): id is string => !!id));
-  return rows.map((row) => ({
+  const groupIds = [...new Set(rows.flatMap((row) => row.accounting_group_id ? [row.accounting_group_id] : []))];
+  const allowedGroups = new Set<string>();
+  for (const groupId of groupIds) {
+    const { data, error } = await auth.supabase.rpc("can_file_into_group", { p_group_id: groupId });
+    if (error) throw new Error("会計グループの登録権限を確認できませんでした");
+    if (data) allowedGroups.add(groupId);
+  }
+  const eligibleRows = rows.filter((row) => row.accounting_group_id && allowedGroups.has(row.accounting_group_id));
+  const names = await readProfileNames(auth, eligibleRows.map((row) => row.applicant_id).filter((id): id is string => !!id));
+  return eligibleRows.map((row) => ({
     id: row.id,
     name: row.name,
     status: row.status,

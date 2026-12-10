@@ -22,6 +22,7 @@ import {
   grantPreviewKey,
   initialGrantCompletions,
   previewNeedsOverpaymentAcknowledgement,
+  grantConfirmDefiniteFailureMessage,
   setGrantCompletion,
   type GrantHistoryEntry,
   type GrantResult,
@@ -43,7 +44,16 @@ export function GrantConfirmDialog({ entry, onClose, onApplied, onConflict, onRe
   const [reason, setReason] = useState("");
   const [ackPrompted, setAckPrompted] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
-  const operation = useGrantOperation(confirmSubsidyGrant, { onApplied, onConflict });
+  const operation = useGrantOperation(confirmSubsidyGrant, {
+    onApplied, onConflict,
+    onDefiniteFailure: (key, input) => {
+      const message = grantConfirmDefiniteFailureMessage(key, input);
+      if (!message) return;
+      setAckPrompted(false);
+      setAcknowledged(false);
+      return message;
+    },
+  });
 
   const expected = grantExpectedItems(entry);
   const input = expected && {

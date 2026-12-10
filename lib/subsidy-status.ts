@@ -295,6 +295,10 @@ const ITEM_GUARD_ERROR_KEYS: readonly SubsidyStatusErrorKey[] = [
 
 /** Item-write errors raised by the PR6 DB guards, for the item edit and delete actions. */
 export function getSubsidyItemGuardMessage(error: unknown): string | null {
+  if (typeof error === "object" && error !== null && "message" in error
+      && error.message === "subsidy_items: linked item must be changed through its RPC") {
+    return "新しい管理方式の申請は、この項目を直接変更できません";
+  }
   const key = getSubsidyStatusErrorKey(error);
   if (key === "concurrency" || key === "unknown" || !ITEM_GUARD_ERROR_KEYS.includes(key)) return null;
   return STATUS_ERROR_MESSAGES[key];

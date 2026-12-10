@@ -13,14 +13,15 @@ import { classifyGrantFailure, type GrantActionResult, type GrantResult } from "
 
 export const GRANT_UNCERTAIN_MESSAGE = "操作が反映されたか確認できませんでした。再読み込みして、入金の状態を確認してください";
 
-export type GrantOperationCallbacks = {
+export type GrantOperationCallbacks<TFull> = {
+  onDefiniteFailure?: (errorKey: string | undefined, input: TFull) => string | undefined;
   onApplied: (result: GrantResult) => void;
   onConflict: (message: string) => void;
 };
 
 export function useGrantOperation<TFull extends { dry_run: boolean }>(
   run: (input: TFull) => Promise<GrantActionResult>,
-  callbacks: GrantOperationCallbacks,
+  callbacks: GrantOperationCallbacks<TFull>,
 ) {
   const [preview, setPreview] = useState<{ key: string; result: GrantResult } | null>(null);
   const [pending, setPending] = useState(false);
@@ -62,9 +63,17 @@ export function useGrantOperation<TFull extends { dry_run: boolean }>(
     setPending(true);
     setError(null);
     try {
-      const result = await run({ ...input, dry_run: dryRun } as TFull);
+      const request = { ...input, dry_run: dryRun } as TFull;
+      const result = await run(request);
       if ("error" in result) {
-        handleFailure(result, requestGeneration);
+        const message = classifyGrantFailure(result) === "show"
+          ? callbacks.onDefiniteFailure?.(result.errorKey, request) : undefined;
+        if (message) {
+          invalidate();
+          setError(message);
+        } else {
+          handleFailure(result, requestGeneration);
+        }
         return;
       }
       if (dryRun) {

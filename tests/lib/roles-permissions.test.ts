@@ -4,6 +4,7 @@ import { buildRoleAccess } from "@/lib/roles/parse";
 import * as permissions from "@/lib/roles/permissions";
 import {
   canApproveTransaction,
+  canAccessSubsidyConversion,
   canCreateFiscalYear,
   canDeleteTransaction,
   canEditBudget,
@@ -317,6 +318,9 @@ describe("subsidy and club ledger permissions", () => {
     expect(canManageSubsidies(access(ROLES.chair))).toBe(false);
     expect(canViewClubLedger(access(ROLES.chair))).toBe(true);
     expect(canViewClubLedger(access(ROLES.accounting))).toBe(true);
+    expect(canAccessSubsidyConversion(access(ROLES.accounting))).toBe(true);
+    expect(canAccessSubsidyConversion(access(ROLES.chair))).toBe(false);
+    expect(canAccessSubsidyConversion(access(ROLES.admin, ROLES.provisional))).toBe(false);
   });
 });
 
