@@ -120,3 +120,36 @@ export function nextQueueSort(
   if (current.key !== clicked) return { key: clicked, dir: "asc" };
   return { key: clicked, dir: current.dir === "asc" ? "desc" : "asc" };
 }
+
+/**
+ * Ledger URL for a group and fiscal year (`/ledger?group=<id>&year=<fy>`).
+ * Each part is skipped when it is unknown; `/ledger` opens the default view.
+ */
+export function ledgerHref(target: {
+  groupId?: string | null;
+  fiscalYear?: number | null;
+}): string {
+  const params = new URLSearchParams();
+  if (target.groupId) params.set("group", target.groupId);
+  if (typeof target.fiscalYear === "number") {
+    params.set("year", String(target.fiscalYear));
+  }
+  const query = params.toString();
+  return query === "" ? "/ledger" : `/ledger?${query}`;
+}
+
+/**
+ * Link for the "N more rows" note. The group and the year are included only
+ * when every loaded row shares one; rows beyond the limit are unknown, so the
+ * link is a starting point, not a guarantee.
+ */
+export function overflowLedgerHref(rows: readonly QueueRow[]): string {
+  const groupIds = new Set(rows.map((row) => row.groupId));
+  const years = new Set(rows.map((row) => row.fiscalYear));
+  const [groupId] = groupIds;
+  const [fiscalYear] = years;
+  return ledgerHref({
+    groupId: groupIds.size === 1 ? groupId : null,
+    fiscalYear: years.size === 1 ? fiscalYear : null,
+  });
+}

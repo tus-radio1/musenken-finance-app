@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_QUEUE_SORT,
   getQueueRowMode,
+  ledgerHref,
   nextQueueSort,
+  overflowLedgerHref,
   sortQueueRows,
   type QueueRow,
 } from "@/lib/approval-queue";
@@ -137,5 +139,46 @@ describe("nextQueueSort", () => {
 
   it("starts ascending on a new column", () => {
     expect(nextQueueSort({ key: "group", dir: "desc" }, "amount")).toEqual({ key: "amount", dir: "asc" });
+  });
+});
+
+describe("ledgerHref", () => {
+  it("links to the group and the fiscal year", () => {
+    expect(ledgerHref({ groupId: "g1", fiscalYear: 2025 })).toBe("/ledger?group=g1&year=2025");
+  });
+
+  it("accepts a queue row", () => {
+    expect(ledgerHref(row({ groupId: "g9", fiscalYear: 2024 }))).toBe("/ledger?group=g9&year=2024");
+  });
+
+  it("skips parts that are unknown", () => {
+    expect(ledgerHref({ groupId: "g1" })).toBe("/ledger?group=g1");
+    expect(ledgerHref({ fiscalYear: 2026 })).toBe("/ledger?year=2026");
+    expect(ledgerHref({ groupId: null, fiscalYear: null })).toBe("/ledger");
+  });
+
+  it("encodes the group id", () => {
+    expect(ledgerHref({ groupId: "a&b=c" })).toBe("/ledger?group=a%26b%3Dc");
+  });
+});
+
+describe("overflowLedgerHref", () => {
+  it("includes the group and the year when every row shares them", () => {
+    const rows = [row({ id: "a" }), row({ id: "b" })];
+    expect(overflowLedgerHref(rows)).toBe(`/ledger?group=g1&year=${CURRENT_FY}`);
+  });
+
+  it("skips the group when the rows span several groups", () => {
+    const rows = [row({ id: "a" }), row({ id: "b", groupId: "g2" })];
+    expect(overflowLedgerHref(rows)).toBe(`/ledger?year=${CURRENT_FY}`);
+  });
+
+  it("skips the year when the rows span several years", () => {
+    const rows = [row({ id: "a" }), row({ id: "b", fiscalYear: CURRENT_FY - 1 })];
+    expect(overflowLedgerHref(rows)).toBe("/ledger?group=g1");
+  });
+
+  it("falls back to the bare ledger without rows", () => {
+    expect(overflowLedgerHref([])).toBe("/ledger");
   });
 });
