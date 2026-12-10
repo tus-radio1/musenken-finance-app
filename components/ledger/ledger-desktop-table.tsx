@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/table";
 import { TransactionRowActions } from "@/components/transaction-row-actions";
 import { StatusBadge } from "@/components/status-badge";
+import { RejectedReasonDisplay } from "@/components/rejected-reason-display";
 import { canCorrectLinkedPurchase, canDecideLinkedPurchase } from "@/lib/roles/permissions";
 import { ApprovalActions } from "@/components/approval-actions";
 import { SubsidyRowBadge } from "./subsidy-row-badge";
@@ -301,6 +302,11 @@ export function LedgerDesktopTable({
                   title={r.remarks || ""}
                 >
                   {r.remarks || "-"}
+                  <RejectedReasonDisplay
+                    status={r.approval_status}
+                    reason={r.rejected_reason}
+                    className="mt-1 text-sm"
+                  />
                 </TableCell>
                 <TableCell>
                   {r.is_subsidy ? (

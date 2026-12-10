@@ -205,6 +205,11 @@ const {
   deleteTransaction,
 } = await import("@/app/actions");
 const { removeUnreferencedReceipt } = await import("@/lib/receipt-storage");
+const {
+  REJECTED_REASON_MAX_LENGTH,
+  REJECTED_REASON_REQUIRED_ERROR,
+  REJECTED_REASON_TOO_LONG_ERROR,
+} = await import("@/lib/rejected-reason");
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -390,7 +395,7 @@ describe("updateTransactionStatus", () => {
   });
 
   it("rejects wallet changes bundled with a rejection", async () => {
-    expect(await updateTransactionStatus(TX_ID, "rejected", undefined, BANK_ACCOUNT_ID))
+    expect(await updateTransactionStatus(TX_ID, "rejected", "領収書なし", BANK_ACCOUNT_ID))
       .toEqual({ error: "却下時に財布は変更できません" });
     expect(txWrites("update")).toHaveLength(0);
   });
@@ -405,9 +410,41 @@ describe("updateTransactionStatus", () => {
   it("does not decide a transaction that is no longer pending", async () => {
     tx = { ...tx, approval_status: "approved", approved_by: OTHER_USER_ID };
 
-    const result = await updateTransactionStatus(TX_ID, "rejected");
+    const result = await updateTransactionStatus(TX_ID, "rejected", "領収書なし");
 
     expect(result).toHaveProperty("error");
+    expect(txWrites("update")).toHaveLength(0);
+  });
+
+  it("stores the trimmed reason of a rejection", async () => {
+    const result = await updateTransactionStatus(TX_ID, "rejected", "  領収書なし \n");
+
+    expect(result).toEqual({ success: true });
+    expect(txWrites("update")[0].payload).toMatchObject({ rejected_reason: "領収書なし" });
+  });
+
+  it("accepts a rejection reason of exactly the maximum length", async () => {
+    const reason = "あ".repeat(REJECTED_REASON_MAX_LENGTH);
+
+    expect(await updateTransactionStatus(TX_ID, "rejected", reason)).toEqual({ success: true });
+    expect(txWrites("update")[0].payload).toMatchObject({ rejected_reason: reason });
+  });
+
+  it.each([undefined, "", "   \n\t "])("rejects a rejection with the reason %j without writing", async (reason) => {
+    const result = await updateTransactionStatus(TX_ID, "rejected", reason);
+
+    expect(result).toEqual({ error: REJECTED_REASON_REQUIRED_ERROR });
+    expect(txWrites("update")).toHaveLength(0);
+  });
+
+  it("rejects a rejection reason over the maximum length without writing", async () => {
+    const result = await updateTransactionStatus(
+      TX_ID,
+      "rejected",
+      "あ".repeat(REJECTED_REASON_MAX_LENGTH + 1),
+    );
+
+    expect(result).toEqual({ error: REJECTED_REASON_TOO_LONG_ERROR });
     expect(txWrites("update")).toHaveLength(0);
   });
 });
@@ -466,6 +503,7 @@ describe("updateTransaction", () => {
       TX_ID,
       formValues({
         approval_status: "rejected",
+        rejected_reason: "領収書なし",
         financial_account_id: BANK_ACCOUNT_ID,
       }),
     );
@@ -544,10 +582,120 @@ describe("updateTransaction", () => {
   it("lets an admin edit another member's row", async () => {
     const result = await updateTransaction(
       TX_ID,
-      formValues({ approval_status: "rejected" }),
+      formValues({ approval_status: "rejected", rejected_reason: "領収書なし" }),
     );
 
     expect(result).toEqual({ success: true });
+  });
+
+  describe("rejection reason in the edit form", () => {
+    it("stores the trimmed reason when the status becomes rejected", async () => {
+      const result = await updateTransaction(
+        TX_ID,
+        formValues({ approval_status: "rejected", rejected_reason: "  重複申請 " }),
+      );
+
+      expect(result).toEqual({ success: true });
+      expect(txWrites("update")[0].payload).toMatchObject({
+        approval_status: "rejected",
+        rejected_reason: "重複申請",
+      });
+    });
+
+    it.each([undefined, null, "", "   "])(
+      "refuses to reject with the reason %j and writes nothing",
+      async (reason) => {
+        const result = await updateTransaction(
+          TX_ID,
+          formValues({ approval_status: "rejected", rejected_reason: reason }),
+        );
+
+        expect(result).toEqual({ error: REJECTED_REASON_REQUIRED_ERROR });
+        expect(txWrites("update")).toHaveLength(0);
+      },
+    );
+
+    it("refuses a reason over the maximum length and writes nothing", async () => {
+      const result = await updateTransaction(
+        TX_ID,
+        formValues({
+          approval_status: "rejected",
+          rejected_reason: "あ".repeat(REJECTED_REASON_MAX_LENGTH + 1),
+        }),
+      );
+
+      expect(result).toEqual({ error: REJECTED_REASON_TOO_LONG_ERROR });
+      expect(txWrites("update")).toHaveLength(0);
+    });
+
+    it("clears the reason when the status moves away from rejected", async () => {
+      tx = {
+        ...tx,
+        approval_status: "rejected",
+        approved_by: OTHER_USER_ID,
+        rejected_reason: "領収書なし",
+      };
+
+      const result = await updateTransaction(
+        TX_ID,
+        formValues({
+          approval_status: "pending",
+          approved_by: OTHER_USER_ID,
+          rejected_reason: "領収書なし",
+        }),
+      );
+
+      expect(result).toEqual({ success: true });
+      expect(txWrites("update")[0].payload).toMatchObject({
+        approval_status: "pending",
+        rejected_reason: null,
+      });
+    });
+
+    it("updates only the reason of an already rejected row", async () => {
+      tx = {
+        ...tx,
+        approval_status: "rejected",
+        approved_by: OTHER_USER_ID,
+        rejected_reason: "古い理由",
+      };
+
+      const result = await updateTransaction(
+        TX_ID,
+        formValues({
+          approval_status: "rejected",
+          approved_by: OTHER_USER_ID,
+          rejected_reason: "新しい理由",
+        }),
+      );
+
+      expect(result).toEqual({ success: true });
+      const [update] = txWrites("update");
+      expect(update.payload).toMatchObject({ rejected_reason: "新しい理由" });
+      expect(update.payload).not.toHaveProperty("approval_status");
+      expect(update.payload).not.toHaveProperty("approved_at");
+    });
+
+    it("does not rewrite the reason of a rejected row when it is unchanged", async () => {
+      tx = {
+        ...tx,
+        approval_status: "rejected",
+        approved_by: OTHER_USER_ID,
+        rejected_reason: "領収書なし",
+      };
+
+      const result = await updateTransaction(
+        TX_ID,
+        formValues({
+          approval_status: "rejected",
+          approved_by: OTHER_USER_ID,
+          rejected_reason: "領収書なし",
+        }),
+      );
+
+      expect(result).toEqual({ success: true });
+      expect(txWrites("update")[0].payload).not.toHaveProperty("rejected_reason");
+    });
   });
 
   it("returns an error when no row was updated", async () => {

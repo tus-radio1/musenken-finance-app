@@ -39,7 +39,7 @@ export default async function ApplicationsPage({
     getAccountingGroups(supabase),
     supabase.from("transactions")
       .select(
-        "id, version, approved_by, approved_at, date, amount, description, transaction_kind, approval_status, accounting_group_id, accounting_groups(name, type), financial_account_id, financial_accounts(name, is_active), receipt_url, remarks, created_by",
+        "id, version, approved_by, approved_at, date, amount, description, transaction_kind, approval_status, rejected_reason, accounting_group_id, accounting_groups(name, type), financial_account_id, financial_accounts(name, is_active), receipt_url, remarks, created_by",
         { count: "exact" },
       )
       .eq("created_by", user.id).is("deleted_at", null).order("date", { ascending: false })
@@ -81,6 +81,7 @@ export default async function ApplicationsPage({
     amount: tx.amount,
     description: tx.description,
     approval_status: tx.approval_status,
+    rejected_reason: tx.rejected_reason,
     accounting_group_id: tx.accounting_group_id || undefined,
     financial_account_id: tx.financial_account_id,
     financial_account_name: tx.financial_accounts?.name ?? null,

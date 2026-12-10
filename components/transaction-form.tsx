@@ -65,6 +65,7 @@ import { canClosePurchaseDraft } from "@/lib/purchase-draft";
 
 import { ReceiptUpload } from "@/components/transaction/receipt-upload";
 import { AdminFields } from "@/components/transaction/admin-fields";
+import { RejectedReasonField } from "@/components/transaction/rejected-reason-field";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
 
 import { fetchSubsidyPurchaseFormOptions } from "@/app/(authenticated)/subsidies/purchase-search-actions";
@@ -95,6 +96,7 @@ type TransactionData = {
   financial_account_name?: string | null;
   financial_account_is_active?: boolean | null;
   approval_status?: string | null;
+  rejected_reason?: string | null;
   receipt_url?: string | null;
   remarks?: string | null;
   created_by?: string | null;
@@ -217,6 +219,7 @@ function TransactionFormInner({
             created_by: initialData.created_by ?? undefined,
             approved_by: initialData.approved_by || null,
             approval_status: (initialData.approval_status || "pending") as FormValues["approval_status"],
+            rejected_reason: initialData.rejected_reason ?? "",
           }
         : {
             date: new Date(),
@@ -240,6 +243,7 @@ function TransactionFormInner({
   const watchedType = useWatch({ control: form.control, name: "type" });
   const watchedGroup = useWatch({ control: form.control, name: "accounting_group_id" });
   const watchedAmount = useWatch({ control: form.control, name: "amount" });
+  const watchedApprovalStatus = useWatch({ control: form.control, name: "approval_status" });
 
   const walletOptions = useMemo(() => {
     const active = (financialAccounts ?? []).filter((account) => account.is_active === true);
@@ -588,6 +592,10 @@ function TransactionFormInner({
             isEditing={!!initialData}
             canChangeApprovalStatus={canChangeApprovalStatus}
           />
+          {/* 承認ステータスが「却下」のときだけ却下理由を入力させる（必須） */}
+          {canChangeApprovalStatus && watchedApprovalStatus === "rejected" && (
+            <RejectedReasonField form={form} />
+          )}
 
           {/* 備考 */}
           <FormField

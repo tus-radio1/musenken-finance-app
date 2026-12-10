@@ -6,6 +6,7 @@
  */
 
 import { z } from "zod";
+import { parseRejectedReason } from "@/lib/rejected-reason";
 
 export const formSchema = z.object({
   date: z.date({
@@ -43,6 +44,18 @@ export const formSchema = z.object({
       "received",
     ])
     .optional(),
+  // 却下理由: 承認ステータスが「却下」のときだけ必須（superRefine で検証）
+  rejected_reason: z.string().nullable().optional(),
+}).superRefine((data, ctx) => {
+  if (data.approval_status !== "rejected") return;
+  const result = parseRejectedReason(data.rejected_reason);
+  if (!result.ok) {
+    ctx.addIssue({
+      code: "custom",
+      message: result.error,
+      path: ["rejected_reason"],
+    });
+  }
 });
 
 export const transferFormSchema = z
