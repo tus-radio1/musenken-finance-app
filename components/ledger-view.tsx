@@ -7,7 +7,7 @@
  * 集計は lib/ledger.ts の純粋関数に委譲する (F-1)。
  */
 
-import { useEffect, useMemo, useState, useCallback, useRef } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import {
   Select,
   SelectContent,
@@ -26,6 +26,19 @@ import {
 } from "@/lib/roles/permissions";
 import type { RoleAccessContext } from "@/lib/roles/types";
 import { createClient } from "@/utils/supabase/client";
+import { useFilterParams } from "@/components/filters/use-filter-params";
+import {
+  LEDGER_FILTER_KEYS,
+  effectiveLedgerFilters,
+  filterLedgerRows,
+  hasActiveLedgerFilter,
+  ledgerFilterParamsSchema,
+  ledgerSortState,
+  nextLedgerSortPatch,
+  resolveLedgerGroupId,
+  sortLedgerRows,
+  type LedgerSortKey,
+} from "@/lib/ledger-filters";
 import { FiscalYearSelector } from "@/components/fiscal-year-selector";
 import { TransferForm } from "@/components/transfer-form";
 import { buildTransferPairs } from "@/lib/transfer-pairs";
@@ -50,7 +63,7 @@ import {
   LedgerDesktopTable,
   LedgerMobileCards,
 } from "@/components/ledger";
-import type { SortKey, SortDir, Team } from "@/components/ledger";
+import type { Team } from "@/components/ledger";
 
 // ---------------------------------------------------------------------------
 // Props
@@ -93,10 +106,13 @@ export default function LedgerView({
   walletSelectionAccounts = [],
   walletSelectionError = false,
 }: Props) {
-  // --- 会計グループ選択 ---
-  const [selectedGroup, setSelectedGroup] = useState<string | undefined>(
-    () => teams[0]?.id,
+  // --- 絞り込み・並び替え・会計グループは URL のクエリで持つ (history を書き換えるだけ) ---
+  const { values: urlParams, setParams, clearParams } = useFilterParams(
+    ledgerFilterParamsSchema,
   );
+  // サーバーと同じ規則で決めるので、初期表示のデータ (initialData) と必ず一致する。
+  // 不正・見えない・この年度にないグループは先頭のグループに戻る。
+  const selectedGroup = resolveLedgerGroupId(teams, urlParams.group);
 
   // --- データ state ---
   // initialData がある場合は初期値として使う (P-1: 二重フェッチ回避)
@@ -127,16 +143,6 @@ export default function LedgerView({
   // initialData を使った初回描画はスキップするためのフラグ
   const isFirstRender = useRef(!!initialData);
 
-  // --- ソート state ---
-  const [sortKey, setSortKey] = useState<SortKey | null>(null);
-  const [sortDir, setSortDir] = useState<SortDir>(null);
-
-  // --- フィルタ state ---
-  const [filterText, setFilterText] = useState("");
-  const [filterStatus, setFilterStatus] = useState<string>("all");
-  const [filterAccountId, setFilterAccountId] = useState<string>("all");
-  const [filterKind, setFilterKind] = useState<string>("all");
-
   const isGlobalAdmin = isAdmin(access);
   const isAccountingUser = isAccounting(access);
   const isCurrentFiscalYear =
@@ -155,23 +161,16 @@ export default function LedgerView({
       ? ROLE_TYPES.ACCOUNTING
       : ROLE_TYPES.GENERAL;
 
-  // --- ソートハンドラ ---
-  const handleSort = useCallback(
-    (key: SortKey) => {
-      if (sortKey === key) {
-        if (sortDir === "asc") setSortDir("desc");
-        else if (sortDir === "desc") {
-          setSortKey(null);
-          setSortDir(null);
-          return;
-        }
-      } else {
-        setSortKey(key);
-        setSortDir("asc");
-      }
-    },
-    [sortKey, sortDir],
-  );
+  // --- 条件の変更 ---
+  const handleSort = (key: LedgerSortKey) => setParams(nextLedgerSortPatch(urlParams, key));
+  const handleGroupChange = (groupId: string) => setParams({ group: groupId });
+
+  // URL の group が使えない値 (不正・見えない・この年度にない) のときは、表示中のグループに直す
+  useEffect(() => {
+    if (urlParams.group !== "" && urlParams.group !== selectedGroup) {
+      setParams({ group: selectedGroup });
+    }
+  }, [urlParams.group, selectedGroup, setParams]);
 
   // --- グループ / 年度変更 + Realtime + ledger-refresh を統合した effect ---
   // fetchData を effect 内のローカル関数として定義し、
@@ -267,75 +266,19 @@ export default function LedgerView({
   const transferPairs = useMemo(() => buildTransferPairs(rows), [rows]);
 
   // --- フィルタ + ソート ---
-  const processedRows = useMemo(() => {
-    let result = [...rows];
-
-    if (filterText.trim()) {
-      const q = filterText.trim().toLowerCase();
-      result = result.filter(
-        (r) =>
-          (r.date && r.date.includes(q)) ||
-          (r.created_by_name && r.created_by_name.toLowerCase().includes(q)) ||
-          (r.description && r.description.toLowerCase().includes(q)) ||
-          String(r.amount).includes(q) ||
-          (r.approved_by_name && r.approved_by_name.toLowerCase().includes(q)),
-      );
-    }
-
-    if (filterStatus !== "all") {
-      result = result.filter((r) => r.approval_status === filterStatus);
-    }
-
-    if (filterAccountId !== "all") {
-      result = result.filter(
-        (r) => r.financial_account_id === filterAccountId,
-      );
-    }
-
-    if (filterKind !== "all") {
-      result = result.filter((r) => r.transaction_kind === filterKind);
-    }
-
-    if (sortKey && sortDir) {
-      result.sort((a, b) => {
-        let va: string | number = "";
-        let vb: string | number = "";
-
-        switch (sortKey) {
-          case "date":
-            va = a.date || "";
-            vb = b.date || "";
-            break;
-          case "created_by_name":
-            va = (a.created_by_name || "").toLowerCase();
-            vb = (b.created_by_name || "").toLowerCase();
-            break;
-          case "description":
-            va = (a.description || "").toLowerCase();
-            vb = (b.description || "").toLowerCase();
-            break;
-          case "amount":
-            va = Number(a.amount) || 0;
-            vb = Number(b.amount) || 0;
-            break;
-          case "approval_status":
-            va = a.approval_status || "";
-            vb = b.approval_status || "";
-            break;
-          case "approved_by_name":
-            va = (a.approved_by_name || "").toLowerCase();
-            vb = (b.approved_by_name || "").toLowerCase();
-            break;
-        }
-
-        if (va < vb) return sortDir === "asc" ? -1 : 1;
-        if (va > vb) return sortDir === "asc" ? 1 : -1;
-        return 0;
-      });
-    }
-
-    return result;
-  }, [rows, filterText, filterStatus, filterAccountId, filterKind, sortKey, sortDir]);
+  const filters = useMemo(
+    () =>
+      effectiveLedgerFilters(urlParams, {
+        clubWide: isClubWideGroup,
+        walletIds: financialAccounts.map((account) => account.id),
+      }),
+    [urlParams, isClubWideGroup, financialAccounts],
+  );
+  const sort = useMemo(() => ledgerSortState(urlParams), [urlParams]);
+  const processedRows = useMemo(
+    () => sortLedgerRows(filterLedgerRows(rows, filters), sort),
+    [rows, filters, sort],
+  );
 
   // --- 描画 ---
   return (
@@ -348,7 +291,7 @@ export default function LedgerView({
             {isClubWideGroup && !ledgerReadOnly && canCreateClubTransaction(access) && (
               <TransferForm financialAccounts={financialAccounts} />
             )}
-            <Select value={selectedGroup} onValueChange={setSelectedGroup}>
+            <Select value={selectedGroup} onValueChange={handleGroupChange}>
               <SelectTrigger aria-label="会計グループ" className="w-[180px]">
                 <SelectValue placeholder="グループを選択" />
               </SelectTrigger>
@@ -408,19 +351,12 @@ export default function LedgerView({
             loading={loading}
             filteredCount={processedRows.length}
             totalCount={rows.length}
-            filterText={filterText}
-            onFilterTextChange={setFilterText}
-            filterStatus={filterStatus}
-            onFilterStatusChange={setFilterStatus}
-            financialAccounts={
-              isClubWideGroup ? financialAccounts : undefined
-            }
-            filterAccountId={filterAccountId}
-            onFilterAccountChange={
-              isClubWideGroup ? setFilterAccountId : undefined
-            }
-            filterKind={filterKind}
-            onFilterKindChange={isClubWideGroup ? setFilterKind : undefined}
+            filters={filters}
+            onChange={setParams}
+            onClear={() => clearParams(LEDGER_FILTER_KEYS)}
+            hasActiveFilter={hasActiveLedgerFilter(filters)}
+            financialAccounts={isClubWideGroup ? financialAccounts : undefined}
+            showKindFilter={isClubWideGroup}
           />
 
           {processedRows.length === 0 ? (
@@ -450,9 +386,8 @@ export default function LedgerView({
           {/* デスクトップ表示 */}
           <LedgerDesktopTable
             rows={processedRows}
-            sortKey={sortKey}
-            sortDir={sortDir}
-            onSort={handleSort}
+            sort={sort}
+            onToggle={handleSort}
             currentProfileId={currentProfileId}
             access={access}
             isCurrentFiscalYear={isCurrentFiscalYear}

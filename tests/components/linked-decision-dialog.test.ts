@@ -65,7 +65,7 @@ it("renders the mobile case through the mobile card component", () => {
 
 it("renders the desktop case through the desktop table component", () => {
   const html = renderToStaticMarkup(createElement(LedgerDesktopTable, {
-    ...ledgerProps, sortKey: null, sortDir: null, onSort: vi.fn(),
+    ...ledgerProps, sort: null, onToggle: vi.fn(),
   }));
   expect(html).toContain("hidden xl:block");
   expect(html).toContain("承認する");
