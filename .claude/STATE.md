@@ -297,3 +297,15 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 - Acceptance: npm run lint; npm run typecheck; npm test; supabase db reset --local; supabase db lint --local --fail-on error --level error; supabase test db --local; npm run build; npm run e2e -- --project=desktop.
 - 2026-12-10: #184 merged to develop (3a6a59b). User verified on staging: an exactly 10,485,760-byte PDF uploaded and attached to a transaction (main confirmed read-only). Staging Deploy Supabase FAILED: #189 (Issue #67) applied 20261210120000 first, so 20261210100000 sorted before the remote head. Fix: renamed to 20261210130000 on branch `fix/issue-69-migration-order`. Next: PR → develop, staging deploy success, release PR → main (#184 + #189 + #190), Production approval, verify prod bucket limit, close #69.
 
+
+
+## Current Work: Issue #66 fiscal year required on transactions (Codex handoff)
+
+<!-- Maintained by the Claude main agent. Last updated: 2026-12-10. -->
+
+- Branch: `fix/issue-66-fiscal-year-required` (from develop c472d64).
+- Read-only check (2026-12-10): `transactions.fiscal_year_id IS NULL` = 0 rows in prod (303 total) and staging (4 total); column is nullable in both.
+- User decision (2026-12-10): fix `updateTransaction` + `create_transfer` to fail when no fiscal year matches, AND add `NOT NULL` on `transactions.fiscal_year_id` (new migration must sort after 20261210130000).
+- Status (2026-12-10): DONE on branch. New migration 20261210140000_require_transaction_fiscal_year.sql (create_transfer raises 22023 when no FY covers the date; NULL-row precheck; SET NOT NULL). create/update actions return 「取引日に対応する会計年度がありません」 (no FY) or 「会計年度の取得に失敗しました」 (lookup error). Removed pgTAP fixture T21 (FY-less expense; unreachable now). Opus review: SHIP. Main verified: lint, typecheck, vitest 1199, db reset, db lint, pgTAP 2747, build, E2E desktop 135 passed / 4 skipped / 2 failed (subsidy-status.spec.ts, passed 3/3 on rerun → flaky).
+- Next: PR → develop, CI, merge, staging deploy, release PR → main, Production approval, close #66.
+- Closes: #66.
