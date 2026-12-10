@@ -13,6 +13,26 @@ const FILLER_COUNT = PAGE_SIZE;
 
 test.use({ storageState: authPath("memberA") });
 
+// About 50 pending rows per test would otherwise stay in the shared database and
+// break specs that count pending rows (approval-queue). Soft-delete them after each test.
+const seededTransactionIds: string[] = [];
+const seededSubsidyItemIds: string[] = [];
+
+test.afterEach(async () => {
+  const deletedAt = new Date().toISOString();
+  const admin = localAdmin();
+  const transactionIds = seededTransactionIds.splice(0);
+  const subsidyItemIds = seededSubsidyItemIds.splice(0);
+  if (transactionIds.length > 0) {
+    const { error } = await admin.from("transactions").update({ deleted_at: deletedAt }).in("id", transactionIds);
+    if (error) throw error;
+  }
+  if (subsidyItemIds.length > 0) {
+    const { error } = await admin.from("subsidy_items").update({ deleted_at: deletedAt }).in("id", subsidyItemIds);
+    if (error) throw error;
+  }
+});
+
 // The target is inserted first (older created_at) and the fillers afterwards, so
 // the default order (newest first) puts the target after the first 50 rows.
 async function seedExpensesTargetLast(token: string): Promise<string> {
@@ -29,8 +49,10 @@ async function seedExpensesTargetLast(token: string): Promise<string> {
     approval_status: "pending" as const,
   };
   const target = `${token} target`;
-  const first = await admin.from("transactions").insert({ id: randomUUID(), ...base, description: target });
+  const firstId = randomUUID();
+  const first = await admin.from("transactions").insert({ id: firstId, ...base, description: target });
   if (first.error) throw first.error;
+  seededTransactionIds.push(firstId);
   const fillers = Array.from({ length: FILLER_COUNT }, (_, index) => ({
     id: randomUUID(),
     ...base,
@@ -38,6 +60,7 @@ async function seedExpensesTargetLast(token: string): Promise<string> {
   }));
   const rest = await admin.from("transactions").insert(fillers);
   if (rest.error) throw rest.error;
+  seededTransactionIds.push(...fillers.map((filler) => filler.id));
   return target;
 }
 
@@ -58,11 +81,14 @@ async function seedSubsidiesTargetLast(token: string): Promise<string> {
     status,
   });
   const target = `${token} target`;
-  const first = await admin.from("subsidy_items").insert(row(target, "accounting_received"));
+  const firstRow = row(target, "accounting_received");
+  const first = await admin.from("subsidy_items").insert(firstRow);
   if (first.error) throw first.error;
+  seededSubsidyItemIds.push(firstRow.id);
   const fillers = Array.from({ length: FILLER_COUNT }, (_, index) => row(`${token} filler ${index}`, "pending"));
   const rest = await admin.from("subsidy_items").insert(fillers);
   if (rest.error) throw rest.error;
+  seededSubsidyItemIds.push(...fillers.map((filler) => filler.id));
   return target;
 }
 
