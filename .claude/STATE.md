@@ -321,3 +321,13 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 - Status (2026-12-10): Sonnet implemented (actions.ts updateMember + helpers, lib/account.ts planLoginEmailSync, tests). Main verified: lint, typecheck, vitest 1233 passed. Opus review: SHIP with 2 minors (test must enforce `.neq("id", userId)` on the duplicate lookup; log RPC error as {code,message} only) → fixed by Sonnet (stub models neq; RPC log {userId,code,message}). Main verified: lint, typecheck, vitest 1236 passed, build OK. No DB change (no db reset/pgTAP needed).
 - Next: PR → develop, CI incl. e2e, merge, release PR → main, then D2 read-only prod query.
 - Closes: #68.
+
+## Current Work: Issue #87 member lifecycle roles (Codex handoff)
+
+<!-- Maintained by the Claude main agent. Last updated: 2026-12-10. -->
+
+- Branch: `fix/issue-87-member-lifecycle-roles` (from develop ed12e1a).
+- Findings (2026-12-10, read-only): prod has exactly one `仮部員` and one `OB・OG` (type general, global); no `OB`/`OG`. Staging has none → `initialize_member` / `retire_member` currently fail there with P0002. Improvement 3 (error on missing role) already done by the 2026-12-04 RPCs; app maps P0002 to on-screen errors.
+- Scope: migration `20261210150000_ensure_member_lifecycle_roles.sql` inserts `仮部員` / `OB・OG` (general, global) only when no row with that name exists (prod no-op); pgTAP `member_lifecycle_roles.test.sql`. No app/seed changes.
+- Acceptance: `supabase db reset --local && supabase test db --local && supabase db lint --local --fail-on error --level error`.
+- Closes: #87.
