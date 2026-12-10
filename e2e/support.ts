@@ -107,6 +107,7 @@ export async function seedExpense(
   owner: UserRole,
   description: string,
   groupId: string = groups.team.id,
+  amount = -1234,
 ): Promise<string> {
   const admin = localAdmin();
   const metadata = await setupMetadata();
@@ -114,7 +115,7 @@ export async function seedExpense(
   const { error } = await admin.from("transactions").insert({
     id,
     date: metadata.date,
-    amount: -1234,
+    amount,
     description,
     accounting_group_id: groupId,
     fiscal_year_id: metadata.fiscalYear,

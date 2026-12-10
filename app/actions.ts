@@ -29,6 +29,7 @@ import { formSchema } from "@/lib/schema";
 import { parseRejectedReason } from "@/lib/rejected-reason";
 import type { TablesInsert, TablesUpdate } from "@/lib/database.types";
 import { formatDateForDatabase } from "@/lib/date";
+import { NOT_PENDING_ERROR, STALE_TRANSACTION_ERROR } from "@/lib/transaction-errors";
 import {
   ACCOUNTING_USER_ID_FALLBACK,
   getAccountingUserId,
@@ -404,12 +405,9 @@ async function persistTransaction(
 const APPROVAL_DENIED_ERRORS: Record<ApprovalDenialReason, string> = {
   forbidden: "承認権限がありません",
   own_transaction: "自分の申請を承認することはできません",
-  not_pending: "受付中の申請のみ承認・却下できます",
+  not_pending: NOT_PENDING_ERROR,
   past_fiscal_year: "過年度の申請は管理者のみ承認できます",
 };
-
-const STALE_TRANSACTION_ERROR =
-  "他の操作で内容が変更されたため更新できませんでした。再読み込みしてください";
 
 /**
  * Whether the fiscal year is the current one. A lookup error returns null so
