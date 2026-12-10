@@ -2,10 +2,15 @@ import "server-only";
 
 import type { AuthContext } from "@/lib/auth/types";
 import type { RoleAccessContext } from "@/lib/roles/types";
-import { canViewGroup } from "@/lib/roles/permissions";
+import { canViewClubLedger, canViewGroup, isClubGroup } from "@/lib/roles/permissions";
 import { getAccountingUserIdSync } from "@/lib/system-config";
 import { getReceiptViewUrl } from "@/lib/receipt-url";
-import { type TransactionRow, type SubsidyItemData, synthesizeLedgerRows } from "@/lib/ledger";
+import {
+  type TransactionRow,
+  type SubsidyItemData,
+  type WalletBalance,
+  synthesizeLedgerRows,
+} from "@/lib/ledger";
 import {
   LEGACY_LEDGER_SUBSIDY_STATUSES,
   summarizeTransactionSubsidyLinks,
@@ -107,6 +112,33 @@ async function readConfirmedPurchaseAllocationTotals(
   };
 }
 
+/**
+ * Club-wide wallet balances (Issue #67) through the caller's RLS client.
+ * The RPC sums every group's approved-onward, non-deleted transactions per
+ * wallet through the end of `fyYear` (no cut-off when it is undefined), and
+ * rejects callers who cannot view the club ledger. Returns `null` on any
+ * error so the caller never shows a partial or zero balance as real.
+ */
+export async function readWalletBalances(
+  supabase: AuthContext["supabase"],
+  fyYear?: number,
+): Promise<WalletBalance[] | null> {
+  const { data, error } = await supabase.rpc(
+    "get_wallet_balances",
+    typeof fyYear === "undefined" ? {} : { p_fiscal_year_id: fyYear },
+  );
+  if (error) {
+    console.error("[readWalletBalances] Wallet balance fetch error:", error);
+    return null;
+  }
+  return (data ?? []).map((row) => ({
+    id: row.id,
+    name: row.name,
+    is_active: row.is_active,
+    balance: Number(row.balance) || 0,
+  }));
+}
+
 type LedgerLookups = {
   profiles: { id: string; name: string }[];
   financialAccounts: { id: string; name: string }[];
@@ -180,12 +212,19 @@ export async function readLedgerTransactions(
           .maybeSingle()
       : Promise.resolve({ data: null, error: null });
 
-  const [txResult, subsidyResult, linksResult, budgetResult, { data: financialAccounts }] =
+  // Wallet balances only matter for the club-wide summary (Issue #67).
+  const walletBalancesQuery =
+    groupInfo && isClubGroup(groupInfo) && canViewClubLedger(access)
+      ? readWalletBalances(auth.supabase, params.fyYear)
+      : Promise.resolve(undefined);
+
+  const [txResult, subsidyResult, linksResult, budgetResult, { data: financialAccounts }, walletBalances] =
     await Promise.all([
       txQuery, subsidyQuery, linksQuery, budgetQuery,
       lookups
         ? Promise.resolve({ data: lookups.financialAccounts })
         : auth.supabase.from("financial_accounts").select("id, name").order("display_order"),
+      walletBalancesQuery,
     ]);
 
   if (txResult.error) {
@@ -299,5 +338,11 @@ export async function readLedgerTransactions(
     remarks: t.remarks || null,
   }));
 
-  return { data: enriched, budgetAmount, carryoverAmount };
+  return {
+    data: enriched,
+    budgetAmount,
+    carryoverAmount,
+    // undefined for non-club groups; null when the club read failed.
+    walletBalances,
+  };
 }

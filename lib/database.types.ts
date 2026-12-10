@@ -491,6 +491,11 @@ isOneToOne: false
 "get_subsidy_conversion_inventory":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
+"get_wallet_balances":
+{ Args: { "p_fiscal_year_id"?: number }; Returns: {
+              "balance": number,"id": string,"is_active": boolean,"name": string
+            }[]
+                           },
 "has_role":
 { Args: { "role_name": string }; Returns: boolean
                            },

@@ -28,7 +28,7 @@
 | ファイル | 対象 | 主な検証内容 |
 | --- | --- | --- |
 | `tests/lib/account.test.ts` | `lib/account.ts` | 学籍番号から入学年度・初期パスワード・メールを導出する処理、`createUserSchema` |
-| `tests/lib/club-ledger.test.ts` | `lib/ledger.ts`、`lib/auth/permissions.ts` | 部全体出納帳の集計（振替を除外、pending/rejected を除外、財布ごとの残高）と、`canViewClubLedger` などの権限判定関数 |
+| `tests/lib/club-ledger.test.ts` | `lib/ledger.ts`、`lib/auth/permissions.ts` | 部全体出納帳の集計（振替を除外、pending/rejected を除外）、財布別残高の表示選択（停止中の財布と合計残高）と、`canViewClubLedger` などの権限判定関数。財布別残高の計算自体は `supabase/tests/database/wallet_balances.test.sql`（pgTAP）で検証 |
 | `tests/lib/date.test.ts` | `lib/date.ts` | JST での日付変換、年度境界（3/31、年またぎ） |
 | `tests/lib/format.test.ts` | `lib/format.ts` | `formatCurrency` |
 | `tests/lib/ledger.test.ts` | `lib/ledger.ts` | 収入・支出の合計、予算残、補助金明細から行を合成する処理 |
