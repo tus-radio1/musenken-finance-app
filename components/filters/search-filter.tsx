@@ -34,6 +34,12 @@ export function SearchFilter({
   const [draft, setDraft] = useState(value);
   const lastEmitted = useRef(value);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 間引き中のタイマーが古いコールバックを呼ばないよう、最新のものを参照する
+  const latestOnValueChange = useRef(onValueChange);
+
+  useEffect(() => {
+    latestOnValueChange.current = onValueChange;
+  }, [onValueChange]);
 
   useEffect(() => {
     if (value === lastEmitted.current) return;
@@ -51,7 +57,7 @@ export function SearchFilter({
 
   const emit = (next: string) => {
     lastEmitted.current = next;
-    onValueChange(next);
+    latestOnValueChange.current(next);
   };
 
   const handleChange = (next: string) => {

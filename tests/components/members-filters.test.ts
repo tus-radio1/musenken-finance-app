@@ -126,6 +126,10 @@ describe("/members/manage filters", () => {
     render(createElement(ManageMembersClient, { members: MANAGE_MEMBERS, allRoles: ROLES }));
     expect(bodyNames()).toEqual(["山田太郎"]);
     expect(screen.getByTestId("filter-result-count").textContent).toBe("1件 / 3件中");
-    expect(screen.getByRole("button", { name: /部員を追加/ })).toBeTruthy();
+    const addButton = screen.getByRole("button", { name: /部員を追加/ });
+    expect(addButton).toBeTruthy();
+    // the add button sits beside the filter group, not inside it
+    const group = screen.getByRole("group", { name: "絞り込み" });
+    expect(group.contains(addButton)).toBe(false);
   });
 });

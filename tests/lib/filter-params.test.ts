@@ -78,6 +78,26 @@ describe("parseFilterParams", () => {
   });
 });
 
+describe("schemas without a catch on every field", () => {
+  const strict = z.object({ status: z.enum(["pending", "approved"]) });
+
+  it("does not throw on a tampered URL and returns an empty object", () => {
+    expect(parseFilterParams(strict, new URLSearchParams("status=bogus"))).toEqual({});
+    expect(parseFilterParams(strict, new URLSearchParams("status=pending"))).toEqual({
+      status: "pending",
+    });
+  });
+
+  it("still builds a query without defaults to compare against", () => {
+    expect(buildFilterSearch(strict, new URLSearchParams(""), { status: "approved" })).toBe(
+      "status=approved",
+    );
+    expect(
+      buildFilterSearch(strict, new URLSearchParams("status=approved"), { status: "" }),
+    ).toBe("");
+  });
+});
+
 describe("buildFilterSearch", () => {
   it("sets a changed value", () => {
     expect(

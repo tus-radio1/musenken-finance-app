@@ -51,48 +51,52 @@ export function MemberFilterBar({
   }));
 
   return (
-    <FilterBar
-      resultCount={resultCount}
-      hasActiveFilter={hasActiveFilter}
-      onClear={onClear}
-      actions={actions}
-    >
-      <SearchFilter
-        id={`${idPrefix}-name`}
-        label="氏名"
-        placeholder="名前で検索"
-        value={filters.q}
-        onValueChange={(q) => onChange({ q })}
-      />
-      <SearchFilter
-        id={`${idPrefix}-student-number`}
-        label="学籍番号"
-        placeholder="学籍番号で検索"
-        value={filters.number}
-        onValueChange={(number) => onChange({ number })}
-      />
-      <SelectFilter
-        id={`${idPrefix}-grade`}
-        label="学年"
-        value={filters.grade}
-        onValueChange={(grade) => onChange({ grade })}
-        options={gradeOptions}
-        className="sm:w-32"
-      />
-      <MultiSelectFilter
-        id={`${idPrefix}-roles`}
-        label="役職"
-        values={filters.roles}
-        onValuesChange={(roles) => onChange({ roles })}
-        options={roleFilterOptions}
-        className="sm:w-36"
-      />
-      <CheckboxFilter
-        id={`${idPrefix}-active-only`}
-        label="現役部員のみ"
-        checked={filters.active}
-        onCheckedChange={(active) => onChange({ active })}
-      />
-    </FilterBar>
+    // 追加ボタンなどは絞り込みグループの外に置き、右端 (バーの下端そろえ) に並べる
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+      <FilterBar
+        className="sm:flex-1"
+        resultCount={resultCount}
+        hasActiveFilter={hasActiveFilter}
+        onClear={onClear}
+      >
+        <SearchFilter
+          id={`${idPrefix}-name`}
+          label="氏名"
+          placeholder="名前で検索"
+          value={filters.q}
+          onValueChange={(q) => onChange({ q })}
+        />
+        <SearchFilter
+          id={`${idPrefix}-student-number`}
+          label="学籍番号"
+          placeholder="学籍番号で検索"
+          value={filters.number}
+          onValueChange={(number) => onChange({ number })}
+        />
+        <SelectFilter
+          id={`${idPrefix}-grade`}
+          label="学年"
+          value={filters.grade}
+          onValueChange={(grade) => onChange({ grade })}
+          options={gradeOptions}
+          className="sm:w-32"
+        />
+        <MultiSelectFilter
+          id={`${idPrefix}-roles`}
+          label="役職"
+          values={filters.roles}
+          onValuesChange={(roles) => onChange({ roles })}
+          options={roleFilterOptions}
+          className="sm:w-36"
+        />
+        <CheckboxFilter
+          id={`${idPrefix}-active-only`}
+          label="現役部員のみ"
+          checked={filters.active}
+          onCheckedChange={(active) => onChange({ active })}
+        />
+      </FilterBar>
+      {actions && <div className="sm:pb-4">{actions}</div>}
+    </div>
   );
 }

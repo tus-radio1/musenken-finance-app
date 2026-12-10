@@ -85,4 +85,38 @@ describe("useFilterParams", () => {
 
     expect(replace).toHaveBeenCalledWith("/members?year=2026&q=abc", { scroll: false });
   });
+
+  it("keeps both changes when router mode is called twice before the URL updates", () => {
+    setBrowserUrl("year=2026");
+    const { result } = renderHook(() => useFilterParams(schema, { mode: "router" }));
+
+    act(() => {
+      result.current.setParams({ q: "a" });
+      result.current.setParams({ grade: "2" });
+    });
+
+    expect(replace).toHaveBeenNthCalledWith(1, "/members?year=2026&q=a", { scroll: false });
+    expect(replace).toHaveBeenNthCalledWith(2, "/members?year=2026&q=a&grade=2", { scroll: false });
+  });
+
+  it("starts from the real URL again once the search params have changed", () => {
+    const { result, rerender } = renderHook(() => useFilterParams(schema, { mode: "router" }));
+
+    act(() => result.current.setParams({ q: "a" }));
+    // the navigation committed, then the user changed the URL elsewhere
+    currentSearch = "grade=3";
+    rerender();
+    act(() => result.current.setParams({ q: "b" }));
+
+    expect(replace).toHaveBeenLastCalledWith("/members?grade=3&q=b", { scroll: false });
+  });
+
+  it("reports isPending only for router mode", () => {
+    const history = renderHook(() => useFilterParams(schema));
+    act(() => history.result.current.setParams({ q: "a" }));
+    expect(history.result.current.isPending).toBe(false);
+
+    const router = renderHook(() => useFilterParams(schema, { mode: "router" }));
+    expect(router.result.current.isPending).toBe(false);
+  });
 });

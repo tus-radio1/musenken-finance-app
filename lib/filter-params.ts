@@ -59,11 +59,17 @@ export function parseFilterParams<S extends z.ZodType>(
   search: SearchParamsLike,
 ): z.output<S> {
   const parsed = schema.safeParse(toRecord(search));
-  return parsed.success ? parsed.data : schema.parse({});
+  if (parsed.success) return parsed.data;
+  // 各項目に .catch がないスキーマでも例外にしない。既定値も作れなければ空にする
+  const defaults = schema.safeParse({});
+  return defaults.success ? defaults.data : ({} as z.output<S>);
 }
 
 /**
  * 現在のクエリへ変更を重ねた、新しいクエリ文字列を返す。
+ * 「すべて」(条件なし) は空文字にシリアライズされて URL から外れる。そのため
+ * 既定値が空でない項目では、grade の "all" のように「すべて」を表す値をスキーマの
+ * 既定値として明示しておく (空文字に戻すと既定値と食い違い、読み戻しで条件が変わる)。
  * - スキーマにないキー (year など) はそのまま残す
  * - 空・既定値と同じ値のキーは取り除く
  * - resetKeys (既定は page) は常に取り除く
@@ -74,7 +80,11 @@ export function buildFilterSearch<S extends z.ZodType>(
   patch: FilterParamPatch,
   resetKeys: readonly string[] = [PAGE_PARAM],
 ): string {
-  const defaults = schema.parse({}) as Record<string, FilterParamValue>;
+  const parsedDefaults = schema.safeParse({});
+  const defaults = (parsedDefaults.success ? parsedDefaults.data : {}) as Record<
+    string,
+    FilterParamValue
+  >;
   const next = new URLSearchParams(current.toString());
 
   for (const [key, value] of Object.entries(patch)) {
