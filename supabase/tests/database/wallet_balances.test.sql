@@ -74,9 +74,10 @@ FROM (VALUES
   -- Transfer A -> B in 2094: both legs count.
   ('e6750000-0000-4000-8000-000000000009', '2094-06-01', -5000, 'e6720000-0000-4000-8000-000000000001', 2094, 'approved', 'e6740000-0000-4000-8000-000000000001', 'transfer', 'e6760000-0000-4000-8000-000000000001', NULL),
   ('e6750000-0000-4000-8000-000000000010', '2094-06-01', 5000, 'e6720000-0000-4000-8000-000000000001', 2094, 'approved', 'e6740000-0000-4000-8000-000000000002', 'transfer', 'e6760000-0000-4000-8000-000000000001', NULL),
-  -- NULL fiscal year: one dated inside 2094, one dated inside 2095.
-  ('e6750000-0000-4000-8000-000000000011', '2094-12-01', 50, 'e6720000-0000-4000-8000-000000000003', NULL, 'approved', 'e6740000-0000-4000-8000-000000000002', 'income', NULL, NULL),
-  ('e6750000-0000-4000-8000-000000000012', '2095-12-01', 70, 'e6720000-0000-4000-8000-000000000003', NULL, 'approved', 'e6740000-0000-4000-8000-000000000002', 'income', NULL, NULL),
+  -- Wallet B income, one in 2094 and one in 2095. These were NULL-year rows
+  -- until Issue #66 made transactions.fiscal_year_id NOT NULL.
+  ('e6750000-0000-4000-8000-000000000011', '2094-12-01', 50, 'e6720000-0000-4000-8000-000000000003', 2094, 'approved', 'e6740000-0000-4000-8000-000000000002', 'income', NULL, NULL),
+  ('e6750000-0000-4000-8000-000000000012', '2095-12-01', 70, 'e6720000-0000-4000-8000-000000000003', 2095, 'approved', 'e6740000-0000-4000-8000-000000000002', 'income', NULL, NULL),
   -- Wallet A, 2095: later than the 2094 cut-off.
   ('e6750000-0000-4000-8000-000000000013', '2095-04-10', -600, 'e6720000-0000-4000-8000-000000000002', 2095, 'approved', 'e6740000-0000-4000-8000-000000000001', 'expense', NULL, NULL),
   -- Retired wallet keeps a balance after deactivation.
@@ -92,7 +93,7 @@ INSERT INTO wallet_expect VALUES
   ('e6740000-0000-4000-8000-000000000001', 2093, 99000),
   ('e6740000-0000-4000-8000-000000000001', 2094, 93900),
   ('e6740000-0000-4000-8000-000000000001', 2095, 93300),
-  -- B: transfer leg 5000 in 2094, NULL-year rows by date (50 in 2094, 70 in 2095).
+  -- B: transfer leg 5000 in 2094, income 50 in 2094 and 70 in 2095.
   ('e6740000-0000-4000-8000-000000000002', 2093, 0),
   ('e6740000-0000-4000-8000-000000000002', 2094, 5050),
   ('e6740000-0000-4000-8000-000000000002', 2095, 5120);
@@ -133,10 +134,10 @@ SELECT is(
   0::bigint, 'B has a zero row before its first transaction');
 SELECT is(
   (SELECT b.balance FROM public.get_wallet_balances(2094) AS b WHERE b.id = 'e6740000-0000-4000-8000-000000000002'),
-  5050::bigint, '2094 balance of B: transfer leg plus the NULL-year row dated inside 2094');
+  5050::bigint, '2094 balance of B: transfer leg plus the 2094 income');
 SELECT is(
   (SELECT b.balance FROM public.get_wallet_balances(2095) AS b WHERE b.id = 'e6740000-0000-4000-8000-000000000002'),
-  5120::bigint, '2095 balance of B adds the NULL-year row dated inside 2095');
+  5120::bigint, '2095 balance of B adds the 2095 income');
 SELECT is(
   (SELECT count(*) FROM public.get_wallet_balances(2095) AS b
    JOIN wallet_expect AS e ON e.id = b.id AND e.fy = 2095 AND e.balance = b.balance),

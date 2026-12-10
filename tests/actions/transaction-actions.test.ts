@@ -39,6 +39,9 @@ const GROUP_TYPES: Record<string, string | null> = {
 const CURRENT_FY = 2026;
 const PAST_FY = 2025;
 const PAST_FY_DATE = new Date("2025-05-01T00:00:00+09:00");
+// A date no fiscal year covers (Issue #66).
+const UNCOVERED_DATE = new Date("2199-05-01T00:00:00+09:00");
+const UNCOVERED_DB_DATE = "2199-05-01";
 
 type Actor = "member" | "leader" | "accounting" | "admin" | "outsider" | "chair" | "viceChair" | "tier7";
 
@@ -94,7 +97,7 @@ type TxRow = {
   amount: number;
   receipt_url: string | null;
   description: string;
-  fiscal_year_id: number | null;
+  fiscal_year_id: number;
   financial_account_id: string;
 };
 
@@ -210,6 +213,22 @@ const { removeUnreferencedReceipt } = await import("@/lib/receipt-storage");
 function txWrites(op: "insert" | "update" | "delete") {
   return writesTo(userDb.calls, "transactions").filter((c) => c.op === op);
 }
+
+/** Date lookups on fiscal_years for `date` resolve to `result`. */
+function failFiscalYearLookupFor(date: string, result: QueryResult) {
+  userDb = createSupabaseMock((call) =>
+    call.table === "fiscal_years" &&
+    call.filters.some((f) => f.method === "lte" && f.args[1] === date)
+      ? result
+      : resolveQuery(call),
+  );
+}
+
+// PostgREST answer of `.single()` when no row matches.
+const NO_ROW_RESULT: QueryResult = {
+  data: null,
+  error: { code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned" },
+};
 
 function formValues(overrides: Record<string, unknown> = {}) {
   return {
@@ -689,6 +708,59 @@ describe("updateTransaction", () => {
     expect(update.payload).toMatchObject({ approved_by: ACTOR_ID });
   });
 
+  // Issue #66: an uncovered date was saved with fiscal_year_id = NULL and the
+  // row vanished from the ledger.
+  it.each(["admin", "accounting"] as const)(
+    "rejects %s moving a row to a date no fiscal year covers without writing",
+    async (who) => {
+      actor = who;
+      failFiscalYearLookupFor(UNCOVERED_DB_DATE, NO_ROW_RESULT);
+
+      const result = await updateTransaction(
+        TX_ID,
+        formValues({ date: UNCOVERED_DATE }),
+      );
+
+      expect(result).toEqual({ error: "取引日に対応する会計年度がありません" });
+      expect(txWrites("update")).toHaveLength(0);
+    },
+  );
+
+  it("rejects a member moving their pending row to an uncovered date", async () => {
+    actor = "member";
+    tx = { ...tx, created_by: ACTOR_ID };
+    failFiscalYearLookupFor(UNCOVERED_DB_DATE, { data: null });
+
+    const result = await updateTransaction(
+      TX_ID,
+      formValues({ date: UNCOVERED_DATE }),
+    );
+
+    expect(result).toEqual({ error: "取引日に対応する会計年度がありません" });
+    expect(txWrites("update")).toHaveLength(0);
+  });
+
+  it("fails closed when the fiscal-year lookup errors", async () => {
+    failFiscalYearLookupFor("2026-05-01", {
+      data: null,
+      error: { code: "XX000", message: "db down" },
+    });
+
+    const result = await updateTransaction(TX_ID, formValues());
+
+    expect(result).toEqual({ error: "会計年度の取得に失敗しました" });
+    expect(txWrites("update")).toHaveLength(0);
+  });
+
+  it("writes the fiscal year that covers the new date", async () => {
+    actor = "accounting";
+
+    const result = await updateTransaction(TX_ID, formValues({ description: "Edited" }));
+
+    expect(result).toEqual({ success: true });
+    expect(txWrites("update")[0].payload).toMatchObject({ fiscal_year_id: CURRENT_FY });
+  });
+
   // Bug (item 4): the destination group was never authorized.
   it("rejects a member moving their transaction to an unrelated group", async () => {
     actor = "member";
@@ -857,6 +929,52 @@ describe("createTransaction", () => {
 
     expect(result).toHaveProperty("error");
     expect(txWrites("update")).toHaveLength(0);
+  });
+
+  // Issue #66: a transaction must never be inserted without a fiscal year.
+  it("rejects a date no fiscal year covers without inserting", async () => {
+    actor = "member";
+    failFiscalYearLookupFor(UNCOVERED_DB_DATE, NO_ROW_RESULT);
+
+    const result = await createTransaction(
+      formValues({ date: UNCOVERED_DATE }),
+      null,
+      TX_ID,
+    );
+
+    expect(result).toEqual({ error: "取引日に対応する会計年度がありません" });
+    expect(txWrites("insert")).toHaveLength(0);
+  });
+
+  it("rejects an empty fiscal-year lookup without inserting", async () => {
+    actor = "member";
+    failFiscalYearLookupFor(UNCOVERED_DB_DATE, { data: null });
+
+    const result = await createTransaction(
+      formValues({ date: UNCOVERED_DATE }),
+      null,
+      TX_ID,
+    );
+
+    expect(result).toEqual({ error: "取引日に対応する会計年度がありません" });
+    expect(txWrites("insert")).toHaveLength(0);
+  });
+
+  it("fails closed when the fiscal-year lookup errors", async () => {
+    actor = "member";
+    failFiscalYearLookupFor(UNCOVERED_DB_DATE, {
+      data: null,
+      error: { code: "XX000", message: "db down" },
+    });
+
+    const result = await createTransaction(
+      formValues({ date: UNCOVERED_DATE }),
+      null,
+      TX_ID,
+    );
+
+    expect(result).toEqual({ error: "会計年度の取得に失敗しました" });
+    expect(txWrites("insert")).toHaveLength(0);
   });
 
   it("denies filing when the group lookup fails", async () => {

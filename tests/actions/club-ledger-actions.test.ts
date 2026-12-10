@@ -75,3 +75,31 @@ it("denies club ledger access to a general member before reading transactions", 
     .toEqual({ error: "アクセス権限がありません" });
   expect(db.calls.map((call) => call.table)).toEqual(["accounting_groups"]);
 });
+
+describe("createTransfer fiscal year (Issue #66)", () => {
+  beforeEach(() => { roleName = "会計"; });
+
+  it("reports a missing fiscal year when the RPC rejects the transfer date", async () => {
+    rpc.mockResolvedValue({
+      data: null,
+      error: { message: "No fiscal year covers the transfer date", code: "22023" },
+    });
+
+    const result = await createTransfer({ date: "2199-05-01", amount: 100,
+      fromAccountId: WALLET, toAccountId: OTHER_WALLET, description: "移動",
+    });
+
+    expect(result).toEqual({ error: "取引日に対応する会計年度がありません" });
+    expect(rpc).toHaveBeenCalledWith("create_transfer", expect.objectContaining({ p_date: "2199-05-01" }));
+  });
+
+  it("keeps the generic error for other RPC failures", async () => {
+    rpc.mockResolvedValue({ data: null, error: { message: "db down", code: "XX000" } });
+
+    const result = await createTransfer({ date: "2026-05-01", amount: 100,
+      fromAccountId: WALLET, toAccountId: OTHER_WALLET, description: "移動",
+    });
+
+    expect(result).toEqual({ error: "資金移動の作成に失敗しました" });
+  });
+});
