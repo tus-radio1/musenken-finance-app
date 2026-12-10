@@ -22,7 +22,7 @@ vi.mock("@/lib/auth/context", () => ({
   getCurrentRoles: async () => buildRoleAccess([{ name: role, type: "general", accountingGroupId: null }]),
 }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
-vi.mock("@/lib/system-config", () => ({ getAccountingUserIdSync: () => ACCOUNTING_ID }));
+vi.mock("@/lib/system-config", () => ({ getAccountingUserId: async () => ACCOUNTING_ID }));
 const { default: AuditLogsPage } = await import("@/app/(authenticated)/audit-logs/page");
 
 beforeEach(() => {

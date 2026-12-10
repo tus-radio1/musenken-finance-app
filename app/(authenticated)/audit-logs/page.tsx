@@ -10,7 +10,7 @@ import {
 import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { buildMemberOptions } from "@/lib/member-options";
-import { getAccountingUserIdSync } from "@/lib/system-config";
+import { getAccountingUserId } from "@/lib/system-config";
 import { AccessDenied } from "@/components/feedback/access-denied";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorState } from "@/components/feedback/error-state";
@@ -65,6 +65,8 @@ export default async function AuditLogsPage({ searchParams }: Props) {
     </PageShell>;
   }
   const actors = new Map((profiles.data ?? []).map((profile) => [profile.id, profile.name]));
+  // 台帳と同じく DB の system_config を優先した会計ユーザー ID を使う
+  const accountingUserId = await getAccountingUserId();
   // 変更者の候補: 「すべて」、会計、部員の順 (削除済みの部員も履歴には現れる)
   const actorOptions = [
     { value: "", label: "すべて" },
@@ -73,7 +75,7 @@ export default async function AuditLogsPage({ searchParams }: Props) {
         id: profile.id,
         name: `${profile.name || "不明"}${profile.deleted_at ? "（削除済み）" : ""}`,
       })),
-      getAccountingUserIdSync(),
+      accountingUserId,
     ),
   ];
   const total = logs.count ?? 0;
@@ -81,7 +83,8 @@ export default async function AuditLogsPage({ searchParams }: Props) {
 
   return <PageShell>
     <PageHeader title="変更履歴" description="登録・更新・削除の履歴を確認できます。日時は日本時間（JST）です。パスワードリセット要求は実行前に記録され、成功を保証するものではありません。" />
-    <form action="/audit-logs" method="get" className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3">
+    {/* リセットなどの遷移で URL の条件に合わせて入力欄を作り直すため、条件を key にする */}
+    <form key={JSON.stringify([params.table, params.action, params.actor, params.from, params.to])} action="/audit-logs" method="get" className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3">
       <div className="space-y-2">
         <Label htmlFor="audit-table">対象</Label>
         <select id="audit-table" name="table" defaultValue={params.table ?? ""} className={selectClass}>

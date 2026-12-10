@@ -63,6 +63,13 @@ describe("filterComboboxOptions", () => {
     expect(filterComboboxOptions(OPTIONS, "会").map((o) => o.value)).toEqual(["acct", "u4"]);
   });
 
+  it("ignores full-width / half-width differences (NFKC)", () => {
+    const kana: ComboboxOption[] = [{ value: "k1", label: "ヤマダ" }, ...OPTIONS];
+    expect(filterComboboxOptions(OPTIONS, "ＡＬＩＣＥ").map((o) => o.value)).toEqual(["u3"]);
+    expect(filterComboboxOptions(kana, "ﾔﾏﾀﾞ").map((o) => o.value)).toEqual(["k1"]);
+    expect(filterComboboxOptions(kana, "ヤマ").map((o) => o.value)).toEqual(["k1"]);
+  });
+
   it("returns an empty list when nothing matches", () => {
     expect(filterComboboxOptions(OPTIONS, "存在しない")).toEqual([]);
   });
@@ -143,6 +150,24 @@ describe("Combobox", () => {
     expect(onValueChange).toHaveBeenCalledWith("acct");
     // Enter は preventDefault されるため、包含するフォームは送信されない
     expect(notPrevented).toBe(false);
+  });
+
+  it("highlights the current selection on open so Enter keeps the value", () => {
+    const { onValueChange } = renderCombobox({ value: "u2" });
+    const input = openCombobox();
+
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+
+    expect(onValueChange).not.toHaveBeenCalledWith("acct");
+    expect(onValueChange).toHaveBeenCalledWith("u2");
+  });
+
+  it("gives the search box and the list Japanese accessible names", () => {
+    renderCombobox();
+    openCombobox();
+
+    expect(screen.getByRole("combobox", { name: "名前で検索" })).toBeTruthy();
+    expect(screen.getByRole("listbox", { name: "候補" })).toBeTruthy();
   });
 
   it("does not select an option when Enter confirms an IME conversion", () => {

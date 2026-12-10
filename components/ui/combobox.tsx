@@ -25,17 +25,26 @@ const DEFAULT_PLACEHOLDER = "選択してください"
 const DEFAULT_SEARCH_PLACEHOLDER = "名前で検索"
 const DEFAULT_EMPTY_TEXT = "該当する部員がいません"
 
+const LIST_LABEL = "候補"
+
+/** 全角英数・半角カナなどの表記ゆれをそろえ、大文字小文字を区別しない形にする */
+function normalizeForSearch(text: string): string {
+  return text.trim().normalize("NFKC").toLowerCase()
+}
+
 /**
- * ラベルの大文字小文字を区別しない部分一致で候補を絞り込む。
+ * ラベルの大文字小文字・全角半角を区別しない部分一致で候補を絞り込む。
  * あいまい検索のスコアで並べ替えず、元の並び順(会計の先頭固定を含む)を保つ。
  */
 export function filterComboboxOptions(
   options: readonly ComboboxOption[],
   query: string,
 ): ComboboxOption[] {
-  const needle = query.trim().toLowerCase()
+  const needle = normalizeForSearch(query)
   if (needle === "") return [...options]
-  return options.filter((option) => option.label.toLowerCase().includes(needle))
+  return options.filter((option) =>
+    normalizeForSearch(option.label).includes(needle)
+  )
 }
 
 type ComboboxProps = Omit<
@@ -70,6 +79,9 @@ function Combobox({
 
   const selected = options.find((option) => option.value === value)
   const visibleOptions = filterComboboxOptions(options, query)
+  // 開いた直後は現在の選択をハイライトする (先頭が選ばれて Enter で値が変わるのを防ぐ)
+  const selectedIndex = options.findIndex((option) => option.value === value)
+  const initialHighlight = selectedIndex >= 0 ? String(selectedIndex) : undefined
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen)
@@ -112,14 +124,18 @@ function Combobox({
         className="w-(--radix-popover-trigger-width) min-w-48 p-0"
       >
         {/* 絞り込みは自前で行うので cmdk の並べ替えは無効にする */}
-        <Command shouldFilter={false}>
+        <Command
+          shouldFilter={false}
+          defaultValue={initialHighlight}
+          // 検索欄の読み上げ名 (cmdk の非表示ラベルとして使われる)
+          label={searchPlaceholder}
+        >
           <CommandInput
             value={query}
             onValueChange={setQuery}
             placeholder={searchPlaceholder}
-            aria-label={searchPlaceholder}
           />
-          <CommandList>
+          <CommandList label={LIST_LABEL}>
             <CommandEmpty>{emptyText}</CommandEmpty>
             <CommandGroup>
               {visibleOptions.map((option, index) => (
