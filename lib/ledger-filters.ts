@@ -7,7 +7,7 @@
 
 import { z } from "zod";
 import { nextSortState, type SortState } from "@/lib/filter-params";
-import type { LedgerTransaction } from "@/lib/ledger";
+import type { LedgerInitialData, LedgerTransaction } from "@/lib/ledger";
 import { getStatusOptions } from "@/lib/status-display";
 
 /** 「すべて」を表す値。既定値が空でないので、URL からは外れる */
@@ -181,4 +181,23 @@ export function resolveLedgerGroupId(
     return candidate;
   }
   return teams[0]?.id;
+}
+
+/** サーバーが取得した初期データと、それがどのグループ・年度のものか */
+export type LedgerPageData = LedgerInitialData & {
+  groupId: string;
+  fyYear: number | undefined;
+};
+
+/**
+ * 初期データを画面の最初の表示に使えるか。いまのグループと年度の両方が一致するときだけ使う。
+ * 履歴の戻る操作などで、URL と別のグループ・年度の初期データが残っていても使わない。
+ */
+export function usableInitialData(
+  data: LedgerPageData | null | undefined,
+  groupId: string | undefined,
+  fyYear: number | undefined,
+): LedgerInitialData | null {
+  if (!data || groupId === undefined) return null;
+  return data.groupId === groupId && data.fyYear === fyYear ? data : null;
 }

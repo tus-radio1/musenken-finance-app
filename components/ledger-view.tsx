@@ -37,6 +37,8 @@ import {
   nextLedgerSortPatch,
   resolveLedgerGroupId,
   sortLedgerRows,
+  usableInitialData,
+  type LedgerPageData,
   type LedgerSortKey,
 } from "@/lib/ledger-filters";
 import { FiscalYearSelector } from "@/components/fiscal-year-selector";
@@ -51,7 +53,6 @@ import {
 } from "@/lib/ledger";
 import type {
   LedgerTransaction,
-  LedgerInitialData,
   FinancialAccountInfo,
   WalletBalance,
 } from "@/lib/ledger";
@@ -81,7 +82,7 @@ type Props = {
   selectedYear?: number;
   isReadOnly?: boolean;
   /** サーバー側で取得済みの初期データ。最初のグループ分のみ。 */
-  initialData?: LedgerInitialData | null;
+  initialData?: LedgerPageData | null;
   financialAccounts: FinancialAccountInfo[];
   walletSelectionAccounts?: Array<{ id: string; name: string; is_active: boolean | null }>;
   walletSelectionError?: boolean;
@@ -101,7 +102,7 @@ export default function LedgerView({
   fiscalYears,
   selectedYear,
   isReadOnly = false,
-  initialData,
+  initialData: serverData,
   financialAccounts,
   walletSelectionAccounts = [],
   walletSelectionError = false,
@@ -113,6 +114,11 @@ export default function LedgerView({
   // サーバーと同じ規則で決めるので、初期表示のデータ (initialData) と必ず一致する。
   // 不正・見えない・この年度にないグループは先頭のグループに戻る。
   const selectedGroup = resolveLedgerGroupId(teams, urlParams.group);
+
+  // 初期データは、いまのグループと年度のものだけを使う (履歴の戻る操作で別のものが残ることがある)
+  const [initialData] = useState(() =>
+    usableInitialData(serverData, selectedGroup, fyYear),
+  );
 
   // --- データ state ---
   // initialData がある場合は初期値として使う (P-1: 二重フェッチ回避)
@@ -133,13 +139,6 @@ export default function LedgerView({
   const [walletBalances, setWalletBalances] = useState<
     WalletBalance[] | null | undefined
   >(() => initialData?.walletBalances);
-  const [categoriesForSelected, setCategoriesForSelected] = useState<
-    Array<{ id: string; name: string }>
-  >(() => {
-    const first = teams[0];
-    return first ? [{ id: first.id, name: first.name }] : [];
-  });
-
   // initialData を使った初回描画はスキップするためのフラグ
   const isFirstRender = useRef(!!initialData);
 
@@ -150,6 +149,11 @@ export default function LedgerView({
 
   // 部全体会計（club-wide）はグループの type で判定する
   const selectedTeam = teams.find((t) => t.id === selectedGroup);
+  // 編集ダイアログに出すグループは、開いているグループだけ
+  const categoriesForSelected = useMemo(
+    () => (selectedTeam ? [{ id: selectedTeam.id, name: selectedTeam.name }] : []),
+    [selectedTeam],
+  );
   const isClubWideGroup = selectedTeam ? isClubGroup(selectedTeam) : false;
 
   const ledgerReadOnly =
@@ -199,11 +203,6 @@ export default function LedgerView({
         setCarryoverAmount(Number(res.carryoverAmount) || 0);
         setWalletBalances(res.walletBalances);
       }
-
-      const selected = teams.find((t) => t.id === selectedGroup);
-      setCategoriesForSelected(
-        selected ? [{ id: selected.id, name: selected.name }] : [],
-      );
 
       if (active) setLoading(false);
     };

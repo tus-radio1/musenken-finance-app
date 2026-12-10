@@ -77,6 +77,11 @@ describe("/ledger?group= on the server", () => {
     expect(requestedGroup()).toBe("g-team");
   });
 
+  it("tags the initial data with its group and fiscal year", async () => {
+    await open({ group: "g-team" });
+    expect(viewProps?.initialData).toMatchObject({ groupId: "g-team", fyYear: 2026 });
+  });
+
   it("falls back to the default group when no group is requested", async () => {
     await open({});
     expect(requestedGroup()).toBe(GROUPS[0].id);

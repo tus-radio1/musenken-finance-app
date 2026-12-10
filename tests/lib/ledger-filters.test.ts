@@ -9,7 +9,9 @@ import {
   nextLedgerSortPatch,
   resolveLedgerGroupId,
   sortLedgerRows,
+  usableInitialData,
   type LedgerFilterParams,
+  type LedgerPageData,
 } from "@/lib/ledger-filters";
 import type { LedgerTransaction } from "@/lib/ledger";
 
@@ -222,5 +224,39 @@ describe("resolveLedgerGroupId", () => {
 
   it("returns undefined when the viewer sees no group", () => {
     expect(resolveLedgerGroupId([], "g1")).toBeUndefined();
+  });
+});
+
+describe("usableInitialData", () => {
+  const data: LedgerPageData = {
+    data: [],
+    budgetAmount: 0,
+    carryoverAmount: 0,
+    groupId: "g1",
+    fyYear: 2026,
+  };
+
+  it("is used when the group and the year both match", () => {
+    expect(usableInitialData(data, "g1", 2026)).toBe(data);
+  });
+
+  it("is not used for another group", () => {
+    expect(usableInitialData(data, "g2", 2026)).toBeNull();
+  });
+
+  it("is not used for another year", () => {
+    expect(usableInitialData(data, "g1", 2025)).toBeNull();
+    expect(usableInitialData(data, "g1", undefined)).toBeNull();
+  });
+
+  it("matches when there is no fiscal year on both sides", () => {
+    const noYear = { ...data, fyYear: undefined };
+    expect(usableInitialData(noYear, "g1", undefined)).toBe(noYear);
+  });
+
+  it("is not used without data or without a selected group", () => {
+    expect(usableInitialData(null, "g1", 2026)).toBeNull();
+    expect(usableInitialData(undefined, "g1", 2026)).toBeNull();
+    expect(usableInitialData(data, undefined, 2026)).toBeNull();
   });
 });

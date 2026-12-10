@@ -6,8 +6,7 @@ import { isAdmin } from "@/lib/roles/permissions";
 import { getAccountingUserId } from "@/lib/system-config";
 import { getFiscalYears, getAccountingGroups } from "@/lib/cache";
 import { readLedgerTransactions } from "@/lib/ledger-data";
-import { resolveLedgerGroupId } from "@/lib/ledger-filters";
-import type { LedgerInitialData } from "@/lib/ledger";
+import { resolveLedgerGroupId, type LedgerPageData } from "@/lib/ledger-filters";
 import { PageShell } from "@/components/layout/page-shell";
 
 export default async function LedgerPage({
@@ -93,14 +92,14 @@ export default async function LedgerPage({
   const selectedGroupId = resolveLedgerGroupId(displayTeams, params.group);
 
   // 初期表示用の取引データをサーバー側で取得し、LedgerView に渡す (P-1)
-  let initialData: LedgerInitialData | null = null;
+  let initialData: LedgerPageData | null = null;
   if (selectedGroupId) {
     const res = await readLedgerTransactions(auth, access, {
       accountingGroupId: selectedGroupId,
       fyYear,
     }, { profiles: profiles ?? [], financialAccounts: financialAccounts ?? [] });
     if (!("error" in res)) {
-      initialData = res;
+      initialData = { ...res, groupId: selectedGroupId, fyYear };
     }
   }
 
