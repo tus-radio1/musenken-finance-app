@@ -5,6 +5,7 @@ import {
   generateSecurePassword,
   deriveEmail,
   extractStudentNumberFromUser,
+  planLoginEmailSync,
   createUserSchema,
 } from "@/lib/account";
 
@@ -92,6 +93,61 @@ describe("deriveEmail", () => {
 
   it("returns placeholder email when useCampusEmail is false", () => {
     expect(deriveEmail("1234567", false)).toBe("1234567@no-mail.local");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// planLoginEmailSync
+// ---------------------------------------------------------------------------
+
+describe("planLoginEmailSync", () => {
+  it("returns no change when the email already matches the number", () => {
+    expect(planLoginEmailSync("1234567@ed.tus.ac.jp", "1234567")).toEqual({
+      change: false,
+    });
+  });
+
+  it("returns the derived campus email when the number differs", () => {
+    expect(planLoginEmailSync("1234567@ed.tus.ac.jp", "7654321")).toEqual({
+      change: true,
+      email: "7654321@ed.tus.ac.jp",
+    });
+  });
+
+  it("matches the current email case-insensitively", () => {
+    expect(planLoginEmailSync("1234567@ED.TUS.AC.JP", "1234567")).toEqual({
+      change: false,
+    });
+  });
+
+  it("rewrites a differently-cased email of another number", () => {
+    expect(planLoginEmailSync("1234567@ED.TUS.AC.JP", "7654321")).toEqual({
+      change: true,
+      email: "7654321@ed.tus.ac.jp",
+    });
+  });
+
+  it("rewrites a no-mail.local email to the campus email", () => {
+    expect(planLoginEmailSync("1234567@no-mail.local", "1234567")).toEqual({
+      change: true,
+      email: "1234567@ed.tus.ac.jp",
+    });
+  });
+
+  it("never rewrites a non-student email", () => {
+    expect(
+      planLoginEmailSync("accounting-system@example.invalid", "1234567"),
+    ).toEqual({ change: false });
+  });
+
+  it("never rewrites an email with a wrong-length number", () => {
+    expect(planLoginEmailSync("12345@ed.tus.ac.jp", "1234567")).toEqual({
+      change: false,
+    });
+  });
+
+  it.each([null, undefined, ""])("returns no change for email %j", (email) => {
+    expect(planLoginEmailSync(email, "1234567")).toEqual({ change: false });
   });
 });
 

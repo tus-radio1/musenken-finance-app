@@ -42,6 +42,30 @@ export function deriveEmail(studentNumber: string, useCampusEmail: boolean) {
   return `${studentNumber}@no-mail.local`;
 }
 
+// Emails minted from a student number (see deriveEmail). Accounts with any other
+// email (e.g. the accounting system user) are never rewritten.
+const STUDENT_ACCOUNT_EMAIL = /^\d{7}@(ed\.tus\.ac\.jp|no-mail\.local)$/i;
+
+export type LoginEmailSync =
+  | { change: false }
+  | { change: true; email: string };
+
+/**
+ * Decide whether the Auth login email must be rewritten so it matches
+ * `studentNumber`. Desired-state: compares the current Auth email with the
+ * derived one, so an already-drifted account is healed by a plain re-save.
+ */
+export function planLoginEmailSync(
+  currentEmail: string | null | undefined,
+  studentNumber: string,
+): LoginEmailSync {
+  if (!currentEmail) return { change: false };
+  const target = deriveEmail(studentNumber, true);
+  if (currentEmail.toLowerCase() === target) return { change: false };
+  if (!STUDENT_ACCOUNT_EMAIL.test(currentEmail)) return { change: false };
+  return { change: true, email: target };
+}
+
 export function extractStudentNumberFromUser(
   user: {
     user_metadata?: Record<string, unknown> | null;

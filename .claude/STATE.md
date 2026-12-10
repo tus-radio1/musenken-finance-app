@@ -309,3 +309,15 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 - Status (2026-12-10): DONE on branch. New migration 20261210140000_require_transaction_fiscal_year.sql (create_transfer raises 22023 when no FY covers the date; NULL-row precheck; SET NOT NULL). create/update actions return 「取引日に対応する会計年度がありません」 (no FY) or 「会計年度の取得に失敗しました」 (lookup error). Removed pgTAP fixture T21 (FY-less expense; unreachable now). Opus review: SHIP. Main verified: lint, typecheck, vitest 1199, db reset, db lint, pgTAP 2747, build, E2E desktop 135 passed / 4 skipped / 2 failed (subsidy-status.spec.ts, passed 3/3 on rerun → flaky).
 - Next: PR → develop, CI, merge, staging deploy, release PR → main, Production approval, close #66.
 - Closes: #66.
+
+## Current Work: Issue #68 student number change → Auth email (Codex handoff)
+
+<!-- Maintained by the Claude main agent. Last updated: 2026-12-10. -->
+
+- Branch: `fix/issue-68-student-number-email` (from develop 1c2469d).
+- Problem: `updateMember` (app/(authenticated)/members/manage/actions.ts) updates profiles + user_metadata but not the Auth email, so login (deriveEmail(student_number, true)) only works with the old number.
+- Design (Opus, 2026-12-10): `.claude/docs/plans/issue-68-student-number-email.md`. Duplicate email on `updateUserById` returns 500 (not `email_exists`), so pre-check before any write. Order: pre-checks → Auth email update (`email_confirm: true`) → `update_member` RPC → revert email if RPC fails → existing metadata sync. Sync when current email != deriveEmail(new, true) (case-insensitive), via `planLoginEmailSync` in lib/account.ts.
+- User decisions (2026-12-10): D1 non-student accounts untouched; D3 initial password unchanged; D5 no new-number notice; D4 keep non-admin managers' permission as is; D2 after prod release, read-only prod query for members whose email mismatches their number (SELECT only).
+- Status (2026-12-10): Sonnet implemented (actions.ts updateMember + helpers, lib/account.ts planLoginEmailSync, tests). Main verified: lint, typecheck, vitest 1233 passed. Opus review: SHIP with 2 minors (test must enforce `.neq("id", userId)` on the duplicate lookup; log RPC error as {code,message} only) → fixed by Sonnet (stub models neq; RPC log {userId,code,message}). Main verified: lint, typecheck, vitest 1236 passed, build OK. No DB change (no db reset/pgTAP needed).
+- Next: PR → develop, CI incl. e2e, merge, release PR → main, then D2 read-only prod query.
+- Closes: #68.

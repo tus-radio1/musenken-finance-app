@@ -13,6 +13,7 @@ import {
 
 const ACTOR_ID = "11111111-1111-4111-8111-111111111111";
 const TARGET_ID = "22222222-2222-4222-8222-222222222222";
+const OTHER_ID = "99999999-9999-4999-8999-999999999999";
 
 const ADMIN_ROLE_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const VICE_CHAIR_ROLE_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -92,8 +93,16 @@ let assignments: Record<string, string[]>;
 let actor: Actor;
 // Rows a profiles UPDATE reports back (RLS can filter to []).
 let profileUpdateRows: Array<{ id: string }>;
-let updateRpcError: { code: string; message: string } | null;
+let updateRpcError: { code: string; message: string; details?: string } | null;
 let retireRpcError: { code: string; message: string } | null;
+// Auth login email of the target (null = no email) and profile pre-check state.
+let authEmail: string | null;
+let targetProfile: { id: string; deleted_at: string | null } | null;
+let takenBy: boolean;
+let profileSelectError: { message: string } | null;
+// Error for the second profiles query (student number holder lookup) only.
+let holderLookupError: { message: string } | null;
+let getUserById: ReturnType<typeof vi.fn>;
 
 function resolveQuery(call: QueryCall): QueryResult {
   if (call.op === "rpc" && call.table === "soft_delete_member") return { data: TARGET_ID };
@@ -118,7 +127,18 @@ function resolveQuery(call: QueryCall): QueryResult {
     return { data: profileUpdateRows };
   }
   if (call.table === "profiles" && call.op === "select") {
-    return { data: { id: TARGET_ID, name: "Target" } };
+    if (profileSelectError) return { data: null, error: profileSelectError };
+    if (eqValue(call, "student_number") !== undefined) {
+      if (holderLookupError) return { data: null, error: holderLookupError };
+      // Model the DB: the target itself always holds the number it is saved with,
+      // so the lookup is only correct when it excludes the target via neq("id").
+      const holders = [{ id: TARGET_ID }, ...(takenBy ? [{ id: OTHER_ID }] : [])];
+      const excluded = call.filters.find(
+        (f) => f.method === "neq" && f.args[0] === "id",
+      )?.args[1];
+      return { data: holders.filter((row) => row.id !== excluded) };
+    }
+    return { data: targetProfile };
   }
   return { error: null };
 }
@@ -175,8 +195,18 @@ beforeEach(() => {
   profileUpdateRows = [{ id: TARGET_ID }];
   updateRpcError = null;
   retireRpcError = null;
+  authEmail = `${BASE_DATA.student_number}@ed.tus.ac.jp`;
+  targetProfile = { id: TARGET_ID, deleted_at: null };
+  takenBy = false;
+  profileSelectError = null;
+  holderLookupError = null;
   userDb = createSupabaseMock(resolveQuery);
   adminDb = createSupabaseMock(resolveQuery);
+  getUserById = vi.fn(async () => ({
+    data: { user: { id: TARGET_ID, email: authEmail } },
+    error: null,
+  }));
+  Object.assign(adminDb.authAdmin, { getUserById });
 });
 
 // ---------------------------------------------------------------------------
@@ -579,4 +609,325 @@ it("reports unexpected Auth ban exceptions after the RPC succeeds", async () => 
   expect(userDb.client.rpc).toHaveBeenCalledWith("soft_delete_member", { p_user_id: TARGET_ID });
   expect(console.error).toHaveBeenCalled();
   expect(adminDb.authAdmin.deleteUser).not.toHaveBeenCalled();
+});
+
+// ---------------------------------------------------------------------------
+// updateMember login email sync (Issue #68)
+// ---------------------------------------------------------------------------
+
+const STUDENT_NUMBER_TAKEN_ERROR = "この学籍番号はすでに登録されています";
+const LOGIN_EMAIL_UPDATE_ERROR =
+  "ログイン情報の更新に失敗したため、部員情報は変更していません。学籍番号が他のアカウントで使われていないか確認し、時間をおいて再試行してください";
+const LOGIN_EMAIL_REVERT_ERROR =
+  "部員情報は変更されていませんが、ログイン情報を元に戻せませんでした。編集画面を開き直し、そのまま保存して同期してください";
+const MEMBER_NOT_FOUND_ERROR = "対象の部員が見つからないか、更新できませんでした";
+const ROLE_LOOKUP_ERROR = "操作に失敗しました。しばらくしてから再試行してください。";
+const METADATA_SYNC_ERROR =
+  "部員情報は保存されましたが、Auth のユーザー情報同期に失敗しました。もう一度同じ内容を保存して同期してください";
+
+const OLD_NUMBER = "4623045";
+const NEW_NUMBER = "4623046";
+const OLD_EMAIL = `${OLD_NUMBER}@ed.tus.ac.jp`;
+const NEW_EMAIL = `${NEW_NUMBER}@ed.tus.ac.jp`;
+const EMAIL_UPDATE_FAILURE = { data: {}, error: { message: "Auth unavailable" } };
+
+function renumber(studentNumber = NEW_NUMBER) {
+  return updateMember(TARGET_ID, {
+    ...BASE_DATA,
+    student_number: studentNumber,
+    role_ids: [PROVISIONAL_ROLE_ID],
+  });
+}
+
+function rpcCalls() {
+  return userDb.client.rpc.mock.calls.filter(([name]) => name === "update_member");
+}
+
+// Attributes passed to the nth admin.updateUserById call (the mock is untyped).
+function updatePayload(index: number): unknown {
+  const call = adminDb.authAdmin.updateUserById.mock.calls[index] as unknown[] | undefined;
+  return call?.[1];
+}
+
+function loggedText(): string {
+  return JSON.stringify(vi.mocked(console.error).mock.calls, (_key, value) =>
+    value instanceof Error ? value.message : value,
+  );
+}
+
+describe("updateMember login email sync (Issue #68)", () => {
+  beforeEach(() => {
+    authEmail = OLD_EMAIL;
+  });
+
+  it("rewrites the Auth email before the RPC and metadata when the number changes", async () => {
+    const events: string[] = [];
+    adminDb.authAdmin.updateUserById.mockImplementation(async (...args: unknown[]) => {
+      const attrs = args[1] as Record<string, unknown>;
+      events.push("email" in attrs ? "email" : "metadata");
+      return { data: {}, error: null };
+    });
+    userDb.client.rpc.mockImplementation(async () => {
+      events.push("rpc");
+      return { data: TARGET_ID, error: null };
+    });
+
+    const result = await renumber();
+
+    expect(result).toEqual({ success: true });
+    expect(events).toEqual(["email", "rpc", "metadata"]);
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenNthCalledWith(1, TARGET_ID, {
+      email: NEW_EMAIL,
+      email_confirm: true,
+    });
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenNthCalledWith(
+      2,
+      TARGET_ID,
+      expect.objectContaining({
+        user_metadata: expect.objectContaining({ student_number: NEW_NUMBER }),
+      }),
+    );
+  });
+
+  it("does not touch the Auth email when the number is unchanged", async () => {
+    authEmail = NEW_EMAIL;
+
+    const result = await renumber();
+
+    expect(result).toEqual({ success: true });
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenCalledTimes(1);
+    expect(updatePayload(0)).not.toHaveProperty("email");
+  });
+
+  it("heals a drifted account when saved unchanged (profile new, Auth email old)", async () => {
+    const result = await renumber(NEW_NUMBER);
+
+    expect(result).toEqual({ success: true });
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenNthCalledWith(1, TARGET_ID, {
+      email: NEW_EMAIL,
+      email_confirm: true,
+    });
+  });
+
+  it("rewrites a no-mail.local email to the campus email", async () => {
+    authEmail = `${OLD_NUMBER}@no-mail.local`;
+
+    const result = await renumber(OLD_NUMBER);
+
+    expect(result).toEqual({ success: true });
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenNthCalledWith(1, TARGET_ID, {
+      email: OLD_EMAIL,
+      email_confirm: true,
+    });
+  });
+
+  it("leaves a non-student email unchanged and only syncs metadata", async () => {
+    authEmail = "accounting-system@example.invalid";
+
+    const result = await renumber();
+
+    expect(result).toEqual({ success: true });
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenCalledTimes(1);
+    expect(updatePayload(0)).not.toHaveProperty("email");
+  });
+
+  it("matches the current email case-insensitively", async () => {
+    authEmail = `${NEW_NUMBER}@ED.TUS.AC.JP`;
+
+    const result = await renumber();
+
+    expect(result).toEqual({ success: true });
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenCalledTimes(1);
+    expect(updatePayload(0)).not.toHaveProperty("email");
+  });
+
+  it("rejects a number held by another profile before any write", async () => {
+    takenBy = true;
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: STUDENT_NUMBER_TAKEN_ERROR });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("excludes the target itself when looking up the student number holder", async () => {
+    const result = await renumber();
+
+    expect(result).toEqual({ success: true });
+    const holderLookup = adminDb.calls.find(
+      (call) => call.table === "profiles" && eqValue(call, "student_number") === NEW_NUMBER,
+    );
+    expect(holderLookup?.filters).toContainEqual({ method: "neq", args: ["id", TARGET_ID] });
+  });
+
+  it("returns a generic error when the student number holder lookup fails", async () => {
+    holderLookupError = { message: "db down" };
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: ROLE_LOOKUP_ERROR });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["is missing", null],
+    ["is soft-deleted", { id: TARGET_ID, deleted_at: "2026-01-01T00:00:00Z" }],
+  ])("rejects a target profile that %s before any write", async (_label, profile) => {
+    targetProfile = profile;
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: MEMBER_NOT_FOUND_ERROR });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("returns a generic error when the profile pre-check query fails", async () => {
+    profileSelectError = { message: "db down" };
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: ROLE_LOOKUP_ERROR });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["returns an error", () => getUserById.mockResolvedValueOnce({ data: { user: null }, error: { message: "boom" } })],
+    ["returns no user", () => getUserById.mockResolvedValueOnce({ data: { user: null }, error: null })],
+    ["throws", () => getUserById.mockRejectedValueOnce(new Error("connection lost"))],
+  ])("returns a generic error when the Auth user lookup %s", async (_label, arrange) => {
+    arrange();
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: ROLE_LOOKUP_ERROR });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("maps an email_exists error from Auth to the duplicate-number message without writing the DB", async () => {
+    adminDb.authAdmin.updateUserById.mockResolvedValueOnce({
+      data: {},
+      error: { code: "email_exists", status: 422, message: "Email address already registered" },
+    } as never);
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: STUDENT_NUMBER_TAKEN_ERROR });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports an opaque 500 from Auth (real duplicate-email shape) as a login info failure", async () => {
+    adminDb.authAdmin.updateUserById.mockResolvedValueOnce({
+      data: {},
+      error: { status: 500, code: undefined, message: "Error updating user" },
+    } as never);
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: LOGIN_EMAIL_UPDATE_ERROR });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
+    expect(loggedText()).not.toContain("@ed.tus.ac.jp");
+  });
+
+  it("reports a rejected Auth email update as a login info failure", async () => {
+    adminDb.authAdmin.updateUserById.mockRejectedValueOnce(new Error("connection lost"));
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: LOGIN_EMAIL_UPDATE_ERROR });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["P0002", MEMBER_NOT_FOUND_ERROR],
+    ["42501", PROTECTED_ROLE_ERROR],
+    ["23505", STUDENT_NUMBER_TAKEN_ERROR],
+    ["XX000", "ロールの更新に失敗しました"],
+  ])("restores the old email when the RPC fails with %s", async (code, expected) => {
+    updateRpcError = { code, message: "rpc failed" };
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: expected });
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenCalledTimes(2);
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenNthCalledWith(2, TARGET_ID, {
+      email: OLD_EMAIL,
+      email_confirm: true,
+    });
+  });
+
+  it("restores the old email when the RPC reports no row", async () => {
+    userDb.client.rpc.mockResolvedValueOnce({ data: null, error: null });
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: "ロールの更新に失敗しました" });
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenNthCalledWith(2, TARGET_ID, {
+      email: OLD_EMAIL,
+      email_confirm: true,
+    });
+  });
+
+  it("reports a revert failure and logs it without email addresses", async () => {
+    updateRpcError = { code: "XX000", message: "rpc failed" };
+    adminDb.authAdmin.updateUserById
+      .mockResolvedValueOnce({ data: {}, error: null })
+      .mockResolvedValueOnce(EMAIL_UPDATE_FAILURE as never);
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: LOGIN_EMAIL_REVERT_ERROR });
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenCalledTimes(2);
+    expect(console.error).toHaveBeenCalledWith(
+      "[updateMember] Auth email revert failed",
+      expect.objectContaining({ userId: TARGET_ID }),
+    );
+    expect(loggedText()).not.toContain("@ed.tus.ac.jp");
+  });
+
+  it("does not log the student number carried by a 23505 error's details", async () => {
+    updateRpcError = {
+      code: "23505",
+      message: 'duplicate key value violates unique constraint "profiles_student_number_key"',
+      details: `Key (student_number)=(${NEW_NUMBER}) already exists.`,
+    };
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: STUDENT_NUMBER_TAKEN_ERROR });
+    expect(console.error).toHaveBeenCalledWith("[updateMember] RPC error:", {
+      userId: TARGET_ID,
+      code: "23505",
+      message: updateRpcError.message,
+    });
+    expect(loggedText()).not.toContain(NEW_NUMBER);
+  });
+
+  it("maps RPC 23505 to the duplicate-number message without a revert when no email changed", async () => {
+    authEmail = `${NEW_NUMBER}@ed.tus.ac.jp`;
+    updateRpcError = { code: "23505", message: "duplicate key" };
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: STUDENT_NUMBER_TAKEN_ERROR });
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("keeps the new email when only the metadata sync fails", async () => {
+    adminDb.authAdmin.updateUserById
+      .mockResolvedValueOnce({ data: {}, error: null })
+      .mockResolvedValueOnce(EMAIL_UPDATE_FAILURE as never);
+
+    const result = await renumber();
+
+    expect(result).toEqual({ error: METADATA_SYNC_ERROR });
+    expect(rpcCalls()).toHaveLength(1);
+    expect(adminDb.authAdmin.updateUserById).toHaveBeenCalledTimes(2);
+    expect(updatePayload(1)).not.toHaveProperty("email");
+  });
 });

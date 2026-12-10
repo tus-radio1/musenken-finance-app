@@ -8,6 +8,7 @@ import {
   deriveEmail,
   deriveInitialPassword,
   generateSecurePassword,
+  planLoginEmailSync,
 } from "@/lib/account";
 import { resolveAuthContext, resolveAuthWithRoles } from "@/lib/auth/context";
 import { verifyAdmin, verifyManageMembersPermission } from "@/lib/auth/permissions";
@@ -49,6 +50,12 @@ const ROLE_LOOKUP_ERROR = "操作に失敗しました。しばらくしてか�
 const MEMBER_NOT_FOUND_ERROR = "対象の部員が見つからないか、更新できませんでした";
 const PROFILE_CREATE_ERROR = "プロフィール作成に失敗しました";
 const ROLE_ASSIGNMENT_ERROR = "ロールの付与に失敗しました";
+const ROLE_UPDATE_ERROR = "ロールの更新に失敗しました";
+const STUDENT_NUMBER_TAKEN_ERROR = "この学籍番号はすでに登録されています";
+const LOGIN_EMAIL_UPDATE_ERROR =
+  "ログイン情報の更新に失敗したため、部員情報は変更していません。学籍番号が他のアカウントで使われていないか確認し、時間をおいて再試行してください";
+const LOGIN_EMAIL_REVERT_ERROR =
+  "部員情報は変更されていませんが、ログイン情報を元に戻せませんでした。編集画面を開き直し、そのまま保存して同期してください";
 
 async function rollbackCreatedUser(admin: AdminClient, userId: string): Promise<void> {
   try {
@@ -114,6 +121,90 @@ async function inspectTargetRoles(
   };
 }
 
+type CheckResult = { ok: true } | { ok: false; error: string };
+
+// Read-only pre-checks for updateMember, run before any write: the target
+// profile is live and no other profile (soft-deleted rows included) already
+// holds the new student number. GoTrue answers a duplicate email on admin
+// update with an opaque 500, so collisions must be caught here.
+async function checkUpdateTarget(
+  admin: AdminClient,
+  userId: string,
+  studentNumber: string,
+): Promise<CheckResult> {
+  const { data: target, error: targetError } = await admin
+    .from("profiles")
+    .select("id, deleted_at")
+    .eq("id", userId)
+    .maybeSingle();
+  if (targetError) {
+    console.error("[updateMember] Target profile lookup error:", targetError);
+    return { ok: false, error: ROLE_LOOKUP_ERROR };
+  }
+  if (!target || target.deleted_at !== null) {
+    return { ok: false, error: MEMBER_NOT_FOUND_ERROR };
+  }
+
+  const { data: holders, error: holderError } = await admin
+    .from("profiles")
+    .select("id")
+    .eq("student_number", studentNumber)
+    .neq("id", userId)
+    .limit(1);
+  if (holderError) {
+    console.error("[updateMember] Student number lookup error:", holderError);
+    return { ok: false, error: ROLE_LOOKUP_ERROR };
+  }
+  if ((holders ?? []).length > 0) {
+    return { ok: false, error: STUDENT_NUMBER_TAKEN_ERROR };
+  }
+  return { ok: true };
+}
+
+// Current Auth login email of the user (null when the user has none).
+async function fetchAuthEmail(
+  admin: AdminClient,
+  userId: string,
+): Promise<{ ok: true; email: string | null } | { ok: false }> {
+  try {
+    const { data, error } = await admin.auth.admin.getUserById(userId);
+    if (error || !data?.user) {
+      console.error("[updateMember] Auth user lookup error:", { userId, error });
+      return { ok: false };
+    }
+    return { ok: true, email: data.user.email ?? null };
+  } catch (error: unknown) {
+    console.error("[updateMember] Auth user lookup error:", { userId, error });
+    return { ok: false };
+  }
+}
+
+// Writes the Auth login email. `email_confirm: true` applies the change at once
+// without a mail and keeps the identity marked as verified. Returns the error
+// (a thrown value included) or null on success.
+async function setLoginEmail(
+  admin: AdminClient,
+  userId: string,
+  email: string,
+): Promise<{ error: unknown } | null> {
+  try {
+    const { error } = await admin.auth.admin.updateUserById(userId, {
+      email,
+      email_confirm: true,
+    });
+    return error ? { error } : null;
+  } catch (error: unknown) {
+    return { error };
+  }
+}
+
+function mapUpdateMemberRpcError(error: { code?: string } | null): string {
+  if (error?.code === "P0002") return MEMBER_NOT_FOUND_ERROR;
+  if (error?.code === "42501") return PROTECTED_ROLE_ERROR;
+  if (error?.code === "23505") return STUDENT_NUMBER_TAKEN_ERROR;
+  return ROLE_UPDATE_ERROR;
+}
+
 // --- 部員追加 ---
 export async function addMember(raw: {
   name: string;
@@ -175,7 +266,7 @@ export async function addMember(raw: {
     // registered. Surface a specific message so the operator can correct the
     // student number instead of seeing a generic failure.
     if (createErr?.code === "email_exists") {
-      return { error: "この学籍番号はすでに登録されています" } as const;
+      return { error: STUDENT_NUMBER_TAKEN_ERROR } as const;
     }
     return { error: "ユーザー作成に失敗しました" } as const;
   }
@@ -265,7 +356,34 @@ export async function updateMember(
     return { error: "入力データが不正です" } as const;
   }
 
-  // 1) Commit profile and role changes in a single operator-attributed RPC.
+  // 1) Read-only pre-checks: nothing has been written if any of them fails.
+  const targetCheck = await checkUpdateTarget(admin, userId, input.student_number);
+  if (!targetCheck.ok) return { error: targetCheck.error } as const;
+
+  const authEmail = await fetchAuthEmail(admin, userId);
+  if (!authEmail.ok) return { error: ROLE_LOOKUP_ERROR } as const;
+  const emailSync = planLoginEmailSync(authEmail.email, input.student_number);
+
+  // 2) The login email is derived from the student number, so it must follow the
+  //    number. Write it before the RPC: if the RPC then fails the old email is
+  //    restored, which needs no operator permission and leaves no audit rows.
+  if (emailSync.change) {
+    const emailResult = await setLoginEmail(admin, userId, emailSync.email);
+    if (emailResult) {
+      console.error("[updateMember] Auth email update error:", {
+        userId,
+        error: emailResult.error,
+      });
+      const code = (emailResult.error as { code?: unknown } | null)?.code;
+      return {
+        error: code === "email_exists"
+          ? STUDENT_NUMBER_TAKEN_ERROR
+          : LOGIN_EMAIL_UPDATE_ERROR,
+      } as const;
+    }
+  }
+
+  // 3) Commit profile and role changes in a single operator-attributed RPC.
   const { data: updatedUserId, error: updateError } = await auth.supabase.rpc(
     "update_member",
     {
@@ -277,13 +395,28 @@ export async function updateMember(
     },
   );
   if (updateError || updatedUserId !== userId) {
-    console.error("[updateMember] RPC error:", updateError);
-    if (updateError?.code === "P0002") return { error: MEMBER_NOT_FOUND_ERROR } as const;
-    if (updateError?.code === "42501") return { error: PROTECTED_ROLE_ERROR } as const;
-    return { error: "ロールの更新に失敗しました" } as const;
+    // Log only identifying fields: a 23505 `details` carries the student number.
+    console.error("[updateMember] RPC error:", {
+      userId,
+      code: updateError?.code,
+      message: updateError?.message,
+    });
+    const mappedError = mapUpdateMemberRpcError(updateError);
+    if (!emailSync.change || authEmail.email === null) {
+      return { error: mappedError } as const;
+    }
+    const revertResult = await setLoginEmail(admin, userId, authEmail.email);
+    if (revertResult) {
+      console.error("[updateMember] Auth email revert failed", {
+        userId,
+        error: revertResult.error,
+      });
+      return { error: LOGIN_EMAIL_REVERT_ERROR } as const;
+    }
+    return { error: mappedError } as const;
   }
 
-  // 2) Auth metadata is a separate system; a failure does not undo the DB commit.
+  // 4) Auth metadata is a separate system; a failure does not undo the DB commit.
   const { error: authErr } = await admin.auth.admin.updateUserById(userId, {
     user_metadata: {
       name: sanitizeForGoTrue(input.name),
