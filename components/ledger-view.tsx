@@ -28,6 +28,7 @@ import type { RoleAccessContext } from "@/lib/roles/types";
 import { createClient } from "@/utils/supabase/client";
 import { FiscalYearSelector } from "@/components/fiscal-year-selector";
 import { TransferForm } from "@/components/transfer-form";
+import { buildTransferPairs } from "@/lib/transfer-pairs";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/feedback/error-state";
 import { EmptyState } from "@/components/feedback/empty-state";
@@ -262,6 +263,9 @@ export default function LedgerView({
     return calculateClubLedgerSummary(rows);
   }, [rows, isClubWideGroup]);
 
+  // 資金移動は2件で1組。フィルタで片方が隠れても組を作れるよう、全行から作る。
+  const transferPairs = useMemo(() => buildTransferPairs(rows), [rows]);
+
   // --- フィルタ + ソート ---
   const processedRows = useMemo(() => {
     let result = [...rows];
@@ -440,6 +444,7 @@ export default function LedgerView({
             showExtendedColumns={isClubWideGroup}
             walletSelectionAccounts={walletSelectionAccounts}
             walletSelectionError={walletSelectionError}
+            transferPairs={transferPairs}
           />
 
           {/* デスクトップ表示 */}
@@ -459,6 +464,7 @@ export default function LedgerView({
             showExtendedColumns={isClubWideGroup}
             walletSelectionAccounts={walletSelectionAccounts}
             walletSelectionError={walletSelectionError}
+            transferPairs={transferPairs}
           />
             </>
           )}

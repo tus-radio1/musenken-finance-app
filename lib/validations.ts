@@ -224,6 +224,33 @@ export const createTransferSchema = z
     path: ["toAccountId"],
   });
 
+const transferVersionSchema = z.number().int().min(1);
+
+/** updateTransfer */
+export const updateTransferSchema = z
+  .object({
+    transferId: uuidSchema,
+    expectedFromVersion: transferVersionSchema,
+    expectedToVersion: transferVersionSchema,
+    date: z.string().min(1, "Date is required"),
+    amount: z.number().int().min(1, "Amount must be positive"),
+    fromAccountId: uuidSchema,
+    toAccountId: uuidSchema,
+    description: z.string().trim().min(1, "Description is required"),
+    remarks: z.string().nullable().optional(),
+  })
+  .refine((data) => data.fromAccountId !== data.toAccountId, {
+    message: "Source and destination accounts must be different",
+    path: ["toAccountId"],
+  });
+
+/** deleteTransfer */
+export const deleteTransferSchema = z.object({
+  transferId: uuidSchema,
+  expectedFromVersion: transferVersionSchema,
+  expectedToVersion: transferVersionSchema,
+});
+
 /** fetchLedgerTransactions (extended with financial account and kind filters) */
 export const fetchClubLedgerTransactionsSchema = z.object({
   accountingGroupId: uuidSchema,

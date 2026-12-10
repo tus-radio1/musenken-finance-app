@@ -110,7 +110,9 @@ SELECT ok(
      'public.toggle_accounting_group_active(uuid,boolean)'::regprocedure,
      'public.delete_group_year_data(uuid,integer)'::regprocedure,
      'public.create_accounting_group(text,text,integer,integer,integer)'::regprocedure,
-     'public.update_own_subsidy_item(uuid,public.subsidy_status,jsonb)'::regprocedure
+     'public.update_own_subsidy_item(uuid,public.subsidy_status,jsonb)'::regprocedure,
+     'public.update_transfer(uuid,integer,integer,date,integer,uuid,uuid,text,text)'::regprocedure,
+     'public.delete_transfer(uuid,integer,integer)'::regprocedure
    )),
   'all authenticated mutation RPCs are postgres-owned SECURITY DEFINER functions'
 );
@@ -126,7 +128,9 @@ SELECT ok(
      'public.toggle_accounting_group_active(uuid,boolean)'::regprocedure,
      'public.delete_group_year_data(uuid,integer)'::regprocedure,
      'public.create_accounting_group(text,text,integer,integer,integer)'::regprocedure,
-     'public.update_own_subsidy_item(uuid,public.subsidy_status,jsonb)'::regprocedure
+     'public.update_own_subsidy_item(uuid,public.subsidy_status,jsonb)'::regprocedure,
+     'public.update_transfer(uuid,integer,integer,date,integer,uuid,uuid,text,text)'::regprocedure,
+     'public.delete_transfer(uuid,integer,integer)'::regprocedure
    )),
   'all authenticated mutation RPCs have an empty search_path'
 );
@@ -145,7 +149,9 @@ SELECT ok(
      'public.toggle_accounting_group_active(uuid,boolean)'::regprocedure,
      'public.delete_group_year_data(uuid,integer)'::regprocedure,
      'public.create_accounting_group(text,text,integer,integer,integer)'::regprocedure,
-     'public.update_own_subsidy_item(uuid,public.subsidy_status,jsonb)'::regprocedure
+     'public.update_own_subsidy_item(uuid,public.subsidy_status,jsonb)'::regprocedure,
+     'public.update_transfer(uuid,integer,integer,date,integer,uuid,uuid,text,text)'::regprocedure,
+     'public.delete_transfer(uuid,integer,integer)'::regprocedure
    )),
   'mutation RPC execute grants are limited to authenticated'
 );

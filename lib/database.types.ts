@@ -483,6 +483,9 @@ isOneToOne: false
 "delete_linked_purchase":
 { Args: { "p_expected_items": Json,"p_expected_tx_version": number,"p_reason": string,"p_transaction_id": string }; Returns: Json
                            },
+"delete_transfer":
+{ Args: { "p_expected_from_version": number,"p_expected_to_version": number,"p_transfer_id": string }; Returns: number
+                           },
 "get_budget_usage":
 { Args: { "p_fiscal_year_id": number }; Returns: {
               "accounting_group_id": string,"expenses": number,"income": number,"pending": number
@@ -569,6 +572,9 @@ isOneToOne: false
                            },
 "update_own_subsidy_item":
 { Args: { "p_expected_status": Database["public"]['Enums']["subsidy_status"],"p_id": string,"p_patch": Json }; Returns: Json
+                           },
+"update_transfer":
+{ Args: { "p_amount": number,"p_date": string,"p_description": string,"p_expected_from_version": number,"p_expected_to_version": number,"p_from_account_id": string,"p_remarks"?: string,"p_to_account_id": string,"p_transfer_id": string }; Returns: string
                            },
 "upsert_budget":
 { Args: { "p_amount": number,"p_carryover_amount"?: number,"p_fiscal_year"?: number,"p_group_id": string }; Returns: string

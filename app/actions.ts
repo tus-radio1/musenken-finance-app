@@ -18,7 +18,8 @@ import { grantErrorMessage } from "@/lib/subsidy-grant";
  *   管理者・会計は updateTransaction で承認ステータスを直接変更できる。
  *   Accounting cannot edit its own or past-year transactions. An admin's self-row approval
  *   correction is recorded by the database row trigger in the mutation transaction.
- *   Transfers are approved by create_transfer; individual legs cannot be changed.
+ *   Transfers are created, edited and deleted as a pair by the transfer RPCs
+ *   (ledger/actions.ts); individual legs cannot be changed here or in the database.
  */
 
 import { redirect } from "next/navigation";

@@ -400,15 +400,17 @@ SELECT throws_ok(
 -- The SECURITY DEFINER transfer RPC still inserts both approved legs, even with
 -- the accountant JWT present. It executes as its owner, not authenticated.
 SELECT lives_ok(
-  $$SELECT public.create_transfer('2098-05-01', 10,
+  $$SELECT public.create_transfer(
+    (SELECT start_date FROM public.fiscal_years WHERE is_current), 10,
     (SELECT id FROM public.financial_accounts WHERE name = '金庫' LIMIT 1),
     (SELECT id FROM public.financial_accounts WHERE name <> '金庫' LIMIT 1),
     'prb transfer', NULL, NULL, auth.uid())$$,
   'SECURITY DEFINER create_transfer remains functional');
 SELECT is((SELECT count(*) FROM public.transactions WHERE description = 'prb transfer'
-    AND transaction_kind = 'transfer' AND approval_status = 'approved' AND created_by = auth.uid()
-    AND approved_by = auth.uid() AND approved_at IS NOT NULL),
-  2::bigint, 'create_transfer persisted both attributed approved legs');
+    AND transaction_kind = 'transfer' AND approval_status = 'approved'
+    AND created_by = '9701edd2-bd9d-4d57-9dd6-7235686103bf'
+    AND approved_by = '9701edd2-bd9d-4d57-9dd6-7235686103bf' AND approved_at IS NOT NULL),
+  2::bigint, 'create_transfer persisted both approved legs attributed to the 会計 system user');
 
 RESET ROLE;
 -- Keep the self-row JWT: the exemption must depend on current_user, not JWT role.
