@@ -148,8 +148,10 @@ test.describe("/applications", () => {
     await expect(page.getByRole("combobox", { name: "状態", exact: true })).toContainText("却下");
 
     await page.getByRole("button", { name: "条件をクリア", exact: true }).click();
-    await expect(page).not.toHaveURL(/status=/);
-    await expect(page.getByTestId("filter-result-count")).toContainText(`${PAGE_SIZE + 1}件中`);
+    // 「条件をクリア」 resets every filter, the search text included.
+    await expect(page).not.toHaveURL(/[?&](status|q)=/);
+    await expect(page.getByLabel("概要", { exact: true })).toHaveValue("");
+    await expect(page.getByText("条件に一致する申請がありません。", { exact: true })).toHaveCount(0);
   });
 
   test("an invalid or hostile query falls back to the defaults", async ({ page }) => {
