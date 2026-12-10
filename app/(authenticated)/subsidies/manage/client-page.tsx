@@ -6,6 +6,16 @@
  */
 
 import { useState, useMemo } from "react";
+import { useFilterParams } from "@/components/filters/use-filter-params";
+import {
+  MANAGE_FILTER_KEYS,
+  effectiveManageFilters,
+  filterAndSortSubsidies,
+  hasActiveManageFilter,
+  manageFilterParamsSchema,
+  nextManageSortPatch,
+  type ManageSortKey,
+} from "@/lib/subsidy-manage-filters";
 import { useRouter } from "next/navigation";
 import {
   updateSubsidyStatus,
@@ -23,7 +33,7 @@ import { ManageMobileCardList } from "./_components/manage-mobile-card-list";
 import { ManageDesktopTable } from "./_components/manage-desktop-table";
 import { ManageEditDialog } from "./_components/manage-edit-dialog";
 import { legacyEditFields } from "./_components/manage-edit-payload";
-import type { SubsidyItem, SortKey, SortOrder, EditFormState } from "./_components/types";
+import type { SubsidyItem, EditFormState } from "./_components/types";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
 import { SubsidyStatusGuide } from "@/components/subsidy/subsidy-status-guide";
 import { StatusChangeDialog, type StatusChangeTarget } from "./_components/status-change-dialog";
@@ -95,7 +105,10 @@ export function SubsidiesManageClientPage({
     process.env.NEXT_PUBLIC_ACCOUNTING_SYSTEM_USER_ID ??
     ACCOUNTING_USER_ID_FALLBACK;
   // 申請者の候補は会計を先頭にそろえる
-  const memberOptions = buildMemberOptions(profiles, accountingUserId);
+  const memberOptions = useMemo(
+    () => buildMemberOptions(profiles, accountingUserId),
+    [profiles, accountingUserId],
+  );
 
   // --- フィルタ・ソート状態 ---
   const router = useRouter();
@@ -106,13 +119,10 @@ export function SubsidiesManageClientPage({
     setItems(initialData);
   }
   const [pendingStatusChange, setPendingStatusChange] = useState<StatusChangeTarget | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState<string>("all");
-  const [selectedTerm, setSelectedTerm] = useState<string>("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedApplicant, setSelectedApplicant] = useState<string>("all");
-  const [selectedStatus, setSelectedStatus] = useState<string>("all");
-  const [sortKey, setSortKey] = useState<SortKey>("created_at");
-  const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
+  // 絞り込みと並び順は URL のクエリで持つ (history を書き換えるだけで、サーバーは呼ばない)
+  const { values: urlFilters, setParams, clearParams } = useFilterParams(
+    manageFilterParamsSchema,
+  );
 
   // --- UI展開状態 ---
   const [openCards, setOpenCards] = useState<Set<string>>(new Set());
@@ -168,54 +178,17 @@ export function SubsidiesManageClientPage({
     });
   };
 
-  const handleSortToggle = (key: SortKey) => {
-    if (sortKey === key) {
-      setSortOrder((prev) => (prev === "desc" ? "asc" : "desc"));
-    } else {
-      setSortKey(key);
-      setSortOrder("desc");
-    }
-  };
+  const handleSortToggle = (key: ManageSortKey) => setParams(nextManageSortPatch(urlFilters, key));
 
   // --- フィルタリング・ソート ---
-  const filteredItems = useMemo(() => {
-    const normalizedQuery = searchQuery.toLowerCase().trim();
-
-    const filtered = items.filter((item) => {
-      if (selectedCategory !== "all" && item.category !== selectedCategory)
-        return false;
-      if (selectedTerm !== "all" && item.term.toString() !== selectedTerm)
-        return false;
-      if (normalizedQuery && !item.name.toLowerCase().includes(normalizedQuery))
-        return false;
-      if (selectedApplicant !== "all" && item.applicant_id !== selectedApplicant)
-        return false;
-      if (selectedStatus !== "all" && item.status !== selectedStatus)
-        return false;
-      return true;
-    });
-
-    const sorted = [...filtered].sort((a, b) => {
-      let cmp = 0;
-      if (sortKey === "created_at") {
-        cmp = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-      } else {
-        cmp = a.requested_amount - b.requested_amount;
-      }
-      return sortOrder === "asc" ? cmp : -cmp;
-    });
-
-    return sorted;
-  }, [
-    items,
-    selectedCategory,
-    selectedTerm,
-    searchQuery,
-    selectedApplicant,
-    selectedStatus,
-    sortKey,
-    sortOrder,
-  ]);
+  const filters = useMemo(
+    () => effectiveManageFilters(urlFilters, memberOptions.map((option) => option.value)),
+    [urlFilters, memberOptions],
+  );
+  const filteredItems = useMemo(
+    () => filterAndSortSubsidies(items, filters),
+    [items, filters],
+  );
 
   // --- 支援課入金 (PR7) ---
   const [grantDialog, setGrantDialog] = useState<GrantDialogState>(null);
@@ -576,19 +549,11 @@ export function SubsidiesManageClientPage({
 
       {/* フィルタバー */}
       <ManageFilterBar
-        searchQuery={searchQuery}
-        onSearchQueryChange={setSearchQuery}
-        selectedCategory={selectedCategory}
-        onCategoryChange={setSelectedCategory}
-        selectedTerm={selectedTerm}
-        onTermChange={setSelectedTerm}
-        selectedApplicant={selectedApplicant}
-        onApplicantChange={setSelectedApplicant}
-        selectedStatus={selectedStatus}
-        onStatusChange={setSelectedStatus}
-        sortKey={sortKey}
-        sortOrder={sortOrder}
-        onSortToggle={handleSortToggle}
+        filters={filters}
+        onChange={setParams}
+        onClear={() => clearParams(MANAGE_FILTER_KEYS)}
+        hasActiveFilter={hasActiveManageFilter(filters)}
+        resultCount={{ shown: filteredItems.length, total: items.length }}
         memberOptions={memberOptions}
       />
 
@@ -618,8 +583,8 @@ export function SubsidiesManageClientPage({
         onStatusChange={handleStatusChange}
         onEditClick={handleEditClick}
         onSortToggle={handleSortToggle}
-        sortKey={sortKey}
-        sortOrder={sortOrder}
+        sortKey={filters.sort}
+        sortOrder={filters.dir}
         isReadOnly={isReadOnly}
       />
 

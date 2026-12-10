@@ -7,7 +7,6 @@
 
 import { Fragment } from "react";
 import {
-  ArrowUpDown,
   ChevronDown,
   MoreHorizontal,
   Pencil,
@@ -38,13 +37,17 @@ import {
   CATEGORY_LABELS,
   EXPENSE_TYPE_LABELS,
 } from "@/lib/constants/subsidy";
-import type { SubsidyItem, SortKey } from "./types";
+import { SortableHeader } from "@/components/filters/sortable-header";
+import type { SortState } from "@/lib/filter-params";
+import type { SubsidyItemSortKey } from "@/lib/subsidy-item-filters";
+import type { SubsidyItem } from "./types";
 
 type ItemsDesktopTableProps = {
   items: SubsidyItem[];
   openCards: Set<string>;
   onToggleCard: (id: string) => void;
-  onToggleSort: (key: SortKey) => void;
+  sort: SortState<SubsidyItemSortKey>;
+  onToggleSort: (key: SubsidyItemSortKey) => void;
   onEditClick: (item: SubsidyItem) => void;
   onDeleteClick: (item: SubsidyItem) => void;
   isGlobalAdmin: boolean;
@@ -55,6 +58,7 @@ export function ItemsDesktopTable({
   items,
   openCards,
   onToggleCard,
+  sort,
   onToggleSort,
   onEditClick,
   onDeleteClick,
@@ -68,30 +72,24 @@ export function ItemsDesktopTable({
           <TableHeader>
             <TableRow>
               <TableHead>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 -ml-3 font-medium"
-                  onClick={() => onToggleSort("created_at")}
-                >
-                  申請日
-                  <ArrowUpDown className="ml-1 h-3.5 w-3.5" aria-hidden="true" />
-                </Button>
+                <SortableHeader
+                  label="申請日"
+                  sortKey="created_at"
+                  current={sort}
+                  onToggle={onToggleSort}
+                />
               </TableHead>
               <TableHead>カテゴリ</TableHead>
               <TableHead>項目名</TableHead>
               <TableHead>会計区分</TableHead>
               <TableHead>使用時期</TableHead>
               <TableHead>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 -ml-3 font-medium"
-                  onClick={() => onToggleSort("requested_amount")}
-                >
-                  申請金額
-                  <ArrowUpDown className="ml-1 h-3.5 w-3.5" aria-hidden="true" />
-                </Button>
+                <SortableHeader
+                  label="申請金額"
+                  sortKey="requested_amount"
+                  current={sort}
+                  onToggle={onToggleSort}
+                />
               </TableHead>
               <TableHead>算定額</TableHead>
               <TableHead className="w-[100px]">状態</TableHead>

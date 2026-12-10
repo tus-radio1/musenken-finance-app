@@ -10,7 +10,6 @@ import { useState, useMemo } from "react";
 import { toast } from "sonner";
 import { updateMySubsidyItem, deleteMySubsidyItem } from "@/app/(authenticated)/subsidies/actions";
 import { useReceiptUpload } from "@/components/receipt/use-receipt-upload";
-import { getSortableDateValue } from "@/lib/date";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,18 +29,31 @@ import { ItemsFilterBar } from "@/components/subsidy/items-filter-bar";
 import { ItemsDesktopTable } from "@/components/subsidy/items-desktop-table";
 import { ItemsMobileCardList } from "@/components/subsidy/items-mobile-card-list";
 import { ItemsEditDialog } from "@/components/subsidy/items-edit-dialog";
-import type { SubsidyItem, SortKey, SortOrder, EditFormState } from "@/components/subsidy/types";
+import type { SubsidyItem, EditFormState } from "@/components/subsidy/types";
+import { useFilterParams } from "@/components/filters/use-filter-params";
+import {
+  SUBSIDY_ITEM_FILTER_KEYS,
+  hasActiveSubsidyItemFilter,
+  nextSubsidyItemSortPatch,
+  subsidyItemFilterSchema,
+  subsidyItemSortState,
+} from "@/lib/subsidy-item-filters";
+import { cn } from "@/lib/utils";
 import { getReceiptViewUrl } from "@/lib/receipt-url";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
 
 export function SubsidyItemsTable({
   items: initialItems,
+  totalCount,
   accountingGroups = [],
   isGlobalAdmin = false,
   isReadOnly = false,
 }: {
+  /** 条件に合う申請のうち、いま開いているページの行 */
   items: SubsidyItem[];
+  /** 条件に合う申請の総数 (ページをまたいだ全件) */
+  totalCount: number;
   accountingGroups?: { id: string; name: string }[];
   isGlobalAdmin?: boolean;
   isReadOnly?: boolean;
@@ -53,14 +65,10 @@ export function SubsidyItemsTable({
     setItems(initialItems);
   }
 
-  // --- フィルタ・ソート状態 ---
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [categoryFilter, setCategoryFilter] = useState<string>("all");
-  const [incomeTypeFilter, setIncomeTypeFilter] = useState<string>("all");
-  const [accountingGroupFilter, setAccountingGroupFilter] = useState<string>("all");
-  const [sortKey, setSortKey] = useState<SortKey>("created_at");
-  const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
+  // --- フィルタ・ソート状態 (URL が持つ。サーバーが全件から絞る) ---
+  const { values: filters, isPending, setParams, clearParams } =
+    useFilterParams(subsidyItemFilterSchema, { mode: "router" });
+  const sort = subsidyItemSortState(filters);
   const [openCards, setOpenCards] = useState<Set<string>>(new Set());
 
   // --- 編集状態 ---
@@ -86,14 +94,8 @@ export function SubsidyItemsTable({
   const [deletingItem, setDeletingItem] = useState<SubsidyItem | null>(null);
 
   // --- ソート・トグル ---
-  const toggleSort = (key: SortKey) => {
-    if (sortKey === key) {
-      setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"));
-    } else {
-      setSortKey(key);
-      setSortOrder("desc");
-    }
-  };
+  const toggleSort = (key: "created_at" | "requested_amount") =>
+    setParams(nextSubsidyItemSortPatch(filters, key));
 
   const toggleCard = (id: string) => {
     setOpenCards((prev) => {
@@ -106,48 +108,6 @@ export function SubsidyItemsTable({
       return next;
     });
   };
-
-  // --- フィルタリング ---
-  const filtered = useMemo(() => {
-    let result = [...items];
-
-    if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase();
-      result = result.filter((item) =>
-        item.name.toLowerCase().includes(q),
-      );
-    }
-
-    if (statusFilter !== "all") {
-      result = result.filter((item) => item.status === statusFilter);
-    }
-
-    if (categoryFilter !== "all") {
-      result = result.filter((item) => item.category === categoryFilter);
-    }
-
-    if (incomeTypeFilter !== "all") {
-      result = result.filter((item) => item.income_type === incomeTypeFilter);
-    }
-
-    if (accountingGroupFilter !== "all") {
-      result = result.filter((item) => item.accounting_group_id === accountingGroupFilter);
-    }
-
-    result.sort((a, b) => {
-      let cmp = 0;
-      if (sortKey === "created_at") {
-        const da = getSortableDateValue(a.created_at);
-        const db = getSortableDateValue(b.created_at);
-        cmp = da - db;
-      } else if (sortKey === "requested_amount") {
-        cmp = a.requested_amount - b.requested_amount;
-      }
-      return sortOrder === "asc" ? cmp : -cmp;
-    });
-
-    return result;
-  }, [items, searchQuery, statusFilter, categoryFilter, incomeTypeFilter, accountingGroupFilter, sortKey, sortOrder]);
 
   // --- 編集操作ハンドラ ---
   const handleEditClick = (item: SubsidyItem) => {
@@ -310,60 +270,56 @@ export function SubsidyItemsTable({
     <div className="space-y-4">
       {/* フィルタ・検索バー */}
       <ItemsFilterBar
-        searchQuery={searchQuery}
-        onSearchQueryChange={setSearchQuery}
-        categoryFilter={categoryFilter}
-        onCategoryFilterChange={setCategoryFilter}
-        incomeTypeFilter={incomeTypeFilter}
-        onIncomeTypeFilterChange={setIncomeTypeFilter}
-        accountingGroupFilter={accountingGroupFilter}
-        onAccountingGroupFilterChange={setAccountingGroupFilter}
-        statusFilter={statusFilter}
-        onStatusFilterChange={setStatusFilter}
+        filters={filters}
+        onChange={setParams}
+        onClear={() => clearParams(SUBSIDY_ITEM_FILTER_KEYS)}
+        hasActiveFilter={hasActiveSubsidyItemFilter(filters)}
         accountingGroups={accountingGroups}
+        resultCount={{ shown: items.length, total: totalCount }}
       />
 
-      {/* テーブル / カード表示 */}
-      {filtered.length === 0 ? (
-        <EmptyState
-          message={
-            items.length === 0
-              ? "まだ支援金の申請はありません。"
-              : "条件に一致する申請がありません。"
-          }
-          className="py-6"
-        />
-      ) : (
-        <>
-          {/* PC table (xl and above) */}
-          <ItemsDesktopTable
-            items={filtered}
-            openCards={openCards}
-            onToggleCard={toggleCard}
-            onToggleSort={toggleSort}
-            onEditClick={handleEditClick}
-            onDeleteClick={handleDeleteClick}
-            isGlobalAdmin={isGlobalAdmin}
-            isReadOnly={isReadOnly}
+      {/* テーブル / カード表示。条件の反映待ちの間は薄く表示する */}
+      <div
+        aria-busy={isPending}
+        className={cn("space-y-4 transition-opacity", isPending && "opacity-60")}
+      >
+        {items.length === 0 ? (
+          <EmptyState
+            message={
+              hasActiveSubsidyItemFilter(filters)
+                ? "条件に一致する申請がありません。"
+                : "まだ支援金の申請はありません。"
+            }
+            className="py-6"
           />
+        ) : (
+          <>
+            {/* PC table (xl and above) */}
+            <ItemsDesktopTable
+              items={items}
+              openCards={openCards}
+              onToggleCard={toggleCard}
+              sort={sort}
+              onToggleSort={toggleSort}
+              onEditClick={handleEditClick}
+              onDeleteClick={handleDeleteClick}
+              isGlobalAdmin={isGlobalAdmin}
+              isReadOnly={isReadOnly}
+            />
 
-          {/* Mobile / Tablet card layout (below xl) */}
-          <ItemsMobileCardList
-            items={filtered}
-            openCards={openCards}
-            onToggleCard={toggleCard}
-            onEditClick={handleEditClick}
-            onDeleteClick={handleDeleteClick}
-            isGlobalAdmin={isGlobalAdmin}
-            isReadOnly={isReadOnly}
-          />
-        </>
-      )}
-
-      {/* Count display */}
-      <p className="text-xs text-muted-foreground text-right">
-        {filtered.length} / {items.length} 件表示
-      </p>
+            {/* Mobile / Tablet card layout (below xl) */}
+            <ItemsMobileCardList
+              items={items}
+              openCards={openCards}
+              onToggleCard={toggleCard}
+              onEditClick={handleEditClick}
+              onDeleteClick={handleDeleteClick}
+              isGlobalAdmin={isGlobalAdmin}
+              isReadOnly={isReadOnly}
+            />
+          </>
+        )}
+      </div>
 
       {/* Delete confirmation dialog */}
       <AlertDialog open={!isReadOnly && showDeleteDialog} onOpenChange={setShowDeleteDialog}>

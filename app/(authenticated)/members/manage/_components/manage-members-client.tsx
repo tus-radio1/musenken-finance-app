@@ -1,7 +1,6 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { ArrowUpDown, ArrowUp, ArrowDown, Search, X, ChevronDown } from "lucide-react";
 import {
   Table,
   TableBody,
@@ -11,22 +10,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/feedback/empty-state";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -38,6 +23,9 @@ import {
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
 import { toast } from "sonner";
 import { Loader2, LogOut, Trash2, KeyRound } from "lucide-react";
+import { SortableHeader } from "@/components/filters/sortable-header";
+import { MemberFilterBar } from "@/components/members/member-filter-bar";
+import { useMemberList } from "@/components/members/use-member-list";
 import { AddMemberDialog } from "./add-member-dialog";
 import { EditMemberDialog, type RoleOption } from "./edit-member-dialog";
 import {
@@ -71,48 +59,8 @@ type ManageMembersClientProps = {
   passwordStatusUnavailable?: boolean;
 };
 
-type SortKey = "name" | "student_number" | "grade";
-type SortDirection = "asc" | "desc";
-
-type SortState = {
-  key: SortKey;
-  direction: SortDirection;
-} | null;
-
-function SortableHeader({
-  label,
-  sortKey,
-  current,
-  onToggle,
-}: {
-  label: string;
-  sortKey: SortKey;
-  current: SortState;
-  onToggle: (key: SortKey) => void;
-}) {
-  const isActive = current?.key === sortKey;
-  const Icon = isActive
-    ? current.direction === "asc"
-      ? ArrowUp
-      : ArrowDown
-    : ArrowUpDown;
-
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="-ml-3 h-8 gap-1 text-xs font-medium"
-      onClick={() => onToggle(sortKey)}
-    >
-      {label}
-      <Icon
-        className={`h-3.5 w-3.5 ${
-          isActive ? "text-foreground" : "text-muted-foreground/50"
-        }`}
-        aria-hidden="true"
-      />
-    </Button>
-  );
+function roleNamesOf(member: MemberManageRow): string[] {
+  return member.role_names;
 }
 
 function PendingPasswordBadge({
@@ -160,13 +108,15 @@ export function ManageMembersClient({
   const [revealedPassword, setRevealedPassword] =
     useState<RevealedPassword | null>(null);
 
-  // Filtering & Sorting State
-  const [sort, setSort] = useState<SortState>(null);
-  const [filterName, setFilterName] = useState("");
-  const [filterStudentNumber, setFilterStudentNumber] = useState("");
-  const [filterGrade, setFilterGrade] = useState<string>("all");
-  const [filterRoles, setFilterRoles] = useState<string[]>([]);
-  const [showActiveOnly, setShowActiveOnly] = useState(false);
+  const {
+    filters,
+    rows,
+    hasActiveFilter,
+    sort,
+    setFilters,
+    clearFilters,
+    toggleSort,
+  } = useMemberList(members, roleNamesOf);
 
   const handleRetire = async () => {
     if (!retireTarget) return;
@@ -229,197 +179,31 @@ export function ManageMembersClient({
     }
   };
 
-  // Derived state for filtering and sorting
   const grades = useMemo(() => {
     const set = new Set(members.map((m) => m.grade));
     return Array.from(set).sort((a, b) => a - b);
   }, [members]);
 
-  const toggleRole = (role: string) => {
-    setFilterRoles((prev) =>
-      prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role],
-    );
-  };
-
-  const toggleSort = (key: SortKey) => {
-    setSort((prev) => {
-      if (prev?.key === key) {
-        if (prev.direction === "asc") return { key, direction: "desc" };
-        return null;
-      }
-      return { key, direction: "asc" };
-    });
-  };
-
-  const hasActiveFilter =
-    !!filterName ||
-    !!filterStudentNumber ||
-    filterGrade !== "all" ||
-    filterRoles.length > 0 ||
-    showActiveOnly;
-
-  const clearFilters = () => {
-    setFilterName("");
-    setFilterStudentNumber("");
-    setFilterGrade("all");
-    setFilterRoles([]);
-    setShowActiveOnly(false);
-  };
-
-  const filtered = useMemo(() => {
-    return members.filter((m) => {
-      if (filterName && !m.name.includes(filterName)) return false;
-      if (
-        filterStudentNumber &&
-        !(m.student_number ?? "").includes(filterStudentNumber)
-      )
-        return false;
-      if (filterGrade !== "all" && m.grade !== Number(filterGrade))
-        return false;
-      if (filterRoles.length > 0) {
-        if (!filterRoles.some((r) => m.role_names.includes(r))) return false;
-      }
-      if (showActiveOnly && m.grade === 0) return false;
-      return true;
-    });
-  }, [members, filterName, filterStudentNumber, filterGrade, filterRoles, showActiveOnly]);
-
-  const sorted = useMemo(() => {
-    if (!sort) return filtered;
-
-    return [...filtered].sort((a, b) => {
-      const { key, direction } = sort;
-      let cmp = 0;
-
-      if (key === "grade") {
-        cmp = a.grade - b.grade;
-      } else {
-        cmp = (a[key] ?? "").localeCompare(b[key] ?? "", "ja");
-      }
-
-      return direction === "asc" ? cmp : -cmp;
-    });
-  }, [filtered, sort]);
+  const roleOptions = useMemo(
+    () => allRoles.map((role) => role.name),
+    [allRoles],
+  );
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="space-y-1">
-            <label htmlFor="manage-filter-name" className="text-xs font-medium text-muted-foreground">
-              氏名
-            </label>
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-              <Input
-                id="manage-filter-name"
-                placeholder="名前で検索"
-                value={filterName}
-                onChange={(e) => setFilterName(e.target.value)}
-                className="h-9 w-44 pl-8 text-sm"
-              />
-            </div>
-          </div>
-          <div className="space-y-1">
-            <label htmlFor="manage-filter-student-number" className="text-xs font-medium text-muted-foreground">
-              学籍番号
-            </label>
-            <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-              <Input
-                id="manage-filter-student-number"
-                placeholder="学籍番号で検索"
-                value={filterStudentNumber}
-                onChange={(e) => setFilterStudentNumber(e.target.value)}
-                className="h-9 w-44 pl-8 text-sm"
-              />
-            </div>
-          </div>
-          <div className="space-y-1">
-            <span id="manage-filter-grade-label" className="text-xs font-medium text-muted-foreground">
-              学年
-            </span>
-            <Select value={filterGrade} onValueChange={setFilterGrade}>
-              <SelectTrigger className="h-9 w-28 text-sm" aria-labelledby="manage-filter-grade-label">
-                <SelectValue placeholder="全学年" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全学年</SelectItem>
-                {grades.map((g) => (
-                  <SelectItem key={g} value={String(g)}>
-                    {g === 0 ? "OB・OG (-)" : `${g}年`}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1">
-            <span id="manage-filter-roles-label" className="text-xs font-medium text-muted-foreground">
-              役職
-            </span>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-9 w-36 justify-between text-sm font-normal"
-                  aria-labelledby="manage-filter-roles-label"
-                >
-                  <span className="truncate">
-                    {filterRoles.length === 0
-                      ? "全役職"
-                      : `${filterRoles.length}件選択中`}
-                  </span>
-                  <ChevronDown className="ml-1 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-48 p-2" align="start">
-                <div className="space-y-1">
-                  {allRoles.map((r) => (
-                    <label
-                      key={r.id}
-                      className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted"
-                    >
-                      <Checkbox
-                        checked={filterRoles.includes(r.name)}
-                        onCheckedChange={() => toggleRole(r.name)}
-                      />
-                      {r.name}
-                    </label>
-                  ))}
-                </div>
-              </PopoverContent>
-            </Popover>
-          </div>
-          <div className="flex items-center gap-2 self-end pb-1">
-            <Checkbox
-              id="manage-active-only"
-              checked={showActiveOnly}
-              onCheckedChange={(v) => setShowActiveOnly(!!v)}
-            />
-            <label
-              htmlFor="manage-active-only"
-              className="cursor-pointer text-sm text-muted-foreground"
-            >
-              現役部員のみ
-            </label>
-          </div>
-          {hasActiveFilter && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-9 gap-1 text-xs text-muted-foreground"
-              onClick={clearFilters}
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-              フィルタをクリア
-            </Button>
-          )}
-        </div>
-        <AddMemberDialog />
-      </div>
+      <MemberFilterBar
+        idPrefix="manage-filter"
+        filters={filters}
+        onChange={setFilters}
+        onClear={clearFilters}
+        hasActiveFilter={hasActiveFilter}
+        grades={grades}
+        roleOptions={roleOptions}
+        resultCount={{ shown: rows.length, total: members.length }}
+        actions={<AddMemberDialog />}
+      />
 
-      {sorted.length === 0 ? (
+      {rows.length === 0 ? (
         <EmptyState
           message="該当する部員が見つかりません"
           className="flex h-24 items-center justify-center rounded-md border py-0"
@@ -457,7 +241,7 @@ export function ManageMembersClient({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {sorted.map((member) => (
+            {rows.map((member) => (
               <TableRow
                 key={member.id}
                 className={isOBOG(member) ? "opacity-60" : ""}
@@ -549,9 +333,6 @@ export function ManageMembersClient({
         </Table>
       )}
 
-      <div className="text-xs text-muted-foreground">
-        {sorted.length} / {members.length} 件表示
-      </div>
       {passwordStatusUnavailable && (
         <p role="status" className="text-xs text-destructive">
           パスワードの変更状況を取得できませんでした。「パスワード未変更」の表示は正確ではありません。再読み込みしてください。

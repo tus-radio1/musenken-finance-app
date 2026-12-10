@@ -23,15 +23,11 @@ import { canCorrectLinkedPurchase, canDecideLinkedPurchase } from "@/lib/roles/p
 import { ApprovalActions } from "@/components/approval-actions";
 import { SubsidyRowBadge } from "./subsidy-row-badge";
 import { Badge } from "@/components/ui/badge";
-import {
-  Receipt,
-  ArrowUpDown,
-  ArrowUp,
-  ArrowDown,
-  ExternalLink,
-} from "lucide-react";
+import { Receipt, ExternalLink } from "lucide-react";
 import Link from "next/link";
-import type { LedgerTransaction, SortKey, SortDir } from "./types";
+import type { LedgerTransaction, SortKey } from "./types";
+import { SortableHeader } from "@/components/filters/sortable-header";
+import type { SortState } from "@/lib/filter-params";
 import type { RoleAccessContext } from "@/lib/roles/types";
 import {
   getTransactionRowPermissions,
@@ -42,41 +38,36 @@ import {
 import { TRANSACTION_KIND_LABELS } from "./types";
 
 // ---------------------------------------------------------------------------
-// ソート可能なヘッダーセル
+// ソート可能なヘッダーセル (並び替えボタンは共通部品)
 // ---------------------------------------------------------------------------
 
-function SortableHeader({
+function SortableHead({
   label,
   sortKey,
-  currentSortKey,
-  currentSortDir,
-  onSort,
+  sort,
+  onToggle,
   className,
 }: {
   label: string;
   sortKey: SortKey;
-  currentSortKey: SortKey | null;
-  currentSortDir: SortDir;
-  onSort: (key: SortKey) => void;
+  sort: SortState<SortKey>;
+  onToggle: (key: SortKey) => void;
   className?: string;
 }) {
-  const isActive = currentSortKey === sortKey;
+  const ariaSort =
+    sort?.key !== sortKey
+      ? "none"
+      : sort.direction === "asc"
+        ? "ascending"
+        : "descending";
   return (
-    <TableHead className={className}>
-      <button
-        type="button"
-        onClick={() => onSort(sortKey)}
-        className="inline-flex items-center gap-1 hover:text-foreground transition-colors cursor-pointer select-none"
-      >
-        {label}
-        {isActive && currentSortDir === "asc" ? (
-          <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
-        ) : isActive && currentSortDir === "desc" ? (
-          <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-        ) : (
-          <ArrowUpDown className="h-3.5 w-3.5 opacity-30" aria-hidden="true" />
-        )}
-      </button>
+    <TableHead className={className} aria-sort={ariaSort}>
+      <SortableHeader
+        label={label}
+        sortKey={sortKey}
+        current={sort}
+        onToggle={onToggle}
+      />
     </TableHead>
   );
 }
@@ -87,9 +78,8 @@ function SortableHeader({
 
 type Props = {
   rows: LedgerTransaction[];
-  sortKey: SortKey | null;
-  sortDir: SortDir;
-  onSort: (key: SortKey) => void;
+  sort: SortState<SortKey>;
+  onToggle: (key: SortKey) => void;
   currentProfileId?: string;
   access: RoleAccessContext;
   /** Whether the displayed fiscal year is the current one (approval rule D7). */
@@ -109,9 +99,8 @@ type Props = {
 
 export function LedgerDesktopTable({
   rows,
-  sortKey,
-  sortDir,
-  onSort,
+  sort,
+  onToggle,
   currentProfileId,
   access,
   isCurrentFiscalYear,
@@ -130,26 +119,23 @@ export function LedgerDesktopTable({
       <Table>
         <TableHeader>
           <TableRow>
-            <SortableHeader
+            <SortableHead
               label="日付"
               sortKey="date"
-              currentSortKey={sortKey}
-              currentSortDir={sortDir}
-              onSort={onSort}
+              sort={sort}
+              onToggle={onToggle}
             />
-            <SortableHeader
+            <SortableHead
               label="申請者"
               sortKey="created_by_name"
-              currentSortKey={sortKey}
-              currentSortDir={sortDir}
-              onSort={onSort}
+              sort={sort}
+              onToggle={onToggle}
             />
-            <SortableHeader
+            <SortableHead
               label="概要"
               sortKey="description"
-              currentSortKey={sortKey}
-              currentSortDir={sortDir}
-              onSort={onSort}
+              sort={sort}
+              onToggle={onToggle}
             />
             {showExtendedColumns && (
               <>
@@ -157,29 +143,26 @@ export function LedgerDesktopTable({
                 <TableHead>種別</TableHead>
               </>
             )}
-            <SortableHeader
+            <SortableHead
               label="金額"
               sortKey="amount"
-              currentSortKey={sortKey}
-              currentSortDir={sortDir}
-              onSort={onSort}
+              sort={sort}
+              onToggle={onToggle}
               className="text-right"
             />
             <TableHead>領収書・詳細</TableHead>
             <TableHead>備考</TableHead>
-            <SortableHeader
+            <SortableHead
               label="承認状況"
               sortKey="approval_status"
-              currentSortKey={sortKey}
-              currentSortDir={sortDir}
-              onSort={onSort}
+              sort={sort}
+              onToggle={onToggle}
             />
-            <SortableHeader
+            <SortableHead
               label="承認者"
               sortKey="approved_by_name"
-              currentSortKey={sortKey}
-              currentSortDir={sortDir}
-              onSort={onSort}
+              sort={sort}
+              onToggle={onToggle}
             />
             <TableHead className="w-12"></TableHead>
           </TableRow>

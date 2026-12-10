@@ -14,15 +14,28 @@ import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/feedback/error-state";
 import { SubsidyStatusGuide } from "@/components/subsidy/subsidy-status-guide";
+import {
+  readMySubsidyItems,
+  readMySubsidySummaryRows,
+  summarizeSubsidyItems,
+} from "@/lib/subsidy-items-data";
+import { subsidyItemFilterSchema } from "@/lib/subsidy-item-filters";
+import { parseFilterParams } from "@/lib/filter-params";
+import {
+  LIST_PAGE_SIZE,
+  buildPageHref,
+  shouldResetToFirstPage,
+  toURLSearchParams,
+} from "@/lib/list-query";
 
-const PAGE_SIZE = 50;
+const SUBSIDIES_PATH = "/subsidies";
 
 export default async function SubsidiesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const params = await searchParams;
+  const currentParams = toURLSearchParams(await searchParams);
 
   const auth = await getCurrentUser();
   if (!auth) redirect("/login");
@@ -39,28 +52,32 @@ export default async function SubsidiesPage({
     );
   }
 
-  const page = Math.max(0, parseInt(params.page ?? "0", 10) || 0);
-  const offset = page * PAGE_SIZE;
+  const filters = parseFilterParams(subsidyItemFilterSchema, currentParams);
 
-  const [access, { data: accountingGroups }, { data: subsidyItems, count }] =
-    await Promise.all([
-      getCurrentRoles(),
-      supabase.from("accounting_groups").select("id, name")
-        .eq("is_active", true).order("name"),
-      supabase.from("subsidy_items")
-        .select(
-          "id, category, term, expense_type, income_type, name, requested_amount, approved_amount, status, ledger_mode, version, filing_locked, justification, usage_period, evidence_url, receipt_url, remarks, date, created_at, accounting_group_id, accounting_groups(name)",
-          { count: "exact" },
-        )
-        .eq("applicant_id", profileId).is("deleted_at", null)
-        .order("created_at", { ascending: false }).range(offset, offset + PAGE_SIZE - 1),
-    ]);
+  const [
+    access,
+    { data: accountingGroups },
+    { data: subsidyItems, count, error: listError },
+    { data: summaryRows },
+  ] = await Promise.all([
+    getCurrentRoles(),
+    supabase.from("accounting_groups").select("id, name")
+      .eq("is_active", true).order("name"),
+    readMySubsidyItems(supabase, profileId, filters),
+    readMySubsidySummaryRows(supabase, profileId),
+  ]);
+  // 絞り込みや削除で件数が減り、開いたページに行がなくなった URL は先頭ページへ戻す
+  if (shouldResetToFirstPage(filters.page, (subsidyItems ?? []).length, listError)) {
+    redirect(buildPageHref(SUBSIDIES_PATH, currentParams, 0));
+  }
   const isGlobalAdmin = isAdmin(access);
   const purchaseEnabled = !access.isTier7 && await isSubsidyPurchaseEnabled();
   const purchaseItems = purchaseEnabled ? await readEligiblePurchaseItems(auth) : [];
 
   const totalCount = count ?? 0;
-  const totalPages = Math.ceil(totalCount / PAGE_SIZE);
+  const page = filters.page;
+  const offset = page * LIST_PAGE_SIZE;
+  const totalPages = Math.ceil(totalCount / LIST_PAGE_SIZE);
   const hasPrev = page > 0;
   const hasNext = page < totalPages - 1;
 
@@ -91,17 +108,9 @@ export default async function SubsidiesPage({
     evidence_public_url: getReceiptViewUrl(item.evidence_url),
   }));
 
-  // 集計: 種別ごとの件数
-  const categoryCounts = {
-    activity: tableData.filter((i) => i.category === "activity").length,
-    league: tableData.filter((i) => i.category === "league").length,
-    special: tableData.filter((i) => i.category === "special").length,
-  };
-  const pendingCount = tableData.filter((i) => i.status === "pending").length;
-  const totalRequested = tableData.reduce(
-    (sum, i) => sum + i.requested_amount,
-    0,
-  );
+  // 集計カードは一覧の条件・ページに関係なく、自分の申請すべてから数える
+  const { pendingCount, totalRequested, categoryCounts, totalCount: allCount } =
+    summarizeSubsidyItems(summaryRows ?? []);
 
   const formatCurrency = (amount: number) =>
     new Intl.NumberFormat("ja-JP", {
@@ -154,7 +163,7 @@ export default async function SubsidiesPage({
                 全申請数
               </div>
               <div className="text-2xl font-bold">
-                {tableData.length}件
+                {allCount}件
               </div>
             </CardContent>
           </Card>
@@ -172,6 +181,7 @@ export default async function SubsidiesPage({
           <CardContent>
             <SubsidyItemsTable
               items={tableData}
+              totalCount={totalCount}
               accountingGroups={accountingGroups || []}
               isGlobalAdmin={isGlobalAdmin}
               isReadOnly={access.isTier7}
@@ -182,12 +192,12 @@ export default async function SubsidiesPage({
         {totalPages > 1 && (
           <div className="flex items-center justify-between">
             <p className="text-sm text-muted-foreground">
-              {totalCount}件中 {offset + 1}〜{Math.min(offset + PAGE_SIZE, totalCount)}件
+              {totalCount}件中 {offset + 1}〜{Math.min(offset + LIST_PAGE_SIZE, totalCount)}件
             </p>
             <div className="flex gap-2">
               {hasPrev ? (
                 <Button variant="outline" size="sm" asChild>
-                  <Link href={`/subsidies?page=${page - 1}`}>
+                  <Link href={buildPageHref(SUBSIDIES_PATH, currentParams, page - 1)}>
                     前へ
                   </Link>
                 </Button>
@@ -198,7 +208,7 @@ export default async function SubsidiesPage({
               )}
               {hasNext ? (
                 <Button variant="outline" size="sm" asChild>
-                  <Link href={`/subsidies?page=${page + 1}`}>
+                  <Link href={buildPageHref(SUBSIDIES_PATH, currentParams, page + 1)}>
                     次へ
                   </Link>
                 </Button>

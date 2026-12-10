@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/tooltip";
 import { StatusBadge } from "@/components/status-badge";
 import { RejectDialog } from "@/components/reject-dialog";
+import { isStaleDecisionError } from "@/lib/transaction-errors";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -93,6 +94,8 @@ export function ApprovalActions({
       const res = await updateTransactionStatus(transactionId, "rejected", reason);
       if ("error" in res) {
         toast.error(res.error);
+        // The row was decided or edited elsewhere: let the lists drop it.
+        if (isStaleDecisionError(res.error)) window.dispatchEvent(new Event("ledger-refresh"));
       } else {
         toast.success("却下しました");
         window.dispatchEvent(new Event("ledger-refresh"));
@@ -122,6 +125,7 @@ export function ApprovalActions({
       );
       if ("error" in result) {
         toast.error(result.error);
+        if (isStaleDecisionError(result.error)) window.dispatchEvent(new Event("ledger-refresh"));
       } else {
         toast.success("承認しました");
         setApprovalOpen(false);

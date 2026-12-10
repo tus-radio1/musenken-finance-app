@@ -35,6 +35,7 @@ const OP_METHODS: readonly QueryOp[] = [
 const FILTER_METHODS = [
   "eq",
   "neq",
+  "or",
   "is",
   "in",
   "lte",

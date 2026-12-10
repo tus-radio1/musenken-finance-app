@@ -1,116 +1,106 @@
 "use client";
 
 /**
- * 出納帳のフィルタバー（テキスト検索・ステータスフィルタ・財布フィルタ・種別フィルタ・件数表示）。
+ * 出納帳の絞り込み欄 (検索・状態・財布・種別・件数・条件のクリア)。
+ * 共通の FilterBar で並べる。財布と種別は部全体会計のときだけ出す。
  */
 
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import type { FinancialAccountInfo } from "./types";
+import { FilterBar } from "@/components/filters/filter-bar";
+import { SearchFilter } from "@/components/filters/search-filter";
+import { SelectFilter } from "@/components/filters/select-filter";
 import { getStatusOptions } from "@/lib/status-display";
+import type { LedgerFilterParams } from "@/lib/ledger-filters";
+import type { FinancialAccountInfo } from "./types";
+import { TRANSACTION_KIND_LABELS } from "./types";
+
+const STATUS_OPTIONS = getStatusOptions("transaction").map(
+  ({ value, label }) => ({ value, label }),
+);
+const KIND_OPTIONS = Object.entries(TRANSACTION_KIND_LABELS).map(
+  ([value, label]) => ({ value, label }),
+);
 
 type Props = {
   loading: boolean;
   filteredCount: number;
   totalCount: number;
-  filterText: string;
-  onFilterTextChange: (text: string) => void;
-  filterStatus: string;
-  onFilterStatusChange: (status: string) => void;
-  /** Financial accounts for wallet filter. When empty/undefined, the filter is hidden. */
+  filters: LedgerFilterParams;
+  onChange: (patch: Partial<LedgerFilterParams>) => void;
+  onClear: () => void;
+  hasActiveFilter: boolean;
+  /** 部全体会計のときだけ渡す。空なら財布の欄は出さない */
   financialAccounts?: FinancialAccountInfo[];
-  filterAccountId?: string;
-  onFilterAccountChange?: (accountId: string) => void;
-  filterKind?: string;
-  onFilterKindChange?: (kind: string) => void;
+  /** 部全体会計のとき true。種別の欄を出す */
+  showKindFilter: boolean;
 };
 
 export function LedgerFilterBar({
   loading,
   filteredCount,
   totalCount,
-  filterText,
-  onFilterTextChange,
-  filterStatus,
-  onFilterStatusChange,
+  filters,
+  onChange,
+  onClear,
+  hasActiveFilter,
   financialAccounts,
-  filterAccountId,
-  onFilterAccountChange,
-  filterKind,
-  onFilterKindChange,
+  showKindFilter,
 }: Props) {
-  const showAccountFilter =
-    financialAccounts && financialAccounts.length > 0 && onFilterAccountChange;
-  const showKindFilter = !!onFilterKindChange;
+  const walletOptions = (financialAccounts ?? []).map((account) => ({
+    value: account.id,
+    label: account.name,
+  }));
 
   return (
-    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
-      <div className="text-sm text-muted-foreground">
-        {loading
-          ? "読み込み中..."
-          : `${filteredCount}件${filteredCount !== totalCount ? ` / ${totalCount}件中` : ""}`}
-      </div>
-      <div className="flex gap-2 w-full sm:w-auto flex-wrap">
-        <Input
-          placeholder="検索..."
-          value={filterText}
-          onChange={(e) => onFilterTextChange(e.target.value)}
-          className="h-8 w-full sm:w-48"
+    <FilterBar
+      className="mb-4"
+      resultCount={
+        loading ? undefined : { shown: filteredCount, total: totalCount }
+      }
+      hasActiveFilter={hasActiveFilter}
+      onClear={onClear}
+      actions={
+        loading ? (
+          <p className="text-xs text-muted-foreground" aria-live="polite">
+            読み込み中...
+          </p>
+        ) : undefined
+      }
+    >
+      <SearchFilter
+        id="ledger-filter-q"
+        label="検索"
+        placeholder="概要・申請者・金額などで検索"
+        className="sm:w-64"
+        value={filters.q}
+        onValueChange={(q) => onChange({ q })}
+      />
+      <SelectFilter
+        id="ledger-filter-status"
+        label="状態"
+        value={filters.status}
+        options={STATUS_OPTIONS}
+        onValueChange={(status) => onChange({ status })}
+      />
+      {walletOptions.length > 0 && (
+        <SelectFilter
+          id="ledger-filter-wallet"
+          label="財布"
+          value={filters.wallet}
+          options={walletOptions}
+          allLabel="すべての財布"
+          onValueChange={(wallet) => onChange({ wallet })}
         />
-        {showAccountFilter && (
-          <Select
-            value={filterAccountId || "all"}
-            onValueChange={onFilterAccountChange}
-          >
-            <SelectTrigger className="h-8 w-32">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全財布</SelectItem>
-              {financialAccounts.map((fa) => (
-                <SelectItem key={fa.id} value={fa.id}>
-                  {fa.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
-        {showKindFilter && (
-          <Select
-            value={filterKind || "all"}
-            onValueChange={onFilterKindChange}
-          >
-            <SelectTrigger className="h-8 w-28">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全種別</SelectItem>
-              <SelectItem value="income">収入</SelectItem>
-              <SelectItem value="expense">支出</SelectItem>
-              <SelectItem value="transfer">資金移動</SelectItem>
-            </SelectContent>
-          </Select>
-        )}
-        <Select value={filterStatus} onValueChange={onFilterStatusChange}>
-          <SelectTrigger className="h-8 w-32">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">すべて</SelectItem>
-            {getStatusOptions("transaction").map(({ value, label }) => (
-              <SelectItem key={value} value={value}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-    </div>
+      )}
+      {showKindFilter && (
+        <SelectFilter
+          id="ledger-filter-kind"
+          label="種別"
+          value={filters.kind}
+          options={KIND_OPTIONS}
+          allLabel="すべての種別"
+          onValueChange={(kind) => onChange({ kind })}
+        />
+      )}
+    </FilterBar>
   );
 }

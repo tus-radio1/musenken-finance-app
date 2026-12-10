@@ -12,6 +12,5 @@ export type {
   FinancialAccountInfo,
   Team,
   SortKey,
-  SortDir,
 } from "./types";
 export { TRANSACTION_KIND_LABELS } from "./types";

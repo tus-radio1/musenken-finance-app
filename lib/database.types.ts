@@ -299,9 +299,9 @@ isOneToOne: false
                   ]
                 },"transactions": {
                   Row: {
-                    "accounting_group_id": string,"amount": number,"approval_status": Database["public"]['Enums']["approval_status"],"approved_at": string | null,"approved_by": string | null,"created_at": string | null,"created_by": string | null,"date": string,"deleted_at": string | null,"description": string,"financial_account_id": string,"fiscal_year_id": number,"id": string,"receipt_url": string | null,"rejected_reason": string | null,"remarks": string | null,"subsidy_item_id": string | null,"subsidy_purchase_revision": number,"transaction_kind": string,"transfer_id": string | null,"updated_at": string | null,"version": number
+                    "accounting_group_id": string,"amount": number,"approval_status": Database["public"]['Enums']["approval_status"],"approved_at": string | null,"approved_by": string | null,"created_at": string | null,"created_by": string | null,"date": string,"deleted_at": string | null,"description": string,"financial_account_id": string,"fiscal_year_id": number,"id": string,"receipt_url": string | null,"rejected_reason": string | null,"remarks": string | null,"subsidy_item_id": string | null,"subsidy_purchase_revision": number,"transaction_kind": string,"transfer_id": string | null,"updated_at": string | null,"version": number,"amount_abs": number | null
                   }
-                  ComputedFields: never
+                  ComputedFields: "amount_abs"
                   Insert: {
                     "accounting_group_id": string,"amount": number,"approval_status"?: Database["public"]['Enums']["approval_status"],"approved_at"?: string | null,"approved_by"?: string | null,"created_at"?: string | null,"created_by"?: string | null,"date": string,"deleted_at"?: string | null,"description": string,"financial_account_id": string,"fiscal_year_id": number,"id"?: string,"receipt_url"?: string | null,"rejected_reason"?: string | null,"remarks"?: string | null,"subsidy_item_id"?: string | null,"subsidy_purchase_revision"?: number,"transaction_kind": string,"transfer_id"?: string | null,"updated_at"?: string | null,"version"?: number
                   }
@@ -423,7 +423,10 @@ isOneToOne: false
                 }
           }
           Functions: {
-            "audit_member_password_reset_request":
+            "amount_abs":
+{ Args: { "t": Omit<Database["public"]['Tables']["transactions"]['Row'], Database["public"]['Tables']["transactions"]['ComputedFields']> }; Returns: number
+                           },
+"audit_member_password_reset_request":
 { Args: { "p_user_id": string }; Returns: string
                            },
 "can_file_into_group":

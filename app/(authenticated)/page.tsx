@@ -9,8 +9,16 @@ import { getAccountingGroups } from "@/lib/cache";
 import {
   canFileTransactionInGroup,
   canSelectTransactionWallet,
+  isAdminOrAccounting,
   isTier7,
 } from "@/lib/roles/permissions";
+import { ApprovalQueue } from "@/components/approval-queue/approval-queue";
+import { PendingSubsidySummary } from "@/components/approval-queue/pending-subsidy-summary";
+import {
+  EMPTY_APPROVAL_QUEUE,
+  readApprovalQueue,
+  readPendingSubsidyCount,
+} from "@/lib/approval-queue-data";
 import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/feedback/error-state";
@@ -78,10 +86,30 @@ export default async function Home() {
   if (profileId) mySubQuery = mySubQuery.eq("applicant_id", profileId);
   if (typeof fyYear !== "undefined") mySubQuery = mySubQuery.eq("fiscal_year_id", fyYear);
 
+  // 会計の承認範囲は is_current の年度だけ。最新年度へのフォールバックは使わない
+  // （管理者は年度で絞らないので影響しない）
+  const currentFyYear: number | undefined = fyCurrent?.year ?? undefined;
+  // 承認待ちの一覧は管理者・会計だけが読み込む（他のロールのホームは従来どおり）
+  const isApprover = isAdminOrAccounting(access);
+  const queuePromise = isApprover
+    ? readApprovalQueue({
+        supabase,
+        profileId,
+        access,
+        currentFiscalYear: currentFyYear,
+        groups: allGroups,
+      })
+    : Promise.resolve(EMPTY_APPROVAL_QUEUE);
+  const pendingSubsidyPromise = isApprover
+    ? readPendingSubsidyCount(supabase, access, currentFyYear)
+    : Promise.resolve(null);
+
   const [
     { data: myTransactions, error: txError },
     { data: mySubsidies, error: subError },
-  ] = await Promise.all([myTxQuery, mySubQuery]);
+    approvalQueue,
+    pendingSubsidyCount,
+  ] = await Promise.all([myTxQuery, mySubQuery, queuePromise, pendingSubsidyPromise]);
 
   const txList = myTransactions || [];
   const subList = mySubsidies || [];
@@ -165,6 +193,19 @@ export default async function Home() {
     <PageShell>
       <PageHeader title="ホーム" />
       <div className="flex flex-col gap-4">
+        {isApprover && (
+          <>
+            <ApprovalQueue
+              rows={approvalQueue.rows}
+              totalCount={approvalQueue.totalCount}
+              loadError={approvalQueue.loadError}
+              linkError={approvalQueue.linkError}
+              walletAccounts={walletAccounts}
+              walletLoadError={!!walletResult.error}
+            />
+            <PendingSubsidySummary count={pendingSubsidyCount} />
+          </>
+        )}
         <RecentApplications items={allItems} />
         <DashboardStats
           totalCountThisYear={totalCountThisYear}

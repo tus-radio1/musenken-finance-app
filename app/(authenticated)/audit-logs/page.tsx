@@ -16,12 +16,12 @@ import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorState } from "@/components/feedback/error-state";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { ActorFilter } from "./_components/actor-filter";
+import { FilterForm } from "@/components/filters/filter-bar";
+import { ComboboxFilter } from "@/components/filters/combobox-filter";
+import { DateFilter } from "@/components/filters/date-filter";
+import { NativeSelectFilter } from "@/components/filters/native-select-filter";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
-const selectClass = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm";
 
 export default async function AuditLogsPage({ searchParams }: Props) {
   const auth = await getCurrentUser();
@@ -67,55 +67,33 @@ export default async function AuditLogsPage({ searchParams }: Props) {
   const actors = new Map((profiles.data ?? []).map((profile) => [profile.id, profile.name]));
   // 台帳と同じく DB の system_config を優先した会計ユーザー ID を使う
   const accountingUserId = await getAccountingUserId();
-  // 変更者の候補: 「すべて」、会計、部員の順 (削除済みの部員も履歴には現れる)
-  const actorOptions = [
-    { value: "", label: "すべて" },
-    ...buildMemberOptions(
-      (profiles.data ?? []).map((profile) => ({
-        id: profile.id,
-        name: `${profile.name || "不明"}${profile.deleted_at ? "（削除済み）" : ""}`,
-      })),
-      accountingUserId,
-    ),
-  ];
+  // 変更者の候補: 会計、部員の順 (削除済みの部員も履歴には現れる)。「すべて」は ComboboxFilter が先頭に足す
+  const actorOptions = buildMemberOptions(
+    (profiles.data ?? []).map((profile) => ({
+      id: profile.id,
+      name: `${profile.name || "不明"}${profile.deleted_at ? "（削除済み）" : ""}`,
+    })),
+    accountingUserId,
+  );
+  const tableOptions = Object.entries(AUDIT_TABLE_LABELS).map(([value, label]) => ({ value, label }));
+  const actionOptions = Object.entries(AUDIT_ACTION_LABELS).map(([value, label]) => ({ value, label }));
   const total = logs.count ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / AUDIT_PAGE_SIZE));
 
   return <PageShell>
     <PageHeader title="変更履歴" description="登録・更新・削除の履歴を確認できます。日時は日本時間（JST）です。パスワードリセット要求は実行前に記録され、成功を保証するものではありません。" />
     {/* リセットなどの遷移で URL の条件に合わせて入力欄を作り直すため、条件を key にする */}
-    <form key={JSON.stringify([params.table, params.action, params.actor, params.from, params.to])} action="/audit-logs" method="get" className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-2 lg:grid-cols-3">
-      <div className="space-y-2">
-        <Label htmlFor="audit-table">対象</Label>
-        <select id="audit-table" name="table" defaultValue={params.table ?? ""} className={selectClass}>
-          <option value="">すべて</option>
-          {Object.entries(AUDIT_TABLE_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="audit-action">操作</Label>
-        <select id="audit-action" name="action" defaultValue={params.action ?? ""} className={selectClass}>
-          <option value="">すべて</option>
-          {Object.entries(AUDIT_ACTION_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="audit-actor">変更者</Label>
-        <ActorFilter id="audit-actor" name="actor" options={actorOptions} defaultValue={params.actor ?? ""} />
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="audit-from">開始日</Label>
-        <Input id="audit-from" name="from" type="date" defaultValue={params.from} />
-      </div>
-      <div className="space-y-2">
-        <Label htmlFor="audit-to">終了日</Label>
-        <Input id="audit-to" name="to" type="date" defaultValue={params.to} />
-      </div>
-      <div className="flex items-end gap-2">
+    <FilterForm action="/audit-logs" key={JSON.stringify([params.table, params.action, params.actor, params.from, params.to])}>
+      <NativeSelectFilter id="audit-table" name="table" label="対象" defaultValue={params.table ?? ""} options={tableOptions} />
+      <NativeSelectFilter id="audit-action" name="action" label="操作" defaultValue={params.action ?? ""} options={actionOptions} />
+      <ComboboxFilter id="audit-actor" name="actor" label="変更者" options={actorOptions} defaultValue={params.actor ?? ""} />
+      <DateFilter id="audit-from" name="from" label="開始日" defaultValue={params.from} />
+      <DateFilter id="audit-to" name="to" label="終了日" defaultValue={params.to} />
+      <div className="ml-auto flex items-center gap-2">
         <Button type="submit">絞り込む</Button>
         <Button variant="outline" asChild><Link href="/audit-logs">リセット</Link></Button>
       </div>
-    </form>
+    </FilterForm>
 
     <p className="text-sm text-muted-foreground">全 {total} 件・{params.page} / {totalPages} ページ（1ページ {AUDIT_PAGE_SIZE} 件）</p>
     {logs.data.length === 0 ? <EmptyState message="条件に一致する変更履歴がありません" /> : (

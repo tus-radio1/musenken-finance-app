@@ -17,38 +17,57 @@ import { Button } from "@/components/ui/button";
 import { getReceiptViewUrl } from "@/lib/receipt-url";
 import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
+import { readApplications } from "@/lib/applications-data";
+import {
+  applicationFilterSchema,
+  resolveVisibleGroup,
+} from "@/lib/application-filters";
+import { parseFilterParams } from "@/lib/filter-params";
+import {
+  LIST_PAGE_SIZE,
+  buildPageHref,
+  shouldResetToFirstPage,
+  toURLSearchParams,
+} from "@/lib/list-query";
 
-const PAGE_SIZE = 50;
+const APPLICATIONS_PATH = "/applications";
 
 export default async function ApplicationsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const params = await searchParams;
+  const currentParams = toURLSearchParams(await searchParams);
 
   const auth = await getCurrentUser();
   if (!auth) redirect("/login");
   const { supabase, user } = auth;
 
-  const page = Math.max(0, parseInt(params.page ?? "0", 10) || 0);
-  const offset = page * PAGE_SIZE;
+  const parsedFilters = parseFilterParams(applicationFilterSchema, currentParams);
 
-  const [access, allGroups, { data: transactions, count }, walletResult] = await Promise.all([
+  const [access, allGroups, walletResult] = await Promise.all([
     getCurrentRoles(),
     getAccountingGroups(supabase),
-    supabase.from("transactions")
-      .select(
-        "id, version, approved_by, approved_at, date, amount, description, transaction_kind, approval_status, rejected_reason, accounting_group_id, accounting_groups(name, type), financial_account_id, financial_accounts(name, is_active), receipt_url, remarks, created_by",
-        { count: "exact" },
-      )
-      .eq("created_by", user.id).is("deleted_at", null).order("date", { ascending: false })
-      .range(offset, offset + PAGE_SIZE - 1),
     supabase.from("financial_accounts")
       .select("id, name, type, is_active, display_order")
       .order("display_order", { ascending: true })
       .order("id", { ascending: true }),
   ]);
+  const accountingGroups = selectVisibleTeams(access, allGroups);
+  // 見えない会計グループの ID が URL にあっても条件にしない
+  const filters = resolveVisibleGroup(
+    parsedFilters,
+    accountingGroups.map((group) => group.id),
+  );
+  const { data: transactions, count, error: listError } = await readApplications(
+    supabase,
+    user.id,
+    filters,
+  );
+  // 絞り込みや削除で件数が減り、開いたページに行がなくなった URL は先頭ページへ戻す
+  if (shouldResetToFirstPage(filters.page, (transactions ?? []).length, listError)) {
+    redirect(buildPageHref(APPLICATIONS_PATH, currentParams, 0));
+  }
   const subsidyPurchaseEnabled = await isSubsidyPurchaseEnabled();
   const eligiblePurchaseItems = subsidyPurchaseEnabled ? await readEligiblePurchaseItems(auth) : [];
   const links = await readPurchaseLinks(auth, (transactions ?? []).map((t) => t.id));
@@ -57,13 +76,14 @@ export default async function ApplicationsPage({
   const defaultCashWalletId = walletAccounts.find(
     (wallet) => wallet.type === "cash" && wallet.is_active,
   )?.id;
-  const accountingGroups = selectVisibleTeams(access, allGroups);
   const writableGroups = accountingGroups.filter((group) =>
     canFileTransactionInGroup(access, group),
   );
 
   const totalCount = count ?? 0;
-  const totalPages = Math.ceil(totalCount / PAGE_SIZE);
+  const page = filters.page;
+  const offset = page * LIST_PAGE_SIZE;
+  const totalPages = Math.ceil(totalCount / LIST_PAGE_SIZE);
   const hasPrev = page > 0;
   const hasNext = page < totalPages - 1;
 
@@ -116,6 +136,7 @@ export default async function ApplicationsPage({
           <CardContent>
             <ApplicationsTable
               transactions={tableData}
+              totalCount={totalCount}
               accountingGroups={accountingGroups || []}
               access={access}
               actorId={user.id}
@@ -129,12 +150,12 @@ export default async function ApplicationsPage({
         {totalPages > 1 && (
           <div className="flex items-center justify-between">
             <p className="text-sm text-muted-foreground">
-              {totalCount}件中 {offset + 1}〜{Math.min(offset + PAGE_SIZE, totalCount)}件
+              {totalCount}件中 {offset + 1}〜{Math.min(offset + LIST_PAGE_SIZE, totalCount)}件
             </p>
             <div className="flex gap-2">
               {hasPrev ? (
                 <Button variant="outline" size="sm" asChild>
-                  <Link href={`/applications?page=${page - 1}`}>
+                  <Link href={buildPageHref(APPLICATIONS_PATH, currentParams, page - 1)}>
                     前へ
                   </Link>
                 </Button>
@@ -145,7 +166,7 @@ export default async function ApplicationsPage({
               )}
               {hasNext ? (
                 <Button variant="outline" size="sm" asChild>
-                  <Link href={`/applications?page=${page + 1}`}>
+                  <Link href={buildPageHref(APPLICATIONS_PATH, currentParams, page + 1)}>
                     次へ
                   </Link>
                 </Button>
