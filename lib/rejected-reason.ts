@@ -15,6 +15,18 @@ export type RejectedReasonResult =
   | { ok: true; reason: string }
   | { ok: false; error: string };
 
+/**
+ * A reason is required only when a row moves INTO rejected. Saving other edits
+ * of an already rejected row (including legacy rows with no reason) does not
+ * need one.
+ */
+export function isRejectionTransition(
+  previousStatus: string | null | undefined,
+  nextStatus: string | null | undefined,
+): boolean {
+  return nextStatus === "rejected" && previousStatus !== "rejected";
+}
+
 /** Trim the reason and check that it is present and within the length limit. */
 export function parseRejectedReason(
   input: string | null | undefined,

@@ -676,6 +676,130 @@ describe("updateTransaction", () => {
       expect(update.payload).not.toHaveProperty("approved_at");
     });
 
+    describe("rejected rows without a stored reason", () => {
+      const legacyRejected = () => {
+        tx = {
+          ...tx,
+          approval_status: "rejected",
+          approved_by: OTHER_USER_ID,
+          rejected_reason: null,
+        };
+      };
+      const keepRejected = (overrides: Record<string, unknown> = {}) =>
+        formValues({
+          approval_status: "rejected",
+          approved_by: OTHER_USER_ID,
+          rejected_reason: "",
+          ...overrides,
+        });
+      const APPROVAL_COLUMNS = [
+        "approval_status",
+        "approved_by",
+        "approved_at",
+        "rejected_reason",
+      ];
+
+      it("lets an admin edit the content without a reason or approval writes", async () => {
+        legacyRejected();
+
+        const result = await updateTransaction(TX_ID, keepRejected({ description: "Fixed" }));
+
+        expect(result).toEqual({ success: true });
+        const [update] = txWrites("update");
+        expect(update.payload).toMatchObject({ description: "Fixed" });
+        for (const column of APPROVAL_COLUMNS) {
+          expect(update.payload).not.toHaveProperty(column);
+        }
+      });
+
+      it("lets 会計 edit the content of their own rejected row", async () => {
+        actor = "accounting";
+        legacyRejected();
+        tx = { ...tx, created_by: ACTOR_ID };
+
+        const result = await updateTransaction(
+          TX_ID,
+          keepRejected({ description: "Fixed", created_by: ACTOR_ID }),
+        );
+
+        expect(result).toEqual({ success: true });
+        for (const column of APPROVAL_COLUMNS) {
+          expect(txWrites("update")[0].payload).not.toHaveProperty(column);
+        }
+      });
+
+      it("lets 会計 edit the content of a past fiscal year's rejected row", async () => {
+        actor = "accounting";
+        legacyRejected();
+        tx = { ...tx, fiscal_year_id: PAST_FY };
+
+        const result = await updateTransaction(
+          TX_ID,
+          keepRejected({ description: "Fixed", date: PAST_FY_DATE }),
+        );
+
+        expect(result).toEqual({ success: true });
+        for (const column of APPROVAL_COLUMNS) {
+          expect(txWrites("update")[0].payload).not.toHaveProperty(column);
+        }
+      });
+
+      it("denies 会計 a reason-only change on their own rejected row", async () => {
+        actor = "accounting";
+        legacyRejected();
+        tx = { ...tx, created_by: ACTOR_ID };
+
+        const result = await updateTransaction(
+          TX_ID,
+          keepRejected({ created_by: ACTOR_ID, rejected_reason: "後付けの理由" }),
+        );
+
+        expect(result).toEqual({ error: "自分の申請の承認ステータスは変更できません" });
+        expect(txWrites("update")).toHaveLength(0);
+      });
+
+      it("denies 会計 a reason-only change on a past fiscal year's rejected row", async () => {
+        actor = "accounting";
+        legacyRejected();
+        tx = { ...tx, fiscal_year_id: PAST_FY };
+
+        const result = await updateTransaction(
+          TX_ID,
+          keepRejected({ date: PAST_FY_DATE, rejected_reason: "後付けの理由" }),
+        );
+
+        expect(result).toEqual({ error: "過年度の承認ステータスは管理者のみ変更できます" });
+        expect(txWrites("update")).toHaveLength(0);
+      });
+    });
+
+    it.each([undefined, null, "", "  \n"])(
+      "keeps the stored reason when an unchanged rejected row is saved with %j",
+      async (reason) => {
+        tx = {
+          ...tx,
+          approval_status: "rejected",
+          approved_by: OTHER_USER_ID,
+          rejected_reason: "領収書なし",
+        };
+
+        const result = await updateTransaction(
+          TX_ID,
+          formValues({
+            description: "Fixed",
+            approval_status: "rejected",
+            approved_by: OTHER_USER_ID,
+            rejected_reason: reason,
+          }),
+        );
+
+        expect(result).toEqual({ success: true });
+        const [update] = txWrites("update");
+        expect(update.payload).toMatchObject({ description: "Fixed" });
+        expect(update.payload).not.toHaveProperty("rejected_reason");
+      },
+    );
+
     it("does not rewrite the reason of a rejected row when it is unchanged", async () => {
       tx = {
         ...tx,

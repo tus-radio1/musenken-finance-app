@@ -62,6 +62,7 @@ import { useReceiptUpload } from "@/components/receipt/use-receipt-upload";
 import { parseDateInputValue, parseDateOnly } from "@/lib/date";
 import { ACCOUNTING_USER_ID_FALLBACK } from "@/lib/system-config.shared";
 import { canClosePurchaseDraft } from "@/lib/purchase-draft";
+import { isRejectionTransition, parseRejectedReason } from "@/lib/rejected-reason";
 
 import { ReceiptUpload } from "@/components/transaction/receipt-upload";
 import { AdminFields } from "@/components/transaction/admin-fields";
@@ -219,7 +220,11 @@ function TransactionFormInner({
             created_by: initialData.created_by ?? undefined,
             approved_by: initialData.approved_by || null,
             approval_status: (initialData.approval_status || "pending") as FormValues["approval_status"],
-            rejected_reason: initialData.rejected_reason ?? "",
+            // 却下理由欄は承認ステータス欄と同時にだけ表示する。非表示のときは
+            // 値を持たせず、見えない欄の検証で送信が止まらないようにする。
+            rejected_reason: canChangeApprovalStatus
+              ? (initialData.rejected_reason ?? "")
+              : undefined,
           }
         : {
             date: new Date(),
@@ -232,7 +237,7 @@ function TransactionFormInner({
             description: purchasePreset ? `[支援金] ${purchasePreset.name}` : "",
             remarks: "",
           },
-    [initialData, defaultFinancialAccountId, purchasePreset],
+    [initialData, defaultFinancialAccountId, purchasePreset, canChangeApprovalStatus],
   );
 
   const form = useForm<FormValues, unknown, FormOutputValues>({
@@ -262,6 +267,17 @@ function TransactionFormInner({
     (financialAccountLoadError || !(financialAccounts ?? []).some((account) => account.is_active === true));
 
   async function onSubmit(values: FormOutputValues) {
+    // 却下への変更時だけ理由を必須にする（既に却下済みの取引の編集では不要）。
+    if (
+      canChangeApprovalStatus &&
+      isRejectionTransition(initialData?.approval_status, values.approval_status)
+    ) {
+      const reasonResult = parseRejectedReason(values.rejected_reason);
+      if (!reasonResult.ok) {
+        form.setError("rejected_reason", { message: reasonResult.error });
+        return;
+      }
+    }
     await withSubmission(async () => {
       const isPurchase = !!linked || allocations.length > 0;
       let newlyUploadedReceiptPath: string | null = null;

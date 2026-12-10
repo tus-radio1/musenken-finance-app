@@ -3,6 +3,7 @@ import {
   REJECTED_REASON_MAX_LENGTH,
   REJECTED_REASON_REQUIRED_ERROR,
   REJECTED_REASON_TOO_LONG_ERROR,
+  isRejectionTransition,
   parseRejectedReason,
 } from "@/lib/rejected-reason";
 import { formSchema } from "@/lib/schema";
@@ -48,6 +49,21 @@ describe("parseRejectedReason", () => {
   });
 });
 
+describe("isRejectionTransition", () => {
+  it.each([
+    ["pending", "rejected", true],
+    ["approved", "rejected", true],
+    [null, "rejected", true],
+    [undefined, "rejected", true],
+    ["rejected", "rejected", false],
+    ["rejected", "pending", false],
+    ["pending", "approved", false],
+    ["pending", undefined, false],
+  ] as const)("%j -> %j is %j", (previous, next, expected) => {
+    expect(isRejectionTransition(previous, next)).toBe(expected);
+  });
+});
+
 describe("formSchema rejected_reason", () => {
   const base = {
     date: new Date("2026-05-01T00:00:00+09:00"),
@@ -65,14 +81,19 @@ describe("formSchema rejected_reason", () => {
       .map((issue) => issue.message);
   };
 
-  it("requires a reason when the status is rejected", () => {
-    expect(reasonIssueMessages({ approval_status: "rejected" })).toEqual([
-      REJECTED_REASON_REQUIRED_ERROR,
-    ]);
-    expect(
-      reasonIssueMessages({ approval_status: "rejected", rejected_reason: "  " }),
-    ).toEqual([REJECTED_REASON_REQUIRED_ERROR]);
-  });
+  // Whether a reason is required depends on the status transition, which the
+  // schema cannot see; it is enforced by the form submit and updateTransaction.
+  it.each([undefined, null, "", "   "])(
+    "accepts rejected with the empty reason %j (legacy rows have none)",
+    (rejected_reason) => {
+      const result = formSchema.safeParse({
+        ...base,
+        approval_status: "rejected",
+        rejected_reason,
+      });
+      expect(result.success).toBe(true);
+    },
+  );
 
   it("accepts a reason of exactly the maximum length", () => {
     const reason = "あ".repeat(REJECTED_REASON_MAX_LENGTH);

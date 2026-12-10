@@ -746,9 +746,9 @@ export async function updateTransaction(
     requestedApprovedBy !== transaction.approved_by;
 
   // A rejection needs a reason: always when the status becomes rejected, and
-  // when the reason of an already rejected row is edited. formSchema already
-  // rejects an empty reason for a rejected status; this re-checks defensively
-  // and yields the trimmed value to store.
+  // when a different reason is given for an already rejected row. formSchema
+  // only checks the length, so an empty reason on an unchanged rejected row
+  // (e.g. a legacy row with no reason) is allowed and keeps the stored value.
   let rejectedReason: string | undefined;
   let isReasonChanged = false;
   if (requestedStatus === "rejected") {
@@ -756,6 +756,7 @@ export async function updateTransaction(
     if (!reasonResult.ok && isStatusChanged) {
       return { error: reasonResult.error };
     }
+    // An unchanged rejected row saved without a reason keeps the stored one.
     if (reasonResult.ok) {
       rejectedReason = reasonResult.reason;
       isReasonChanged =
