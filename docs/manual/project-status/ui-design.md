@@ -83,7 +83,7 @@
 ### アクセシビリティ
 
 - **コントラスト不足**: `StatusBadge` は `bg-yellow-500` / `bg-teal-500` / `bg-emerald-500` / `bg-green-500` の上に白文字を置いている（`components/status-badge.tsx:23-72`）。黄色地の白文字は WCAG AA（4.5:1）を大きく下回る見込みで、「受付中」が最も多く表示されるステータスです。トークン化の際に `text-*-900` と淡い背景の組み合わせへ変える必要があります。
-- **ラベルが関連付けられていない**: `htmlFor` の無い素の `<label>` が 18 箇所あり、スクリーンリーダーでは入力欄の名前になりません。例: `components/members-table.tsx:173,187,201,219`、`app/(authenticated)/subsidies/manage/_components/manage-filter-bar.tsx:71,87,102,119`、`components/fiscal-year-selector.tsx:42`。shadcn の `Label` と `id` の組み合わせに置き換えます。
+- **ラベルが関連付けられていない**: `htmlFor` の無い素の `<label>` が 18 箇所あり、スクリーンリーダーでは入力欄の名前になりません。例: `app/(authenticated)/subsidies/manage/_components/manage-filter-bar.tsx:71,87,102,119`、`components/fiscal-year-selector.tsx:42`。shadcn の `Label` と `id` の組み合わせに置き換えます。（部員情報・部員管理・変更履歴の絞り込み欄は Issue #85 で共通部品 `components/filters/` に移し、ラベルを関連付け済み。）
 - **アイコンだけのボタンに名前が無い**: `size="icon"` のボタン 7 個のうち `aria-label` があるのは `components/mobile-sidebar.tsx:95` の 1 個だけです。承認・却下（`components/approval-actions.tsx:76,99`）は Tooltip だけで、アクセシブルネームがありません。他に `delete-group-year-button.tsx:53`、`transfer-form.tsx:145`、`transaction-form.tsx:324`、`new-fiscal-year-dialog.tsx:277`。FAB（`mobile-new-transaction-fab.tsx:17`）にも名前がありません。
 - **フォーカス表示の除去**: 出納帳のグループ選択 `SelectTrigger` に `focus:ring-0` が付いており、キーボード操作時にフォーカス位置が見えません（`components/ledger-view.tsx:330`）。
 - **タップ領域**: 承認・却下ボタンは `h-7 w-7`（28px）で、推奨の 44px に届きません（`components/approval-actions.tsx:78,101`）。

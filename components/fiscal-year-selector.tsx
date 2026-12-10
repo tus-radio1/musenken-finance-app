@@ -4,10 +4,12 @@
  * 会計年度セレクタ。
  *
  * 年度一覧は fiscal_years テーブルから取得し、選択値を URL クエリパラメータ (?year=YYYY)
- * として反映する。年度の定義は4月始まり（lib/date.ts のヘッダーコメント参照）。
+ * として反映する。ほかの絞り込み条件 (URL のクエリ) は残し、ページ番号だけ 1 ページ目へ戻す。
+ * 年度の定義は4月始まり（lib/date.ts のヘッダーコメント参照）。
  */
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { buildYearHref } from "@/lib/filter-params";
 import {
   Select,
   SelectContent,
@@ -28,6 +30,7 @@ export function FiscalYearSelector({
   basePath,
 }: FiscalYearSelectorProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
 
   if (!fiscalYears || fiscalYears.length === 0) {
     return (
@@ -40,7 +43,7 @@ export function FiscalYearSelector({
   }
 
   const handleYearChange = (year: string) => {
-    router.push(`${basePath}?year=${year}`);
+    router.push(buildYearHref(basePath, searchParams, year));
   };
 
   return (
