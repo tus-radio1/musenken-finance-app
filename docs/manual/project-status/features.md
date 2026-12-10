@@ -35,7 +35,7 @@ app/
     budget/             予算管理
     settings/           設定
     admin/              廃止済み（users/page.tsx は notFound）
-  actions.ts            取引系 Server Actions とファイルアップロード
+  actions.ts            取引系 Server Actions。領収書は receipt-upload-actions.ts で署名 URL を発行・確認
   login/                ログイン
 components/             画面部品（transaction/、subsidy/、ledger/、ui/）
 lib/                    認可（auth/、roles/）、スキーマ、集計ロジック、画像圧縮など
@@ -60,8 +60,8 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 支援金状態変更 RPC（#90・PR2） | `set_subsidy_status`、`app/(authenticated)/subsidies/manage/*`、`lib/subsidy-status.ts` | 完了 | dry-run・確認・理由・版数による競合検出・二重監査ログを実装。会計は現年度のみ、admin は過年度も理由付きで変更可能。PR2c は Data API からの直接状態更新・pending 以外での新規登録を拒否。linked 項目は同状態の no-op 以外は不可。取引は変更・削除しない。機能フラグ `subsidy_linked_ledger_enabled` は `false` のまま。購入・入金連携は PR5〜PR7 の対象 |
 | 支援金管理（申請・詳細編集・論理削除） | `app/(authenticated)/subsidies/manage/*` | 完了 | admin / 会計のみ（`subsidies/manage/actions.ts`）。会計は過年度を読み取り専用。算定額・実経費額の既存編集は継続（PR2 Q4） |
 | 出納帳（班別） | `app/(authenticated)/ledger/page.tsx`、`app/(authenticated)/ledger/actions.ts`、`components/ledger-view.tsx`、`components/ledger/*`、`lib/ledger.ts` | 完了 | 支援金を仮想行として統合。PR4（#90）から従来方式（仮想行）と紐づけ方式の両方に対応し、紐づけた取引には「支援金: 品名」のバッジを付ける（機能フラグはオフで、現在は従来方式だけ）。「未執行」の申請項目は実経費額が 0 より大きいときだけ班の支出として 1 行計上する（`lib/ledger-subsidy.ts`）。グループ閲覧制限はサーバー側で判定（`ledger/actions.ts:64-76`）。Realtime 購読あり（`components/ledger-view.tsx:212-227`） |
-| 部全体会計・財布別残高 | `supabase/migrations/20260612120000_add_club_wide_ledger.sql`、`components/ledger/club-ledger-summary.tsx`、`lib/auth/permissions.ts`（`canViewClubLedger`） | 一部 | 閲覧・既存の集計・財布フィルタは実装済み。残高の対象範囲・定義は Issue #67 で検討中（累積残高とは未確定）。財布マスタ（`financial_accounts`）の管理 UI は Issue #81 の対象 |
-| 取引財布の選択・訂正（#94） | `app/actions.ts`、`components/transaction-form.tsx`、`components/approval-actions.tsx`、`supabase/migrations/20261206140000_issue94_wallet_selection.sql` | 完了 | 会計・管理者が登録・編集・承認時に有効な財布を選択。申請者編集では既存値を保持し、無効財布は新規割当・承認に使えない。残高定義（#67）と財布マスタ UI（#81）は別 Issue |
+| 部全体会計・財布別残高 | `supabase/migrations/20260612120000_add_club_wide_ledger.sql`、`supabase/migrations/20261210120000_issue67_wallet_balances.sql`（RPC `get_wallet_balances`）、`components/ledger/club-ledger-summary.tsx`、`lib/ledger-data.ts`（`readWalletBalances`）、`lib/roles/permissions.ts`（`canViewClubLedger`） | 一部 | 閲覧・集計・財布フィルタは実装済み。財布別残高（#67）は全会計グループ・全年度の承認以降の取引（受付中・却下・削除済みを除き、資金移動は含む）を、選択年度の末日まで累計した額。停止中でも残高のある財布は「（停止中）」付きで表示し、合計残高に含める。期首残高は会計が部全体会計の収入「繰越」として登録する（専用機能なし。手順は `docs/manual/business-flows/flows.md` の「財布別残高」）。財布マスタ（`financial_accounts`）の管理 UI は Issue #81 の対象 |
+| 取引財布の選択・訂正（#94） | `app/actions.ts`、`components/transaction-form.tsx`、`components/approval-actions.tsx`、`supabase/migrations/20261206140000_issue94_wallet_selection.sql` | 完了 | 会計・管理者が登録・編集・承認時に有効な財布を選択。申請者編集では既存値を保持し、無効財布は新規割当・承認に使えない。#94 より前に「金庫」で記録した口座の取引は、残高（#67）を実残高と合わせるため会計・管理者が財布を訂正する。財布マスタ UI は Issue #81 |
 | 資金移動（金庫 ⇔ 銀行） | `components/transfer-form.tsx`、`components/ledger-view.tsx`、RPC `create_transfer` | 完了 | 2026-10-25：部全体出納帳に会計・admin のみ表示。両行を作成時に承認し、承認者・承認日時・登録履歴を一括保存。片側の編集・削除は不可 |
 | 部員情報 | `app/(authenticated)/members/page.tsx`、`components/members-table.tsx` | 完了 | |
 | 部員管理（追加・編集・退部・削除・PW リセット） | `app/(authenticated)/members/manage/*` | 完了 | 会計・部長・副部長・admin。追加時に「仮部員」ロールを自動付与（`members/manage/actions.ts:111`） |
@@ -153,9 +153,17 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 - 資金移動は `create_transfer` 内で両行を作成時に承認する（2026-10-25 対応）
 - `lib/rate-limit.ts:8-9`: インメモリ実装なので、複数インスタンス環境では Redis などが必要、という注記
 
-## 領収書アップロードの現状と D&D 追加時の改修ポイント
+## 領収書アップロード（現行フローと過去の改修記録）
 
-### 現在の処理の流れ
+### 現行フロー（2026-12-10）
+
+`useReceiptUpload()` が選択ファイルを準備・検証し、`createReceiptUploadUrlAction()` にサイズと MIME だけを渡します。サーバーは認証・Tier 7・レート制限を確認してサーバー生成パスの署名付きアップロード URL を発行し、ブラウザが `uploadToSignedUrl()` で Storage に直接送信します。送信後は `completeReceiptUploadAction()` が所有パスと Storage の実サイズ・MIME・拡張子を確認してから、フォームに相対パスを返します。ファイル本体は Server Action を通りません。
+
+共有上限は `lib/receipt-upload.ts` の 10 MiB（10,485,760 bytes）です。private な `receipts` バケットも同じ byte limit と MIME 許可リストを持ちます。設定は新しいマイグレーションとテストで照合します。添付パスの形式 `${userId}/${uuid}.${ext}` は従来どおりです。
+
+以下の調査は 2026-10-24 時点の画面・実装を記録した履歴です。現在の実装説明としては上記を参照してください。
+
+### 2026-10-24 時点の処理の流れ
 
 1. **ファイル選択**: 非表示の `<Input type="file" accept="image/*,.pdf">` を、ボタンの `onClick` から `document.getElementById(...).click()` で開く方式です。D&D、クリップボードからの貼り付け、複数ファイル選択はありません。
 2. **クライアント側の検証**: **ありません**。選んだファイルはそのまま state に入り、形式やサイズは送信時にサーバーで初めて検証されます。
@@ -170,7 +178,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 5. **保存先**: Supabase Storage の `receipts` バケット直下です。DB には相対パスだけを `transactions.receipt_url` / `subsidy_items.receipt_url` / `subsidy_items.evidence_url` として保存します。1 レコードに 1 ファイルです。
 6. **表示**: `${NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/receipts/<path>` という公開 URL を組み立てて表示します（`applications/page.tsx:53-72`、`subsidies/page.tsx:77-108`、`subsidies/manage/client-page.tsx:90`）。
 
-### ファイル入力がある場所（6 か所、4 ファイル）
+### 2026-10-24 時点のファイル入力箇所（6 か所、4 ファイル）
 
 | 用途 | ファイル | 行 | input の `id` | 送信処理 |
 | --- | --- | --- | --- | --- |
@@ -183,7 +191,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 
 共通部品になっているのは経費用の `ReceiptUpload` だけです。残りの 5 か所は、同じマークアップをそれぞれの画面に直接書いています。プレビュー（画像のサムネイル、PDF アイコン）があるのも `ReceiptUpload` だけです。
 
-### D&D を追加する場合に触る箇所
+### D&D 対応時の記録（2026-10-24）
 
 1. **共通部品を新設または拡張する**: `components/transaction/receipt-upload.tsx` を汎用化するか、`components/ui/file-dropzone.tsx` のような部品を新しく作ります。ラベル、説明文、既存ファイルの表示（「登録済み(変更可)」）、プレビューを props で受け取れるようにし、上の表の 6 か所をすべて置き換えます。置き換えないと、D&D が使える画面と使えない画面が混在します。
 2. **ドロップ処理**: `onDragEnter`、`onDragOver`（`preventDefault` が必須）、`onDragLeave`、`onDrop` で `e.dataTransfer.files[0]` を受け取ります。ドラッグ中はハイライトを表示します。ダイアログ内でドロップ領域を外したときにブラウザがファイルを開いて画面遷移しないよう、ダイアログ表示中は `window` の `dragover` / `drop` も抑止します。
@@ -193,7 +201,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 6. **アクセシビリティとモバイル**: ドロップ領域はキーボード（Enter / Space）で選択ダイアログを開けるようにし、`role="button"` と `aria-label` を付けます。スマートフォンには D&D がないため、タップでの選択（カメラ起動を含む）は今までどおり残します。
 7. **設定変更は不要**: CSP の `img-src` は `blob:` を許可済み（`next.config.ts` のヘッダー設定）なので、プレビュー表示のために設定を変える必要はありません。依存パッケージも、ネイティブの Drag and Drop API で足ります（`react-dropzone` の採用は任意です）。
 
-## 気になった問題点
+## 当時の問題点（2026-10-24 時点の調査記録）
 
 コードを読んで見つけた点です。実機での再現確認はしていません。
 

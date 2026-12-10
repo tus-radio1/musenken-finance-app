@@ -168,7 +168,7 @@ export async function compressImage(file: File): Promise<File> {
 
 /**
  * Compress (if image) and validate a receipt file before calling
- * uploadReceiptAction. Throws ReceiptFileError on any failure.
+ * signed receipt upload flow. Throws ReceiptFileError on any failure.
  */
 export async function prepareReceiptFile(file: File): Promise<File> {
   // Some browsers report an empty type for HEIC; let decoding decide then.

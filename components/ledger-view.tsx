@@ -39,6 +39,7 @@ import type {
   LedgerTransaction,
   LedgerInitialData,
   FinancialAccountInfo,
+  WalletBalance,
 } from "@/lib/ledger";
 
 import {
@@ -110,6 +111,11 @@ export default function LedgerView({
   const [carryoverAmount, setCarryoverAmount] = useState<number>(
     () => initialData?.carryoverAmount ?? 0,
   );
+  // Club-wide wallet balances from the get_wallet_balances RPC (Issue #67).
+  // null = the read failed; undefined = not loaded for this group.
+  const [walletBalances, setWalletBalances] = useState<
+    WalletBalance[] | null | undefined
+  >(() => initialData?.walletBalances);
   const [categoriesForSelected, setCategoriesForSelected] = useState<
     Array<{ id: string; name: string }>
   >(() => {
@@ -191,6 +197,7 @@ export default function LedgerView({
         setRows((res.data as LedgerTransaction[]) || []);
         setBudgetAmount(Number(res.budgetAmount) || 0);
         setCarryoverAmount(Number(res.carryoverAmount) || 0);
+        setWalletBalances(res.walletBalances);
       }
 
       const selected = teams.find((t) => t.id === selectedGroup);
@@ -248,10 +255,12 @@ export default function LedgerView({
   );
 
   // --- Club-wide summary (only when club group is selected) ---
+  // Wallet balances are not derived from these rows: they span every group
+  // and year, so they come from the server (walletBalances state).
   const clubSummary = useMemo(() => {
     if (!isClubWideGroup) return null;
-    return calculateClubLedgerSummary(rows, rows, financialAccounts);
-  }, [rows, isClubWideGroup, financialAccounts]);
+    return calculateClubLedgerSummary(rows);
+  }, [rows, isClubWideGroup]);
 
   // --- フィルタ + ソート ---
   const processedRows = useMemo(() => {
@@ -375,7 +384,7 @@ export default function LedgerView({
       {isClubWideGroup && clubSummary ? (
         <ClubLedgerSummary
           summary={clubSummary}
-          financialAccounts={financialAccounts}
+          walletBalances={walletBalances}
         />
       ) : (
         <LedgerSummary

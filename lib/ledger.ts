@@ -95,6 +95,11 @@ export type LedgerInitialData = {
   data: LedgerTransaction[];
   budgetAmount: number;
   carryoverAmount: number;
+  /**
+   * Club-wide wallet balances (Issue #67). Present only for the club group;
+   * `null` when the read failed, so the UI can say so instead of showing 0.
+   */
+  walletBalances?: WalletBalance[] | null;
 };
 
 export type SubsidyItemData = {
@@ -234,22 +239,22 @@ export type ClubLedgerSummary = {
   expense: number;
   balance: number;
   transferTotal: number;
-  walletBalances: Record<string, number>;
 };
 
 /**
- * Calculate the club-wide ledger summary.
+ * Calculate the club-wide ledger summary from the selected fiscal year's
+ * club-group rows.
  *
  * - income/expense: only approved, non-transfer rows in the current fiscal year
- * - walletBalances: cumulative across all years up to the selected fiscal year
- *   (caller must pass allRows including historical data for balance calculation)
  * - transferTotal: sum of absolute positive amounts of approved transfer rows
  *   in the current fiscal year
+ *
+ * Wallet balances are not derived here: they span every group and every year
+ * up to the selected one, so they come from the `get_wallet_balances` RPC
+ * (Issue #67; see `readWalletBalances` in lib/ledger-data.ts).
  */
 export function calculateClubLedgerSummary(
   currentYearRows: readonly AmountLike[],
-  allRowsForBalance: readonly AmountLike[],
-  financialAccounts: readonly FinancialAccountInfo[],
 ): ClubLedgerSummary {
   // Income/expense: exclude transfers, only approved rows
   const nonTransferApproved = currentYearRows.filter(
@@ -273,18 +278,36 @@ export function calculateClubLedgerSummary(
     )
     .reduce((sum, r) => sum + r.amount, 0);
 
-  // Wallet balances: cumulative across all rows (all years), approved only
-  const walletBalances: Record<string, number> = {};
-  for (const fa of financialAccounts) {
-    walletBalances[fa.id] = 0;
-  }
-  for (const r of allRowsForBalance) {
-    if (r.approval_status === "rejected" || r.approval_status === "pending") continue;
-    const faId = r.financial_account_id;
-    if (faId && faId in walletBalances) {
-      walletBalances[faId] += Number(r.amount) || 0;
-    }
-  }
+  return { income, expense, balance, transferTotal };
+}
 
-  return { income, expense, balance, transferTotal, walletBalances };
+/** One wallet's balance as returned by the `get_wallet_balances` RPC. */
+export type WalletBalance = {
+  id: string;
+  name: string;
+  is_active: boolean;
+  balance: number;
+};
+
+export type WalletBalanceDisplay = {
+  /** Wallet cards to render, in RPC (display_order) order. */
+  wallets: WalletBalance[];
+  /** 合計残高: the sum of every wallet's balance, inactive ones included. */
+  total: number;
+};
+
+/**
+ * Choose the wallet cards and the total for the club-wide summary.
+ *
+ * Active wallets are always shown. An inactive wallet is shown only while it
+ * still holds a nonzero balance, so money left in a retired wallet stays
+ * visible; a retired empty wallet is hidden (it adds 0 to the total anyway).
+ * The total always covers every wallet.
+ */
+export function selectWalletBalancesForDisplay(
+  balances: readonly WalletBalance[],
+): WalletBalanceDisplay {
+  const wallets = balances.filter((w) => w.is_active || w.balance !== 0);
+  const total = balances.reduce((sum, w) => sum + w.balance, 0);
+  return { wallets, total };
 }

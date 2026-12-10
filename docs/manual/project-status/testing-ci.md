@@ -28,7 +28,7 @@
 | ファイル | 対象 | 主な検証内容 |
 | --- | --- | --- |
 | `tests/lib/account.test.ts` | `lib/account.ts` | 学籍番号から入学年度・初期パスワード・メールを導出する処理、`createUserSchema` |
-| `tests/lib/club-ledger.test.ts` | `lib/ledger.ts`、`lib/auth/permissions.ts` | 部全体出納帳の集計（振替を除外、pending/rejected を除外、財布ごとの残高）と、`canViewClubLedger` などの権限判定関数 |
+| `tests/lib/club-ledger.test.ts` | `lib/ledger.ts`、`lib/auth/permissions.ts` | 部全体出納帳の集計（振替を除外、pending/rejected を除外）、財布別残高の表示選択（停止中の財布と合計残高）と、`canViewClubLedger` などの権限判定関数。財布別残高の計算自体は `supabase/tests/database/wallet_balances.test.sql`（pgTAP）で検証 |
 | `tests/lib/date.test.ts` | `lib/date.ts` | JST での日付変換、年度境界（3/31、年またぎ） |
 | `tests/lib/format.test.ts` | `lib/format.ts` | `formatCurrency` |
 | `tests/lib/ledger.test.ts` | `lib/ledger.ts` | 収入・支出の合計、予算残、補助金明細から行を合成する処理 |
@@ -37,8 +37,8 @@
 
 ### テストが無い領域
 
-- Server Action（`app/actions.ts`、`app/login/actions.ts`、`app/(authenticated)/*/actions.ts`）は、認可チェック、DB 書き込み、`revalidatePath` を含めてテストがありません。
-- 領収書アップロード（`app/actions.ts` の `uploadReceiptAction`。service-role クライアントで Storage の `receipts` バケットに upsert する処理）。
+- 領収書アップロード以外の Server Action（`app/actions.ts`、`app/login/actions.ts`、`app/(authenticated)/*/actions.ts`）は、認可チェック、DB 書き込み、`revalidatePath` を含むテストが不足しています。
+- 領収書アップロードは `tests/actions/receipt-upload-actions.test.ts` と `tests/lib/receipt-upload-controller.test.ts` で署名 URL 発行・完了確認・ブラウザ直接転送を検証し、`e2e/receipt-direct-upload.spec.ts` で 10 MiB PDF の添付を検証します。
 - 認証のリダイレクト（`proxy.ts`。未ログインなら `/login` へ、ログイン済みで `/login` に来たら `/` へ）。
 - `lib/rate-limit.ts`（ログインは IP ごとに 15 分で 5 回まで）、`lib/auth/context.ts`、`lib/roles/access.ts`、`lib/image.ts`、`lib/teams.ts`、`lib/profiles.ts`。
 - マイグレーション内の RLS ポリシー 35 件（`grep -c "CREATE POLICY\|create policy" supabase/migrations/*.sql` の合計）。
@@ -160,7 +160,7 @@ Environment にブランチ制限が無いため、`workflow_dispatch` を任意
 | 優先度 | シナリオ | 対象 |
 | --- | --- | --- |
 | P0 | 未ログインで `/` にアクセスすると `/login` へリダイレクトされる。正しい学籍番号とパスワードならホームへ、誤りならエラーメッセージ | `proxy.ts`、`app/login/page.tsx`、`app/login/actions.ts` |
-| P0 | 一般部員が `/applications` で経費申請（領収書画像つき）を送信すると、一覧に pending で表示される | `components/transaction-form.tsx`、`uploadReceiptAction`、`createTransaction`（`app/actions.ts`） |
+| P0 | 一般部員が `/applications` で領収書付き経費を登録し、添付と一覧への反映を確認する。10 MiB の PDF は [直接アップロード E2E](../../../e2e/receipt-direct-upload.spec.ts) で検証する | `components/transaction-form.tsx`、`app/receipt-upload-actions.ts`、`createTransaction`（`app/actions.ts`） |
 | P0 | 会計または管理者が申請を承認・却下すると（却下は理由つき）、ステータスが変わる。承認した取引は `/ledger` に反映される | `components/approval-actions.tsx`、`updateTransactionStatus` |
 | P0 | 権限の境界: 一般部員には承認ボタンが表示されない。一般部員は部員管理（`/members/manage`）や部全体出納帳の作成・財布管理（`canCreateClubTransaction` / `canManageFinancialAccounts` が false の操作）ができない。部員 B から部員 A の申請がどこまで見えるかは、期待する仕様を先に確定してから検証する（この監査では未確認） | `lib/auth/permissions.ts`、RLS |
 | P1 | 補助金の申請（`/subsidies`、`createSubsidyItem`）と管理側でのステータス更新（`/subsidies/manage`、`updateSubsidyStatus`） | `app/(authenticated)/subsidies/**` |

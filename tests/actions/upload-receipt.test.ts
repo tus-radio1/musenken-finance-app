@@ -143,28 +143,12 @@ vi.mock("@/lib/system-config", () => ({
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
 
-const { uploadReceiptAction, updateTransaction, createTransaction, discardReceiptUpload } =
+const { updateTransaction, createTransaction, discardReceiptUpload } =
   await import("@/app/actions");
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-const UUID_PATTERN =
-  "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-
-function makeFile(type: string, size = 1024, name = "photo.webp"): File {
-  return new File([new Uint8Array(size)], name, { type });
-}
-
-function makeUploadForm(file: File, extra: Record<string, string> = {}) {
-  const formData = new FormData();
-  formData.append("file", file);
-  for (const [key, value] of Object.entries(extra)) {
-    formData.append(key, value);
-  }
-  return formData;
-}
 
 const OLD_PATH = `${USER_ID}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.webp`;
 const NEW_PATH = `${USER_ID}/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.webp`;
@@ -232,89 +216,6 @@ beforeEach(() => {
   state.user = createFakeClient(defaultUserHandler());
   state.access = { isAdmin: false, hasAccountingRole: false, roles: [] };
   vi.spyOn(console, "error").mockImplementation(() => {});
-});
-
-// ---------------------------------------------------------------------------
-// uploadReceiptAction
-// ---------------------------------------------------------------------------
-
-describe("uploadReceiptAction", () => {
-  it("ignores a client-chosen fileName and stores under a server-generated per-user path", async () => {
-    const formData = makeUploadForm(makeFile("image/webp"), {
-      fileName: "victim-receipt.webp",
-    });
-
-    const result = await uploadReceiptAction(formData);
-
-    expect(result).toMatchObject({ success: true });
-    const uploadedPath = state.admin.storageUpload.mock.calls[0]?.[0];
-    expect(uploadedPath).not.toBe("victim-receipt.webp");
-    expect(uploadedPath).toMatch(new RegExp(`^${USER_ID}/${UUID_PATTERN}\\.webp$`));
-    expect(result).toMatchObject({ filePath: uploadedPath });
-  });
-
-  it("never overwrites an existing object (upsert disabled)", async () => {
-    await uploadReceiptAction(
-      makeUploadForm(makeFile("image/webp"), { fileName: "x.webp" }),
-    );
-
-    const options = state.admin.storageUpload.mock.calls[0]?.[2] as
-      | { upsert?: boolean; contentType?: string }
-      | undefined;
-    expect(options?.upsert).not.toBe(true);
-    expect(options?.contentType).toBe("image/webp");
-  });
-
-  it("never deletes a client-supplied existingPath", async () => {
-    const formData = makeUploadForm(makeFile("image/webp"), {
-      fileName: "mine.webp",
-      existingPath: "someone-else/receipt.webp",
-    });
-
-    await uploadReceiptAction(formData);
-
-    expect(state.admin.storageRemove).not.toHaveBeenCalled();
-  });
-
-  it("derives the extension from the validated MIME type, not the file name", async () => {
-    const formData = makeUploadForm(
-      makeFile("application/pdf", 2048, "evil.html"),
-    );
-
-    const result = await uploadReceiptAction(formData);
-
-    expect(result).toMatchObject({ success: true });
-    expect(state.admin.storageUpload.mock.calls[0]?.[0]).toMatch(/\.pdf$/);
-  });
-
-  it("rejects a disallowed MIME type without uploading", async () => {
-    const result = await uploadReceiptAction(
-      makeUploadForm(makeFile("text/html")),
-    );
-
-    expect(result).toHaveProperty("error");
-    expect(state.admin.storageUpload).not.toHaveBeenCalled();
-  });
-
-  it("rejects a file above the 10MB limit and accepts one at the limit", async () => {
-    const tooLarge = await uploadReceiptAction(
-      makeUploadForm(makeFile("application/pdf", 10 * 1024 * 1024 + 1)),
-    );
-    const atLimit = await uploadReceiptAction(
-      makeUploadForm(makeFile("application/pdf", 10 * 1024 * 1024)),
-    );
-
-    expect(tooLarge).toHaveProperty("error");
-    expect(atLimit).toMatchObject({ success: true });
-    expect(state.admin.storageUpload).toHaveBeenCalledTimes(1);
-  });
-
-  it("rejects a request without a file", async () => {
-    const result = await uploadReceiptAction(new FormData());
-
-    expect(result).toHaveProperty("error");
-    expect(state.admin.storageUpload).not.toHaveBeenCalled();
-  });
 });
 
 // ---------------------------------------------------------------------------

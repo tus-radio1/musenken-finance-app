@@ -23,11 +23,9 @@ import { grantErrorMessage } from "@/lib/subsidy-grant";
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { createAdminClient } from "@/utils/supabase/server";
 import { z } from "zod";
 import { formSchema } from "@/lib/schema";
 import type { TablesInsert, TablesUpdate } from "@/lib/database.types";
-import { uploadRateLimiter } from "@/lib/rate-limit";
 import { formatDateForDatabase } from "@/lib/date";
 import {
   ACCOUNTING_USER_ID_FALLBACK,
@@ -61,12 +59,7 @@ import {
   approvalFieldsForStatusChange,
   type ApprovalFields,
 } from "@/lib/transaction-approval";
-import {
-  RECEIPT_MIME_EXTENSIONS,
-  isAllowedReceiptMimeType,
-  isReceiptPathOwnedBy,
-  validateReceiptFile,
-} from "@/lib/receipt-upload";
+import { isReceiptPathOwnedBy } from "@/lib/receipt-upload";
 import { removeReplacedReceipt, removeUnreferencedReceipt } from "@/lib/receipt-storage";
 
 const RECEIPT_PATH_ERROR = "領収書URLの形式が不正です";
@@ -220,53 +213,6 @@ export async function signOut() {
   redirect("/login");
 }
 
-export async function uploadReceiptAction(formData: FormData) {
-  const authResult = await resolveAuthWithRoles();
-  if (!authResult.ok) return { error: authResult.error };
-  if (isTier7(authResult.access)) return { error: "申請の作成権限がありません" };
-  const auth = authResult.context;
-
-  // Rate limiting: 10 uploads per hour per user
-  const rateLimitResult = await uploadRateLimiter.check(auth.userId);
-  if (!rateLimitResult.success) {
-    const retryMinutes = Math.ceil(
-      (rateLimitResult.resetAt - Date.now()) / 1000 / 60,
-    );
-    return {
-      error: `アップロード回数の上限に達しました。${retryMinutes}分後に再試行してください。`,
-    };
-  }
-
-  // Only the file is read. The object name is generated here and nothing is
-  // ever deleted or overwritten: replaced files are removed by the record
-  // update actions after the new path has been persisted.
-  const file = formData.get("file");
-  if (!(file instanceof File)) {
-    return { error: "ファイルは必須です" };
-  }
-
-  const validationError = validateReceiptFile(file);
-  if (validationError || !isAllowedReceiptMimeType(file.type)) {
-    return { error: validationError ?? "ファイル形式が不正です" };
-  }
-
-  const extension = RECEIPT_MIME_EXTENSIONS[file.type];
-  const filePath = `${auth.userId}/${crypto.randomUUID()}.${extension}`;
-
-  // createAdminClient is required here to bypass storage RLS for receipt uploads
-  const supabaseAdmin = createAdminClient();
-  const { error } = await supabaseAdmin.storage
-    .from("receipts")
-    .upload(filePath, file, { upsert: false, contentType: file.type });
-
-  if (error) {
-    console.error("[uploadReceiptAction] Storage upload error:", error);
-    return { error: "アップロードに失敗しました" };
-  }
-
-  return { success: true, filePath };
-}
-
 /** Cancel only the authenticated caller's unreferenced upload. */
 export async function discardReceiptUpload(path: string) {
   const auth = await resolveAuthWithRoles();
@@ -324,7 +270,7 @@ async function persistTransaction(
   if (isTier7(authResult.access)) return { error: "申請の作成・変更権限がありません" };
   const auth = authResult.context;
 
-  // A new receipt must be an object the caller uploaded via uploadReceiptAction.
+  // A new receipt must be an object uploaded through the receipt upload flow.
   if (receiptPath != null && !isReceiptPathOwnedBy(receiptPath, auth.userId)) {
     return { error: RECEIPT_PATH_ERROR };
   }

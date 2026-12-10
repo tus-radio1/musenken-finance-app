@@ -282,3 +282,90 @@ describe("subsidy links in the shared ledger reader (Issue #90 PR4)", () => {
     expect(result.data?.some((row) => "subsidy_link" in row)).toBe(false);
   });
 });
+
+describe("club-wide wallet balances in the shared ledger reader (Issue #67)", () => {
+  const accountingAccess = buildRoleAccess([{ name: "会計", type: "accounting", accountingGroupId: null }]);
+  const clubGroup = { data: { id: "group", type: "club" } };
+  const balances = [
+    { id: "cash", name: "金庫", is_active: true, balance: 12000 },
+    { id: "old", name: "旧口座", is_active: false, balance: 500 },
+  ];
+
+  it("reads balances through get_wallet_balances with the selected fiscal year for the club group", async () => {
+    const { client, calls } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return clubGroup;
+      if (call.table === "get_wallet_balances") return { data: balances };
+      return { data: [] };
+    });
+
+    const result = await readLedgerTransactions(
+      { supabase: client } as unknown as AuthContext, accountingAccess, params, lookups,
+    );
+
+    expect(result).not.toHaveProperty("error");
+    expect(result.walletBalances).toEqual(balances);
+    const rpcCalls = calls.filter((call) => call.op === "rpc");
+    expect(rpcCalls).toEqual([
+      { table: "get_wallet_balances", op: "rpc", payload: { p_fiscal_year_id: 2026 }, filters: [] },
+    ]);
+  });
+
+  it("omits the cut-off argument when no fiscal year is selected", async () => {
+    const { client, calls } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return clubGroup;
+      if (call.table === "get_wallet_balances") return { data: balances };
+      return { data: [] };
+    });
+
+    await readLedgerTransactions(
+      { supabase: client } as unknown as AuthContext, accountingAccess, { accountingGroupId: "group" }, lookups,
+    );
+
+    expect(calls.find((call) => call.op === "rpc")?.payload).toEqual({});
+  });
+
+  it("returns null balances instead of zeros when the RPC fails, without failing the ledger", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { client } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return clubGroup;
+      if (call.table === "get_wallet_balances") return { error: { code: "42501", message: "denied" } };
+      return { data: [] };
+    });
+
+    const result = await readLedgerTransactions(
+      { supabase: client } as unknown as AuthContext, accountingAccess, params, lookups,
+    );
+
+    expect(result).not.toHaveProperty("error");
+    expect(result.walletBalances).toBeNull();
+    consoleError.mockRestore();
+  });
+
+  it("does not read balances for a non-club group", async () => {
+    const { client, calls } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return { data: { id: "group", type: "general" } };
+      return { data: [] };
+    });
+
+    const result = await readLedgerTransactions(
+      { supabase: client } as unknown as AuthContext, accountingAccess, params, lookups,
+    );
+
+    expect(result.walletBalances).toBeUndefined();
+    expect(calls.some((call) => call.op === "rpc")).toBe(false);
+  });
+
+  it("denies the club group to a non-viewer before any balance read", async () => {
+    const { client, calls } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return clubGroup;
+      return { data: [] };
+    });
+
+    const result = await readLedgerTransactions(
+      { supabase: client } as unknown as AuthContext, access, params, lookups,
+    );
+
+    expect(result).toEqual({ error: "アクセス権限がありません" });
+    expect(calls.some((call) => call.op === "rpc")).toBe(false);
+  });
+});
