@@ -8,6 +8,8 @@ import { useCallback, useState } from "react";
 import { formatCurrency } from "@/lib/format";
 import { formatStoredDate } from "@/lib/date";
 import { TransactionRowActions } from "@/components/transaction-row-actions";
+import { TransferRowActions } from "./transfer-row-actions";
+import { NO_TRANSFER_PAIRS, type TransferPair } from "@/lib/transfer-pairs";
 import { StatusBadge } from "@/components/status-badge";
 import { RejectedReasonDisplay } from "@/components/rejected-reason-display";
 import { EmptyState } from "@/components/feedback/empty-state";
@@ -30,6 +32,7 @@ import type { LedgerTransaction } from "./types";
 import type { RoleAccessContext } from "@/lib/roles/types";
 import {
   getTransactionRowPermissions,
+  getTransferRowPermissions,
   isAdminOrAccounting,
   canSelectTransactionWallet,
 } from "@/lib/roles/permissions";
@@ -49,6 +52,8 @@ type Props = {
   showExtendedColumns?: boolean;
   walletSelectionAccounts: Array<{ id: string; name: string; is_active: boolean | null }>;
   walletSelectionError: boolean;
+  /** Both legs of every complete transfer, keyed by transfer_id. */
+  transferPairs?: ReadonlyMap<string, TransferPair>;
 };
 
 export function LedgerMobileCards({
@@ -64,6 +69,7 @@ export function LedgerMobileCards({
   showExtendedColumns = false,
   walletSelectionAccounts,
   walletSelectionError,
+  transferPairs = NO_TRANSFER_PAIRS,
 }: Props) {
   const [openCards, setOpenCards] = useState<Set<string>>(new Set());
 
@@ -93,6 +99,14 @@ export function LedgerMobileCards({
               isCurrentFiscalYear,
               isReadOnly,
             });
+          const transferPair =
+            r.transaction_kind === "transfer" && r.transfer_id
+              ? transferPairs.get(r.transfer_id)
+              : undefined;
+          const transferPermissions = getTransferRowPermissions(access, {
+            isCurrentFiscalYear,
+            isReadOnly,
+          });
 
           return (
             <Collapsible
@@ -134,6 +148,11 @@ export function LedgerMobileCards({
                       <StatusBadge
                         status={r.subsidy_status || r.approval_status || "pending"}
                         domain="subsidy"
+                      />
+                    ) : r.transaction_kind === "transfer" ? (
+                      <StatusBadge
+                        status={r.approval_status || "approved"}
+                        transactionKind={r.transaction_kind}
                       />
                     ) : (
                       <ApprovalActions
@@ -250,6 +269,14 @@ export function LedgerMobileCards({
                           領収書
                         </a>
                       </Button>
+                    )}
+                    {transferPair && (
+                      <TransferRowActions
+                        pair={transferPair}
+                        canEdit={transferPermissions.canEdit}
+                        canDelete={transferPermissions.canDelete}
+                        walletAccounts={walletSelectionAccounts}
+                      />
                     )}
                     {!r.is_subsidy && (
                       <TransactionRowActions

@@ -372,6 +372,25 @@ export function getTransactionRowPermissions(
   };
 }
 
+export type TransferRowPermissions = { canEdit: boolean; canDelete: boolean };
+
+/**
+ * A transfer (資金移動) is edited or deleted as one unit through the
+ * update_transfer / delete_transfer RPCs, never leg by leg. Admins may act on
+ * any fiscal year; accounting only on the current one. SQL rechecks both.
+ */
+export function getTransferRowPermissions(
+  access: RoleAccessContext,
+  context: { isCurrentFiscalYear: boolean; isReadOnly: boolean },
+): TransferRowPermissions {
+  const denied = { canEdit: false, canDelete: false };
+  if (!isAdminOrAccounting(access) || context.isReadOnly) return denied;
+  if (isAdmin(access) || context.isCurrentFiscalYear) {
+    return { canEdit: true, canDelete: true };
+  }
+  return denied;
+}
+
 /** Linked decisions never permit administrative self-approval. SQL rechecks FY/state. */
 export function canDecideLinkedPurchase(access: RoleAccessContext, tx: TransactionRef, actorId: string): boolean {
   return isAdminOrAccounting(access) && tx.created_by !== actorId &&

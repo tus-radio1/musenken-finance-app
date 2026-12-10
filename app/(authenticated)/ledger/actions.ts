@@ -12,15 +12,48 @@
 import {
   fetchLedgerTransactionsSchema,
   createTransferSchema,
+  updateTransferSchema,
+  deleteTransferSchema,
   validateInput,
 } from "@/lib/validations";
 import { resolveAuthWithRoles } from "@/lib/auth/context";
 import { revalidatePath } from "next/cache";
-import { canCreateClubTransaction, isTier7 } from "@/lib/roles/permissions";
+import {
+  canCreateClubTransaction,
+  isAdminOrAccounting,
+  isTier7,
+} from "@/lib/roles/permissions";
 import { readLedgerTransactions } from "@/lib/ledger-data";
 
-// Raised by create_transfer when no fiscal year covers the date (Issue #66).
+// Raised by the transfer RPCs when no fiscal year covers the date (Issue #66).
 const TRANSFER_NO_FISCAL_YEAR_MESSAGE = "No fiscal year covers the transfer date";
+// Stable messages of the transfer RPCs (Issue #71).
+const TRANSFER_PAST_YEAR_MESSAGE = "transfer_past_fiscal_year";
+const TRANSFER_INACTIVE_WALLET_MESSAGE = "Transfer wallet must be active";
+const TRANSFER_CONFLICT_MESSAGES = ["transfer_conflict", "transfer_inconsistent"];
+const TRANSFER_NOT_FOUND_CODE = "P0002";
+
+const TRANSFER_ERROR_NO_FISCAL_YEAR = "取引日に対応する会計年度がありません";
+const TRANSFER_ERROR_PAST_YEAR = "過年度の資金移動を変更できるのは管理者のみです";
+const TRANSFER_ERROR_INACTIVE_WALLET = "有効な財布を選択してください";
+const TRANSFER_ERROR_CONFLICT = "他の操作で更新されています。再読み込みしてください";
+const TRANSFER_ERROR_NOT_FOUND = "対象のデータが見つかりません";
+
+type TransferRpcError = { message: string; code?: string };
+type TransferActionError = { error: string; errorKey?: "transfer_conflict" };
+
+/** Maps a transfer RPC failure to a Japanese message, or null when unknown. */
+function mapTransferRpcError(error: TransferRpcError): TransferActionError | null {
+  if (error.message === TRANSFER_NO_FISCAL_YEAR_MESSAGE) return { error: TRANSFER_ERROR_NO_FISCAL_YEAR };
+  if (error.message === TRANSFER_PAST_YEAR_MESSAGE) return { error: TRANSFER_ERROR_PAST_YEAR };
+  if (error.message === TRANSFER_INACTIVE_WALLET_MESSAGE) return { error: TRANSFER_ERROR_INACTIVE_WALLET };
+  // The caller's copy of the transfer is stale: the form closes and reloads.
+  if (TRANSFER_CONFLICT_MESSAGES.includes(error.message)) {
+    return { error: TRANSFER_ERROR_CONFLICT, errorKey: "transfer_conflict" };
+  }
+  if (error.code === TRANSFER_NOT_FOUND_CODE) return { error: TRANSFER_ERROR_NOT_FOUND };
+  return null;
+}
 
 export async function fetchLedgerTransactions(params: {
   accountingGroupId: string;
@@ -109,13 +142,110 @@ export async function createTransfer(params: {
   );
 
   if (rpcError) {
-    console.error("[createTransfer] RPC error:", rpcError);
-    if (rpcError.message === TRANSFER_NO_FISCAL_YEAR_MESSAGE) {
-      return { error: "取引日に対応する会計年度がありません" };
-    }
-    return { error: "資金移動の作成に失敗しました" };
+    console.error("[createTransfer] RPC error:", {
+      code: rpcError.code,
+      message: rpcError.message,
+    });
+    return mapTransferRpcError(rpcError) ?? { error: "資金移動の作成に失敗しました" };
   }
 
   revalidatePath("/ledger");
   return { success: true, transferId };
+}
+
+/**
+ * Edit both legs of a transfer (資金移動) as one unit via update_transfer.
+ * The expected versions of both legs guard against concurrent changes.
+ * Accounting may edit current-fiscal-year transfers, admins any year; the RPC
+ * enforces this again.
+ */
+export async function updateTransfer(params: {
+  transferId: string;
+  expectedFromVersion: number;
+  expectedToVersion: number;
+  date: string;
+  amount: number;
+  fromAccountId: string;
+  toAccountId: string;
+  description: string;
+  remarks?: string | null;
+}) {
+  const validation = validateInput(updateTransferSchema, params);
+  if (!validation.success) {
+    return { error: validation.error };
+  }
+
+  const authResult = await resolveAuthWithRoles();
+  if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "資金移動の編集権限がありません" };
+  const auth = authResult.context;
+
+  if (!isAdminOrAccounting(authResult.access)) {
+    return { error: "資金移動の編集には会計担当または管理者権限が必要です" };
+  }
+
+  const { error: rpcError } = await auth.supabase.rpc("update_transfer", {
+    p_transfer_id: params.transferId,
+    p_expected_from_version: params.expectedFromVersion,
+    p_expected_to_version: params.expectedToVersion,
+    p_date: params.date,
+    p_amount: params.amount,
+    p_from_account_id: params.fromAccountId,
+    p_to_account_id: params.toAccountId,
+    p_description: params.description,
+    // Omitted optional RPC arguments fall back to the SQL default (NULL).
+    p_remarks: params.remarks ?? undefined,
+  });
+
+  if (rpcError) {
+    console.error("[updateTransfer] RPC error:", {
+      code: rpcError.code,
+      message: rpcError.message,
+    });
+    return mapTransferRpcError(rpcError) ?? { error: "資金移動の更新に失敗しました" };
+  }
+
+  revalidatePath("/ledger");
+  return { success: true as const };
+}
+
+/**
+ * Delete both legs of a transfer (資金移動) as one unit via delete_transfer.
+ * The row audit trigger keeps a full snapshot of each deleted leg.
+ */
+export async function deleteTransfer(params: {
+  transferId: string;
+  expectedFromVersion: number;
+  expectedToVersion: number;
+}) {
+  const validation = validateInput(deleteTransferSchema, params);
+  if (!validation.success) {
+    return { error: validation.error };
+  }
+
+  const authResult = await resolveAuthWithRoles();
+  if (!authResult.ok) return { error: authResult.error };
+  if (isTier7(authResult.access)) return { error: "資金移動の削除権限がありません" };
+  const auth = authResult.context;
+
+  if (!isAdminOrAccounting(authResult.access)) {
+    return { error: "資金移動の削除には会計担当または管理者権限が必要です" };
+  }
+
+  const { error: rpcError } = await auth.supabase.rpc("delete_transfer", {
+    p_transfer_id: params.transferId,
+    p_expected_from_version: params.expectedFromVersion,
+    p_expected_to_version: params.expectedToVersion,
+  });
+
+  if (rpcError) {
+    console.error("[deleteTransfer] RPC error:", {
+      code: rpcError.code,
+      message: rpcError.message,
+    });
+    return mapTransferRpcError(rpcError) ?? { error: "資金移動の削除に失敗しました" };
+  }
+
+  revalidatePath("/ledger");
+  return { success: true as const };
 }

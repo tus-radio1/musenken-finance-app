@@ -1,6 +1,72 @@
 import { describe, it, expect } from "vitest";
-import { createTransferSchema } from "@/lib/validations";
+import {
+  createTransferSchema,
+  deleteTransferSchema,
+  updateTransferSchema,
+} from "@/lib/validations";
 import { transferFormSchema } from "@/lib/schema";
+
+// ---------------------------------------------------------------------------
+// Server-side updateTransferSchema / deleteTransferSchema (Issue #71)
+// ---------------------------------------------------------------------------
+
+describe("updateTransferSchema", () => {
+  const validInput = {
+    transferId: "550e8400-e29b-41d4-a716-446655440010",
+    expectedFromVersion: 2,
+    expectedToVersion: 3,
+    date: "2026-06-12",
+    amount: 10000,
+    fromAccountId: "550e8400-e29b-41d4-a716-446655440000",
+    toAccountId: "550e8400-e29b-41d4-a716-446655440001",
+    description: "銀行口座から金庫へ移動",
+  };
+
+  it("accepts valid input with optional remarks", () => {
+    expect(updateTransferSchema.safeParse(validInput).success).toBe(true);
+    expect(updateTransferSchema.safeParse({ ...validInput, remarks: null }).success).toBe(true);
+    expect(updateTransferSchema.safeParse({ ...validInput, remarks: "メモ" }).success).toBe(true);
+  });
+
+  it.each([
+    ["zero amount", { amount: 0 }],
+    ["negative amount", { amount: -1 }],
+    ["fractional amount", { amount: 1.5 }],
+    ["same wallets", { toAccountId: "550e8400-e29b-41d4-a716-446655440000" }],
+    ["blank description", { description: "   " }],
+    ["empty date", { date: "" }],
+    ["bad transfer id", { transferId: "nope" }],
+    ["zero from version", { expectedFromVersion: 0 }],
+    ["fractional to version", { expectedToVersion: 1.5 }],
+  ])("rejects %s", (_label, override) => {
+    expect(updateTransferSchema.safeParse({ ...validInput, ...override }).success).toBe(false);
+  });
+
+  it("requires both versions", () => {
+    const withoutFrom = { ...validInput, expectedFromVersion: undefined };
+    const withoutTo = { ...validInput, expectedToVersion: undefined };
+    expect(updateTransferSchema.safeParse(withoutFrom).success).toBe(false);
+    expect(updateTransferSchema.safeParse(withoutTo).success).toBe(false);
+  });
+});
+
+describe("deleteTransferSchema", () => {
+  const validInput = {
+    transferId: "550e8400-e29b-41d4-a716-446655440010",
+    expectedFromVersion: 1,
+    expectedToVersion: 1,
+  };
+
+  it("accepts a transfer id with both versions", () => {
+    expect(deleteTransferSchema.safeParse(validInput).success).toBe(true);
+  });
+
+  it("rejects a bad id and missing or invalid versions", () => {
+    expect(deleteTransferSchema.safeParse({ ...validInput, transferId: "nope" }).success).toBe(false);
+    expect(deleteTransferSchema.safeParse({ ...validInput, expectedFromVersion: 0 }).success).toBe(false);
+    expect(deleteTransferSchema.safeParse({ transferId: validInput.transferId }).success).toBe(false);
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Server-side createTransferSchema

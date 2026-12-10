@@ -7,20 +7,30 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { getStatusDisplay, type StatusDomain } from "@/lib/status-display";
+import {
+  getStatusDisplay,
+  getTransactionStatusDisplay,
+  type StatusDomain,
+} from "@/lib/status-display";
 
 type StatusBadgeProps = {
   status: string;
   domain?: StatusDomain;
+  /** A transfer row shows 「処理済」 instead of its stored status. */
+  transactionKind?: string | null;
   className?: string;
 };
 
 export function StatusBadge({
   status,
   domain = "transaction",
+  transactionKind,
   className,
 }: StatusBadgeProps): ReactElement {
-  const display = getStatusDisplay(domain, status);
+  const display =
+    domain === "transaction"
+      ? getTransactionStatusDisplay(status, transactionKind)
+      : getStatusDisplay(domain, status);
 
   return (
     <TooltipProvider delayDuration={200}>

@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * Transfer form dialog for creating fund transfers between financial accounts.
- * Creates two transaction rows atomically via the create_transfer RPC.
+ * Transfer form dialog for creating and editing fund transfers between
+ * financial accounts. Create inserts two transaction rows atomically via the
+ * create_transfer RPC; edit updates both legs via update_transfer.
  */
 
 import { useState } from "react";
@@ -50,18 +51,40 @@ import {
 } from "@/components/ui/dialog";
 
 import { transferFormSchema } from "@/lib/schema";
-import { parseDateInputValue } from "@/lib/date";
+import { parseDateInputValue, parseDateOnly } from "@/lib/date";
 import { formatDateForDatabase } from "@/lib/date";
-import { createTransfer } from "@/app/(authenticated)/ledger/actions";
+import {
+  createTransfer,
+  updateTransfer,
+} from "@/app/(authenticated)/ledger/actions";
 
 type FinancialAccount = {
   id: string;
   name: string;
 };
 
+/** Values of an existing transfer, with the versions both legs had when read. */
+export type TransferFormInitialData = {
+  transferId: string;
+  expectedFromVersion: number;
+  expectedToVersion: number;
+  date: string;
+  amount: number;
+  fromAccountId: string;
+  toAccountId: string;
+  description: string;
+  remarks: string | null;
+};
+
 type Props = {
   financialAccounts: FinancialAccount[];
   triggerButton?: React.ReactNode;
+  mode?: "create" | "edit";
+  /** Required in edit mode. */
+  initialData?: TransferFormInitialData;
+  /** Controlled open state (edit mode is opened from a row menu). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 };
 
 type TransferFormInputValues = z.input<typeof transferFormSchema>;
@@ -69,43 +92,74 @@ type TransferFormOutputValues = z.output<typeof transferFormSchema>;
 
 function TransferFormInner({
   financialAccounts,
+  initialData: initialDataProp,
   onClose,
 }: {
   financialAccounts: FinancialAccount[];
+  initialData?: TransferFormInitialData;
   onClose: () => void;
 }) {
   const router = useRouter();
+  // The versions the user saw when opening the form stay fixed, so a stale
+  // edit is rejected instead of silently overwriting a newer change.
+  const [initialData] = useState(initialDataProp);
+  const isEdit = !!initialData;
 
   const form = useForm<TransferFormInputValues, unknown, TransferFormOutputValues>({
     resolver: zodResolver(transferFormSchema),
-    defaultValues: {
-      date: new Date(),
-      amount: 0,
-      from_account_id: "",
-      to_account_id: "",
-      description: "",
-      remarks: "",
-    },
+    defaultValues: initialData
+      ? {
+          date: parseDateOnly(initialData.date),
+          amount: initialData.amount,
+          from_account_id: initialData.fromAccountId,
+          to_account_id: initialData.toAccountId,
+          description: initialData.description,
+          remarks: initialData.remarks ?? "",
+        }
+      : {
+          date: new Date(),
+          amount: 0,
+          from_account_id: "",
+          to_account_id: "",
+          description: "",
+          remarks: "",
+        },
   });
 
   async function onSubmit(values: TransferFormOutputValues) {
     try {
-      const result = await createTransfer({
+      const common = {
         date: formatDateForDatabase(values.date),
         amount: values.amount,
         fromAccountId: values.from_account_id,
         toAccountId: values.to_account_id,
         description: values.description,
-        receiptUrl: values.receipt_url ?? null,
         remarks: values.remarks ?? null,
-      });
+      };
+      const result = initialData
+        ? await updateTransfer({
+            ...common,
+            transferId: initialData.transferId,
+            expectedFromVersion: initialData.expectedFromVersion,
+            expectedToVersion: initialData.expectedToVersion,
+          })
+        : await createTransfer({
+            ...common,
+            receiptUrl: values.receipt_url ?? null,
+          });
 
       if ("error" in result) {
         toast.error(result.error);
+        if ("errorKey" in result && result.errorKey === "transfer_conflict") {
+          // Another change won: reload and let the user reopen the form.
+          onClose();
+          window.dispatchEvent(new Event("ledger-refresh"));
+          router.refresh();
+        }
         return;
       }
 
-      toast.success("資金移動を登録しました");
+      toast.success(isEdit ? "資金移動を更新しました" : "資金移動を登録しました");
       form.reset();
       onClose();
       window.dispatchEvent(new Event("ledger-refresh"));
@@ -301,7 +355,7 @@ function TransferFormInner({
             {form.formState.isSubmitting && (
               <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
             )}
-            資金移動を登録
+            {isEdit ? "資金移動を更新" : "資金移動を登録"}
           </Button>
         </DialogFooter>
       </form>
@@ -312,37 +366,49 @@ function TransferFormInner({
 export function TransferForm({
   financialAccounts,
   triggerButton,
+  mode = "create",
+  initialData,
+  open: openProp,
+  onOpenChange,
 }: Props) {
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
   const [formKey, setFormKey] = useState(0);
+  const isEdit = mode === "edit";
+  const open = openProp ?? openState;
 
   const handleOpenChange = (next: boolean) => {
     if (next) {
       setFormKey((k) => k + 1);
     }
-    setOpen(next);
+    setOpenState(next);
+    onOpenChange?.(next);
   };
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogTrigger asChild>
-        {triggerButton || (
-          <Button variant="outline">資金移動</Button>
-        )}
-      </DialogTrigger>
+      {!isEdit && (
+        <DialogTrigger asChild>
+          {triggerButton || (
+            <Button variant="outline">資金移動</Button>
+          )}
+        </DialogTrigger>
+      )}
       <DialogContent className={`${DIALOG_WIDTH_CLASS.form} max-h-[90vh] overflow-y-auto`}>
         <DialogHeader>
-          <DialogTitle>資金移動の登録</DialogTitle>
+          <DialogTitle>{isEdit ? "資金移動の編集" : "資金移動の登録"}</DialogTitle>
           <DialogDescription>
-            金庫と銀行口座間の資金移動を記録します。登録時に承認されます。
+            {isEdit
+              ? "移動元・移動先の2件をまとめて更新します。申請者・承認者・承認状況は変わりません。"
+              : "金庫と銀行口座間の資金移動を記録します。登録時に承認されます。"}
           </DialogDescription>
         </DialogHeader>
 
-        {open && (
+        {open && (!isEdit || initialData) && (
           <TransferFormInner
             key={formKey}
             financialAccounts={financialAccounts}
-            onClose={() => setOpen(false)}
+            initialData={isEdit ? initialData : undefined}
+            onClose={() => handleOpenChange(false)}
           />
         )}
       </DialogContent>

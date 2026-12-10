@@ -457,6 +457,52 @@ describe("audit log and transfer permissions", () => {
     expect(permissions.canCreateClubTransaction(access(r))).toBe(expected);
   });
 
+  describe("getTransferRowPermissions (Issue #71)", () => {
+    const current = { isCurrentFiscalYear: true, isReadOnly: false };
+    const both = { canEdit: true, canDelete: true };
+    const none = { canEdit: false, canDelete: false };
+
+    it("lets admin and accounting edit and delete a current-year transfer", () => {
+      expect(permissions.getTransferRowPermissions(access(ROLES.admin), current)).toEqual(both);
+      expect(permissions.getTransferRowPermissions(access(ROLES.accounting), current)).toEqual(both);
+    });
+
+    it("limits accounting to the current fiscal year but lets admin act on any year", () => {
+      const past = { isCurrentFiscalYear: false, isReadOnly: false };
+      expect(permissions.getTransferRowPermissions(access(ROLES.accounting), past)).toEqual(none);
+      expect(permissions.getTransferRowPermissions(access(ROLES.admin), past)).toEqual(both);
+    });
+
+    it("denies everyone on a read-only ledger", () => {
+      const readOnly = { isCurrentFiscalYear: true, isReadOnly: true };
+      expect(permissions.getTransferRowPermissions(access(ROLES.admin), readOnly)).toEqual(none);
+      expect(permissions.getTransferRowPermissions(access(ROLES.accounting), readOnly)).toEqual(none);
+    });
+
+    it.each([ROLES.chair, ROLES.viceChair, ROLES.leaderG1, ROLES.memberG1, ROLES.futureType])(
+      "denies $name",
+      (r) => {
+        expect(permissions.getTransferRowPermissions(access(r), current)).toEqual(none);
+      },
+    );
+
+    it("denies Tier 7 even when it also holds admin or accounting roles", () => {
+      expect(permissions.getTransferRowPermissions(access(ROLES.provisional), current)).toEqual(none);
+      expect(
+        permissions.getTransferRowPermissions(
+          access(ROLES.admin, role("仮部員", "general")),
+          current,
+        ),
+      ).toEqual(none);
+      expect(
+        permissions.getTransferRowPermissions(
+          access(ROLES.accounting, role("OB", "general")),
+          current,
+        ),
+      ).toEqual(none);
+    });
+  });
+
   it.each([ROLES.admin, ROLES.accounting, ROLES.memberG1])("prevents individual transfer operations for $name", (r) => {
     for (const status of ["pending", "approved"]) {
       const tx = { ...pendingOf(ACTOR_ID), approval_status: status, transaction_kind: "transfer" };

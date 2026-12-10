@@ -85,9 +85,7 @@ export function ApprovalActions({
   const currentWalletActive = activeWallets.some((wallet) => wallet.id === currentFinancialAccountId);
   const selectedWalletActive = activeWallets.some((wallet) => wallet.id === selectedWalletId);
 
-  // 将来拡張(部全体会計): transaction_kind = "transfer" の場合、
-  // ペアとなる2行を同時に承認/却下する追加ロジックが必要。
-  // cf. docs/club-wide-ledger-spec.md — 承認フロー
+  // 資金移動の行は台帳側で「処理済」バッジを出し、この承認操作は使わない。
   // 却下は理由が必須（lib/rejected-reason.ts）。RejectDialog が検証済みの理由を渡す。
   const reject = async (reason: string) => {
     setLoading(true);
