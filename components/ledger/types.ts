@@ -10,15 +10,7 @@ export type {
 
 export type Team = { id: string; name: string; type: string | null };
 
-export type SortKey =
-  | "date"
-  | "created_by_name"
-  | "description"
-  | "amount"
-  | "approval_status"
-  | "approved_by_name";
-
-export type SortDir = "asc" | "desc" | null;
+export type { LedgerSortKey as SortKey } from "@/lib/ledger-filters";
 
 /** Transaction kind display labels (Japanese) */
 export const TRANSACTION_KIND_LABELS: Record<string, string> = {

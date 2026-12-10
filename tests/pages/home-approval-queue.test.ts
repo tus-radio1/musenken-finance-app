@@ -75,6 +75,11 @@ describe("home approval queue", () => {
     expect(html).toContain("3件");
   });
 
+  it("links the group name to that group's ledger in the row's fiscal year", async () => {
+    const html = await render();
+    expect(html).toContain('href="/ledger?group=g1&amp;year=2026"');
+  });
+
   it.each([
     ["部員", { name: "general", type: "general" }],
     ["部長", { name: "部長", type: "general" }],

@@ -37,7 +37,9 @@ import { formatStoredDate } from "@/lib/date";
 import { formatCurrency } from "@/lib/format";
 import {
   DEFAULT_QUEUE_SORT,
+  ledgerHref,
   nextQueueSort,
+  overflowLedgerHref,
   sortQueueRows,
   type QueueRow,
   type QueueSortDir,
@@ -94,6 +96,18 @@ function SortableHead({
   );
 }
 
+/** 班名。その班・年度の出納帳へ移動する */
+function GroupLink({ row }: { row: QueueRow }) {
+  return (
+    <Link
+      href={ledgerHref(row)}
+      className="underline-offset-2 hover:text-primary hover:underline"
+    >
+      {row.groupName}
+    </Link>
+  );
+}
+
 export function ApprovalQueue({
   rows,
   totalCount,
@@ -145,7 +159,7 @@ export function ApprovalQueue({
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge status="pending" />
         {row.mode === "ledger" && (
-          <Link href="/ledger" className="text-xs text-primary underline underline-offset-2">
+          <Link href={ledgerHref(row)} className="text-xs text-primary underline underline-offset-2">
             出納帳で処理
           </Link>
         )}
@@ -233,7 +247,7 @@ export function ApprovalQueue({
                       <div className="min-w-0">
                         <div className="truncate font-medium">{row.description}</div>
                         <div className="text-xs text-muted-foreground">
-                          {row.groupName} ・ {row.creatorName}
+                          <GroupLink row={row} /> ・ {row.creatorName}
                           {showYear && ` ・ ${row.fiscalYear}年度`}
                         </div>
                         <div className="text-xs text-muted-foreground">
@@ -265,7 +279,9 @@ export function ApprovalQueue({
                   <TableBody>
                     {sorted.map((row) => (
                       <TableRow key={row.id}>
-                        <TableCell>{row.groupName}</TableCell>
+                        <TableCell>
+                          <GroupLink row={row} />
+                        </TableCell>
                         <TableCell>{row.creatorName}</TableCell>
                         <TableCell>{formatStoredDate(row.date)}</TableCell>
                         <TableCell className="max-w-64 truncate">{row.description}</TableCell>
@@ -283,7 +299,7 @@ export function ApprovalQueue({
           {overflow > 0 && (
             <p className="text-xs text-muted-foreground">
               他 {overflow} 件は
-              <Link href="/ledger" className="mx-1 text-primary underline underline-offset-2">
+              <Link href={overflowLedgerHref(rows)} className="mx-1 text-primary underline underline-offset-2">
                 出納帳
               </Link>
               で確認してください。

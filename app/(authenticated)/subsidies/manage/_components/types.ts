@@ -32,7 +32,7 @@ export type SubsidyItem = {
   usage_period?: string | null;
 };
 
-export type SortKey = "created_at" | "requested_amount";
+export type { ManageSortKey as SortKey } from "@/lib/subsidy-manage-filters";
 export type SortOrder = "asc" | "desc";
 
 export type EditFormState = {

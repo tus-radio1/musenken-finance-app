@@ -6,13 +6,13 @@ import { isAdmin } from "@/lib/roles/permissions";
 import { getAccountingUserId } from "@/lib/system-config";
 import { getFiscalYears, getAccountingGroups } from "@/lib/cache";
 import { readLedgerTransactions } from "@/lib/ledger-data";
-import type { LedgerInitialData } from "@/lib/ledger";
+import { resolveLedgerGroupId, type LedgerPageData } from "@/lib/ledger-filters";
 import { PageShell } from "@/components/layout/page-shell";
 
 export default async function LedgerPage({
   searchParams,
 }: {
-  searchParams: Promise<{ year?: string }>;
+  searchParams: Promise<{ year?: string; group?: string | string[] }>;
 }) {
   const auth = await getCurrentUser();
   if (!auth) redirect("/login");
@@ -87,16 +87,19 @@ export default async function LedgerPage({
     }
   }
 
+  // ?group= は、この年度に閲覧できるグループ (displayTeams) にあるときだけ使う。
+  // 不正・見えない・この年度にない値は先頭のグループに戻す (LedgerView も同じ規則で決める)。
+  const selectedGroupId = resolveLedgerGroupId(displayTeams, params.group);
+
   // 初期表示用の取引データをサーバー側で取得し、LedgerView に渡す (P-1)
-  const firstGroupId = displayTeams[0]?.id;
-  let initialData: LedgerInitialData | null = null;
-  if (firstGroupId) {
+  let initialData: LedgerPageData | null = null;
+  if (selectedGroupId) {
     const res = await readLedgerTransactions(auth, access, {
-      accountingGroupId: firstGroupId,
+      accountingGroupId: selectedGroupId,
       fyYear,
     }, { profiles: profiles ?? [], financialAccounts: financialAccounts ?? [] });
     if (!("error" in res)) {
-      initialData = res;
+      initialData = { ...res, groupId: selectedGroupId, fyYear };
     }
   }
 
