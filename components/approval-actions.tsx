@@ -24,7 +24,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { StatusBadge } from "@/components/status-badge";
-import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
+import { RejectDialog } from "@/components/reject-dialog";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -88,14 +88,15 @@ export function ApprovalActions({
   // 将来拡張(部全体会計): transaction_kind = "transfer" の場合、
   // ペアとなる2行を同時に承認/却下する追加ロジックが必要。
   // cf. docs/club-wide-ledger-spec.md — 承認フロー
-  const handleAction = async (newStatus: "approved" | "rejected") => {
+  // 却下は理由が必須（lib/rejected-reason.ts）。RejectDialog が検証済みの理由を渡す。
+  const reject = async (reason: string) => {
     setLoading(true);
     try {
-      const res = await updateTransactionStatus(transactionId, newStatus);
+      const res = await updateTransactionStatus(transactionId, "rejected", reason);
       if ("error" in res) {
         toast.error(res.error);
       } else {
-        toast.success(newStatus === "approved" ? "承認しました" : "却下しました");
+        toast.success("却下しました");
         window.dispatchEvent(new Event("ledger-refresh"));
         setConfirmationStatus(null);
       }
@@ -203,15 +204,11 @@ export function ApprovalActions({
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>
-      <ConfirmDialog
+      <RejectDialog
         open={confirmationStatus === "rejected"}
         onOpenChange={(open) => !open && setConfirmationStatus(null)}
-        title="申請を却下しますか？"
-        description="この申請を却下します。"
-        confirmLabel="却下する"
-        destructive
         pending={loading}
-        onConfirm={() => handleAction("rejected")}
+        onConfirm={reject}
       />
       <AlertDialog open={approvalOpen} onOpenChange={(open) => !loading && setApprovalOpen(open)}>
         <AlertDialogContent>

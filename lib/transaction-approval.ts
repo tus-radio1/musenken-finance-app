@@ -16,13 +16,15 @@ export type ApprovalFields = Pick<
  * Fields written when an admin / 会計 changes the status directly in the edit
  * form. Only a real status change is passed in.
  *   - pending: the decision is undone (approver, time and reason cleared)
- *   - approved / rejected: the editor becomes the approver
+ *   - approved / rejected: the editor becomes the approver; a rejection stores
+ *     the (already validated) reason, every other status clears it
  *   - later statuses (accepted, refunded, ...): the original approver is kept
  */
 export function approvalFieldsForStatusChange(
   status: ApprovalStatus,
   actorId: string,
   now: string,
+  reason?: string,
 ): ApprovalFields {
   if (status === "pending") {
     return {
@@ -37,7 +39,7 @@ export function approvalFieldsForStatusChange(
       approval_status: status,
       approved_by: actorId,
       approved_at: now,
-      rejected_reason: null,
+      rejected_reason: status === "rejected" ? reason?.trim() || null : null,
     };
   }
   return { approval_status: status, rejected_reason: null };
@@ -54,6 +56,6 @@ export function approvalFieldsForDecision(
     approval_status: status,
     approved_by: actorId,
     approved_at: now,
-    rejected_reason: status === "rejected" ? reason || null : null,
+    rejected_reason: status === "rejected" ? reason?.trim() || null : null,
   };
 }

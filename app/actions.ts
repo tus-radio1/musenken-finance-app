@@ -25,6 +25,7 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { formSchema } from "@/lib/schema";
+import { parseRejectedReason } from "@/lib/rejected-reason";
 import type { TablesInsert, TablesUpdate } from "@/lib/database.types";
 import { formatDateForDatabase } from "@/lib/date";
 import {
@@ -446,6 +447,14 @@ export async function updateTransactionStatus(
     return { error: "入力データが不正です" };
   }
 
+  // A rejection always carries a reason (trimmed, at most 500 characters).
+  let rejectedReason: string | undefined;
+  if (validation.data.status === "rejected") {
+    const reasonResult = parseRejectedReason(validation.data.reason);
+    if (!reasonResult.ok) return { error: reasonResult.error };
+    rejectedReason = reasonResult.reason;
+  }
+
   const authResult = await resolveAuthWithRoles();
   if (!authResult.ok) return { error: authResult.error };
   if (isTier7(authResult.access)) return { error: "申請の変更権限がありません" };
@@ -505,7 +514,7 @@ export async function updateTransactionStatus(
     validation.data.status,
     auth.profileId,
     new Date().toISOString(),
-    validation.data.reason,
+    rejectedReason,
     ),
     ...(validation.data.status === "approved" && {
       financial_account_id: targetWalletId,
@@ -563,7 +572,10 @@ export async function updateTransaction(
   // Runtime validation of form values
   const valuesValidation = formSchema.safeParse(values);
   if (!valuesValidation.success) {
-    return { error: "入力データが不正です" };
+    const reasonIssue = valuesValidation.error.issues.find(
+      (issue) => issue.path[0] === "rejected_reason",
+    );
+    return { error: reasonIssue?.message ?? "入力データが不正です" };
   }
 
   const authResult = await resolveAuthWithRoles();
@@ -733,10 +745,29 @@ export async function updateTransaction(
     requestedApprovedBy !== undefined &&
     requestedApprovedBy !== transaction.approved_by;
 
+  // A rejection needs a reason: always when the status becomes rejected, and
+  // when a different reason is given for an already rejected row. formSchema
+  // only checks the length, so an empty reason on an unchanged rejected row
+  // (e.g. a legacy row with no reason) is allowed and keeps the stored value.
+  let rejectedReason: string | undefined;
+  let isReasonChanged = false;
+  if (requestedStatus === "rejected") {
+    const reasonResult = parseRejectedReason(values.rejected_reason);
+    if (!reasonResult.ok && isStatusChanged) {
+      return { error: reasonResult.error };
+    }
+    // An unchanged rejected row saved without a reason keeps the stored one.
+    if (reasonResult.ok) {
+      rejectedReason = reasonResult.reason;
+      isReasonChanged =
+        !isStatusChanged && reasonResult.reason !== transaction.rejected_reason;
+    }
+  }
+
   const now = new Date().toISOString();
   let approvalUpdates: ApprovalFields = {};
 
-  if (isStatusChanged || isApprovedByChanged) {
+  if (isStatusChanged || isApprovedByChanged || isReasonChanged) {
     const isOwnRow =
       transaction.created_by === auth.profileId ||
       newCreatedBy === auth.profileId;
@@ -764,7 +795,13 @@ export async function updateTransaction(
 
     approvalUpdates = {
       ...(isStatusChanged &&
-        approvalFieldsForStatusChange(requestedStatus, auth.profileId, now)),
+        approvalFieldsForStatusChange(
+          requestedStatus,
+          auth.profileId,
+          now,
+          rejectedReason,
+        )),
+      ...(isReasonChanged && { rejected_reason: rejectedReason }),
       ...(isApprovedByChanged && { approved_by: requestedApprovedBy }),
     };
   }

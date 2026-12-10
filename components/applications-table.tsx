@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/status-badge";
+import { RejectedReasonDisplay } from "@/components/rejected-reason-display";
 import { getStatusOptions } from "@/lib/status-display";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { Input } from "@/components/ui/input";
@@ -60,6 +61,7 @@ type Transaction = {
   amount: number;
   description: string;
   approval_status: string;
+  rejected_reason?: string | null;
   transaction_kind?: string | null;
   accounting_group_id?: string;
   financial_account_id: string;
@@ -324,6 +326,11 @@ export function ApplicationsTable({
                         </TableCell>
                         <TableCell className="max-w-[200px] whitespace-pre-wrap break-words">
                           {tx.remarks || "\u2014"}
+                          <RejectedReasonDisplay
+                            status={tx.approval_status}
+                            reason={tx.rejected_reason}
+                            className="mt-1 text-sm"
+                          />
                         </TableCell>
                         <TableCell>
                           {tx.receipt_public_url ? (
@@ -436,6 +443,12 @@ export function ApplicationsTable({
                         </Button>
                       </CollapsibleTrigger>
                     </div>
+
+                    {/* 却下理由は申請者がすぐ確認できるよう折りたたみの外に表示する */}
+                    <RejectedReasonDisplay
+                      status={tx.approval_status}
+                      reason={tx.rejected_reason}
+                    />
 
                     {/* Collapsible details */}
                     <CollapsibleContent className="space-y-3 pt-1">
