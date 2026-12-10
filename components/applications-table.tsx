@@ -46,6 +46,7 @@ import {
   applicationSortState,
   hasActiveApplicationFilter,
   nextApplicationSortPatch,
+  resolveVisibleGroup,
 } from "@/lib/application-filters";
 import { cn } from "@/lib/utils";
 
@@ -99,8 +100,13 @@ export function ApplicationsTable({
   defaultFinancialAccountId?: string;
   financialAccountLoadError?: boolean;
 }) {
-  const { values: filters, isPending, setParams, clearParams } =
+  const { values: urlFilters, isPending, setParams, clearParams } =
     useFilterParams(applicationFilterSchema, { mode: "router" });
+  // 見えない会計グループの ID が URL にあっても、サーバーと同じく「すべて」として扱う
+  const filters = useMemo(
+    () => resolveVisibleGroup(urlFilters, accountingGroups.map((g) => g.id)),
+    [urlFilters, accountingGroups],
+  );
   const [openCards, setOpenCards] = useState<Set<string>>(new Set());
   const canSelectWallet = canSelectTransactionWallet(access);
   const sort = applicationSortState(filters);
