@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { readMySubsidyItems } from "@/lib/subsidy-items-data";
+import {
+  readMySubsidyItems,
+  readMySubsidySummaryRows,
+  summarizeSubsidyItems,
+} from "@/lib/subsidy-items-data";
 import {
   subsidyItemFilterSchema,
   type SubsidyItemFilters,
@@ -82,5 +86,46 @@ describe("readMySubsidyItems", () => {
   it("requests the range for the page", async () => {
     const call = await run("page=1");
     expect(args(call, "range")).toEqual([[LIST_PAGE_SIZE, 2 * LIST_PAGE_SIZE - 1]]);
+  });
+});
+
+describe("readMySubsidySummaryRows", () => {
+  it("reads every own undeleted item, ignoring filters, sort and range", async () => {
+    const db = createIlikeSupabaseMock(() => ({ data: [] }));
+    await readMySubsidySummaryRows(db.client as unknown as SupabaseServerClient, APPLICANT);
+    const call = db.calls[0];
+    expect(call.table).toBe("subsidy_items");
+    expect(args(call, "eq")).toEqual([["applicant_id", APPLICANT]]);
+    expect(args(call, "is")).toEqual([["deleted_at", null]]);
+    expect(hasFilter(call, "range")).toBe(false);
+    expect(hasFilter(call, "order")).toBe(false);
+    expect(hasFilter(call, "ilike")).toBe(false);
+  });
+});
+
+describe("summarizeSubsidyItems", () => {
+  it("counts pending items, categories, the total and the requested sum", () => {
+    expect(
+      summarizeSubsidyItems([
+        { category: "activity", status: "pending", requested_amount: 1000 },
+        { category: "activity", status: "approved", requested_amount: 2000 },
+        { category: "league", status: "pending", requested_amount: 500 },
+        { category: "special", status: "rejected", requested_amount: 250 },
+      ]),
+    ).toEqual({
+      pendingCount: 2,
+      totalRequested: 3750,
+      categoryCounts: { activity: 2, league: 1, special: 1 },
+      totalCount: 4,
+    });
+  });
+
+  it("returns zeros for no items", () => {
+    expect(summarizeSubsidyItems([])).toEqual({
+      pendingCount: 0,
+      totalRequested: 0,
+      categoryCounts: { activity: 0, league: 0, special: 0 },
+      totalCount: 0,
+    });
   });
 });

@@ -6,6 +6,7 @@ import {
   buildPageHref,
   pageIndexSchema,
   pageRange,
+  shouldResetToFirstPage,
   searchTextSchema,
   toURLSearchParams,
 } from "@/lib/list-query";
@@ -113,5 +114,27 @@ describe("buildPageHref", () => {
   it("does not mutate the current params", () => {
     buildPageHref("/applications", current, 5);
     expect(current.get("page")).toBe("1");
+  });
+});
+
+describe("shouldResetToFirstPage", () => {
+  it("is false on the first page even when it is empty", () => {
+    expect(shouldResetToFirstPage(0, 0, null)).toBe(false);
+  });
+
+  it("is true past the last page with no rows and no error", () => {
+    expect(shouldResetToFirstPage(2, 0, null)).toBe(true);
+  });
+
+  it("is true when PostgREST reports an unsatisfiable range", () => {
+    expect(shouldResetToFirstPage(3, 0, { code: "PGRST103" })).toBe(true);
+  });
+
+  it("is false when the page has rows", () => {
+    expect(shouldResetToFirstPage(1, 4, null)).toBe(false);
+  });
+
+  it("does not hide an unrelated error", () => {
+    expect(shouldResetToFirstPage(1, 0, { code: "42501" })).toBe(false);
   });
 });

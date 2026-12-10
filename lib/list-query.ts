@@ -102,3 +102,19 @@ export function isAscending(direction: SortDirection): boolean {
 
 /** PostgREST が範囲外のページを要求されたときに返すコード */
 export const RANGE_NOT_SATISFIABLE_CODE = "PGRST103";
+
+/**
+ * 2 ページ目以降を開いたのに、行が 1 件もない (最後のページの行が消えた、条件で
+ * 件数が減った) とき true。先頭ページへ戻す判断に使う。範囲外 (PGRST103) は
+ * 件数ちょうどのとき行なしで返ることもあるので、どちらも同じ扱いにする。
+ * 別の理由の失敗では戻さない (本当のエラーを隠さない)。
+ */
+export function shouldResetToFirstPage(
+  page: number,
+  rowCount: number,
+  error: { code?: string } | null,
+): boolean {
+  if (page <= 0) return false;
+  if (error) return error.code === RANGE_NOT_SATISFIABLE_CODE;
+  return rowCount === 0;
+}

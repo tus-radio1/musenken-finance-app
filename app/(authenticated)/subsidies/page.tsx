@@ -14,13 +14,17 @@ import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/feedback/error-state";
 import { SubsidyStatusGuide } from "@/components/subsidy/subsidy-status-guide";
-import { readMySubsidyItems } from "@/lib/subsidy-items-data";
+import {
+  readMySubsidyItems,
+  readMySubsidySummaryRows,
+  summarizeSubsidyItems,
+} from "@/lib/subsidy-items-data";
 import { subsidyItemFilterSchema } from "@/lib/subsidy-item-filters";
 import { parseFilterParams } from "@/lib/filter-params";
 import {
   LIST_PAGE_SIZE,
-  RANGE_NOT_SATISFIABLE_CODE,
   buildPageHref,
+  shouldResetToFirstPage,
   toURLSearchParams,
 } from "@/lib/list-query";
 
@@ -50,15 +54,20 @@ export default async function SubsidiesPage({
 
   const filters = parseFilterParams(subsidyItemFilterSchema, currentParams);
 
-  const [access, { data: accountingGroups }, { data: subsidyItems, count, error: listError }] =
-    await Promise.all([
-      getCurrentRoles(),
-      supabase.from("accounting_groups").select("id, name")
-        .eq("is_active", true).order("name"),
-      readMySubsidyItems(supabase, profileId, filters),
-    ]);
-  // 絞り込み後に件数が減り、ページが範囲外になった URL は先頭ページへ戻す
-  if (listError?.code === RANGE_NOT_SATISFIABLE_CODE && filters.page > 0) {
+  const [
+    access,
+    { data: accountingGroups },
+    { data: subsidyItems, count, error: listError },
+    { data: summaryRows },
+  ] = await Promise.all([
+    getCurrentRoles(),
+    supabase.from("accounting_groups").select("id, name")
+      .eq("is_active", true).order("name"),
+    readMySubsidyItems(supabase, profileId, filters),
+    readMySubsidySummaryRows(supabase, profileId),
+  ]);
+  // 絞り込みや削除で件数が減り、開いたページに行がなくなった URL は先頭ページへ戻す
+  if (shouldResetToFirstPage(filters.page, (subsidyItems ?? []).length, listError)) {
     redirect(buildPageHref(SUBSIDIES_PATH, currentParams, 0));
   }
   const isGlobalAdmin = isAdmin(access);
@@ -99,17 +108,9 @@ export default async function SubsidiesPage({
     evidence_public_url: getReceiptViewUrl(item.evidence_url),
   }));
 
-  // 集計: 種別ごとの件数
-  const categoryCounts = {
-    activity: tableData.filter((i) => i.category === "activity").length,
-    league: tableData.filter((i) => i.category === "league").length,
-    special: tableData.filter((i) => i.category === "special").length,
-  };
-  const pendingCount = tableData.filter((i) => i.status === "pending").length;
-  const totalRequested = tableData.reduce(
-    (sum, i) => sum + i.requested_amount,
-    0,
-  );
+  // 集計カードは一覧の条件・ページに関係なく、自分の申請すべてから数える
+  const { pendingCount, totalRequested, categoryCounts, totalCount: allCount } =
+    summarizeSubsidyItems(summaryRows ?? []);
 
   const formatCurrency = (amount: number) =>
     new Intl.NumberFormat("ja-JP", {
@@ -162,7 +163,7 @@ export default async function SubsidiesPage({
                 全申請数
               </div>
               <div className="text-2xl font-bold">
-                {tableData.length}件
+                {allCount}件
               </div>
             </CardContent>
           </Card>

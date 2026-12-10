@@ -25,8 +25,8 @@ import {
 import { parseFilterParams } from "@/lib/filter-params";
 import {
   LIST_PAGE_SIZE,
-  RANGE_NOT_SATISFIABLE_CODE,
   buildPageHref,
+  shouldResetToFirstPage,
   toURLSearchParams,
 } from "@/lib/list-query";
 
@@ -64,8 +64,8 @@ export default async function ApplicationsPage({
     user.id,
     filters,
   );
-  // 絞り込み後に件数が減り、ページが範囲外になった URL は先頭ページへ戻す
-  if (listError?.code === RANGE_NOT_SATISFIABLE_CODE && filters.page > 0) {
+  // 絞り込みや削除で件数が減り、開いたページに行がなくなった URL は先頭ページへ戻す
+  if (shouldResetToFirstPage(filters.page, (transactions ?? []).length, listError)) {
     redirect(buildPageHref(APPLICATIONS_PATH, currentParams, 0));
   }
   const subsidyPurchaseEnabled = await isSubsidyPurchaseEnabled();
