@@ -4,6 +4,7 @@ import { buildRoleAccess } from "@/lib/roles/parse";
 import { createSupabaseMock } from "../helpers/supabase-mock";
 
 const ACTOR = "11111111-1111-4111-8111-111111111111";
+const ACCOUNTING_ID = "22222222-2222-4222-8222-222222222222";
 let role = "会計";
 let failRead = false;
 let source = "legacy";
@@ -21,6 +22,7 @@ vi.mock("@/lib/auth/context", () => ({
   getCurrentRoles: async () => buildRoleAccess([{ name: role, type: "general", accountingGroupId: null }]),
 }));
 vi.mock("next/navigation", () => ({ redirect: vi.fn() }));
+vi.mock("@/lib/system-config", () => ({ getAccountingUserId: async () => ACCOUNTING_ID }));
 const { default: AuditLogsPage } = await import("@/app/(authenticated)/audit-logs/page");
 
 beforeEach(() => {
@@ -78,8 +80,18 @@ describe("audit logs server page", () => {
     expect(html).toContain("前へ");
     expect(html).toContain("次へ");
   });
+  it("keeps the GET form wiring of the actor filter: hidden actor input and the selected label", async () => {
+    const all = await render();
+    expect(all).toContain('role="combobox"');
+    expect(all).toContain('<input type="hidden" name="actor" value=""/>');
+
+    const selected = await render({ actor: ACTOR });
+    expect(selected).toContain(`<input type="hidden" name="actor" value="${ACTOR}"/>`);
+    expect(selected).toContain("Deleted actor（削除済み）");
+  });
   it("resolves deleted actors and renders literal text with changed keys only", async () => {
-    const html = await render();
+    // 変更者の候補は閉じたポップオーバー内にあるので、選択中の変更者として表示を確認する
+    const html = await render({ actor: ACTOR });
     expect(db.calls.find((call) => call.table === "profiles")?.filters).not.toContainEqual({ method: "is", args: ["deleted_at", null] });
     expect(html).toContain("Deleted actor");
     expect(html).toContain("（削除済み）");

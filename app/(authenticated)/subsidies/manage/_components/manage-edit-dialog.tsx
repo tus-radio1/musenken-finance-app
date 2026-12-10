@@ -14,6 +14,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { Combobox } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -32,9 +33,9 @@ import type { SubsidyItem, EditFormState } from "./types";
 import { FileDropzone } from "@/components/receipt/file-dropzone";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
 import { manageEditFieldVisibility } from "./manage-edit-visibility";
+import type { MemberOption } from "@/lib/member-options";
 
 type AccountingGroup = { id: string; name: string };
-type Profile = { id: string; name: string };
 
 type ManageEditDialogProps = {
   editingItem: SubsidyItem | null;
@@ -50,7 +51,8 @@ type ManageEditDialogProps = {
   /** Linked item with links of any role: group, applicant and amount stay fixed (PR6c guard). */
   linkedContentLocked?: boolean;
   isLinked?: boolean;
-  profiles: Profile[];
+  /** 申請者の候補 (会計が先頭) */
+  memberOptions: MemberOption[];
   accountingGroups: AccountingGroup[];
   file: File | null;
   onFileChange: (file: File | null) => void;
@@ -71,7 +73,7 @@ export function ManageEditDialog({
   isAdmin,
   linkedContentLocked = false,
   isLinked = false,
-  profiles,
+  memberOptions,
   accountingGroups,
   file,
   onFileChange,
@@ -118,24 +120,16 @@ export function ManageEditDialog({
                 <div className="space-y-2">
                   <Label htmlFor="manage-edit-applicant">申請者</Label>
                   <div className="col-span-3">
-                    <Select
+                    <Combobox
+                      id="manage-edit-applicant"
+                      options={memberOptions}
                       disabled={linkedContentLocked}
                       value={editForm.applicant_id}
                       onValueChange={(val) =>
                         onEditFormChange({ ...editForm, applicant_id: val })
                       }
-                    >
-                      <SelectTrigger id="manage-edit-applicant">
-                        <SelectValue placeholder="申請者を選択" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {profiles.map((p) => (
-                          <SelectItem key={p.id} value={p.id}>
-                            {p.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                      placeholder="申請者を選択"
+                    />
                   </div>
                 </div>
 
