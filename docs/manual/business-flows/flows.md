@@ -131,7 +131,7 @@ stateDiagram-v2
 
 - 編集フォームでの直接変更の書き込み内容: `lib/transaction-approval.ts:25-47`。
 - 本人が編集・削除できるのは `pending` のあいだだけ（`lib/roles/permissions.ts:154-162`、`:186-194`）。会計・管理者はどの状態でも削除できる。
-- 資金移動（`transaction_kind = 'transfer'`）は作成時に承認済みになり、その後は承認・編集・削除できない（`lib/roles/permissions.ts:133`、`:159`、`:191`）。
+- 資金移動（`transaction_kind = 'transfer'`）は作成時に承認済み（画面では「処理済」と表示）になり、承認の操作はできない。編集・削除は2件まとめて、行の三点メニューから行う（RPC `update_transfer` / `delete_transfer`。会計は現年度のみ、管理者は過年度も可）。片方だけの編集・削除はできない（`lib/roles/permissions.ts` の `getTransferRowPermissions`、DB トリガー `guard_transfer_legs`）。
 
 > **UI/UX メモ:** （未記入）
 
@@ -314,7 +314,8 @@ flowchart TD
     A[会計・管理者が出納帳で部全体会計を選ぶ] --> B{何を記録するか}
     B -->|財布間の移動<br>例: 銀行から金庫へ引き出し| C[「資金移動」ボタン]
     C --> D[日付・移動元・移動先・金額・摘要を入力]
-    D --> E[RPC create_transfer が 2 行を承認済みで作成<br>監査ログも記録]
+    D --> E[RPC create_transfer が 2 行を承認済みで作成<br>申請者・承認者は会計、画面では処理済<br>監査ログも記録]
+    E --> E2[行の三点メニューで2件まとめて編集・削除<br>update_transfer / delete_transfer]
     B -->|通常の収入・支出| F[経費申請画面の「＋ 新規申請」で<br>会計グループに部全体会計を選ぶ]
     F --> G{登録者}
     G -->|申請者| H[有効な既定の金庫に記録]

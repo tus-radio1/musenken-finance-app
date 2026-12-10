@@ -30,21 +30,33 @@ test.describe("accounting transfers and audit logs", () => {
     const rows = transactionRow(page, description);
     await expect(rows).toHaveCount(2);
     for (const row of await rows.all()) {
-      await expect(row).toContainText("承認済");
+      // Issue #71: a transfer shows 会計 / 会計 / 処理済 and has the row menu.
+      await expect(row).toContainText("処理済");
+      await expect(row).not.toContainText("承認済");
       await expect(row).toContainText("資金移動");
-      await expect(row.getByRole("button", { name: "メニューを開く", exact: true })).toHaveCount(0);
+      const cells = await row.getByRole("cell").allTextContents();
+      expect(cells[1].trim()).toBe("会計");
+      expect(cells[cells.length - 2].trim()).toBe("会計");
+      await expect(row.getByRole("button", { name: "メニューを開く", exact: true })).toHaveCount(1);
       await expect(row.getByRole("button", { name: "承認する", exact: true })).toHaveCount(0);
     }
     await expect(rows.filter({ hasText: from.name })).toHaveCount(1);
     await expect(rows.filter({ hasText: to.name })).toHaveCount(1);
     const { data: legs, error: readError } = await localAdmin().from("transactions")
-      .select("amount, approval_status, transfer_id, approved_by, approved_at").eq("description", description);
+      .select("amount, approval_status, transfer_id, created_by, approved_by, approved_at").eq("description", description);
     expect(readError).toBeNull();
     expect(legs).toHaveLength(2);
+    const { data: config, error: configError } = await localAdmin().from("system_config")
+      .select("value").eq("key", "accounting_user_id").single();
+    expect(configError).toBeNull();
     expect(legs!.map((leg) => leg.amount).sort((a, b) => a - b)).toEqual([-321, 321]);
     expect(new Set(legs!.map((leg) => leg.transfer_id)).size).toBe(1);
     for (const leg of legs!) {
-      expect(leg).toMatchObject({ approval_status: "approved", approved_by: metadata.userIds.accounting });
+      expect(leg).toMatchObject({
+        approval_status: "approved",
+        created_by: config!.value,
+        approved_by: config!.value,
+      });
       expect(leg.approved_at).not.toBeNull();
     }
 
