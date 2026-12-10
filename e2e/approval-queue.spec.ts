@@ -50,21 +50,23 @@ test.describe("accounting approval queue", () => {
   test("lists pending rows of every group, approves one inline and rejects another with a reason", async ({ page }) => {
     const teamDescription = uniqueDescription("queue team");
     const openDescription = uniqueDescription("queue open");
-    const teamId = await seedExpense("memberA", teamDescription, groups.team.id);
-    const openId = await seedExpense("memberA", openDescription, groups.open.id);
+    const teamId = await seedExpense("memberB", teamDescription, groups.team.id);
+    const openId = await seedExpense("memberB", openDescription, groups.open.id);
 
     await openHome(page);
     const teamRow = queueRow(page, teamDescription);
     const openRow = queueRow(page, openDescription);
     await expect(teamRow).toBeVisible();
     await expect(teamRow).toContainText(groups.team.name);
-    await expect(teamRow).toContainText(users.memberA.name);
+    await expect(teamRow).toContainText(users.memberB.name);
     await expect(openRow).toBeVisible();
     await expect(openRow).toContainText(groups.open.name);
 
     // Approve inline: the row leaves the queue and the decision is stored.
     await teamRow.getByRole("button", { name: "承認する", exact: true }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "承認する", exact: true }).click();
+    await expect(page.getByText("承認しました", { exact: true })).toBeVisible();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect(teamRow).toHaveCount(0);
 
     // Reject inline: a reason is required.
@@ -77,6 +79,8 @@ test.describe("accounting approval queue", () => {
     await expect(confirm).toBeDisabled();
     await dialog.getByLabel("却下理由（必須）").fill(reason);
     await confirm.click();
+    await expect(page.getByText("却下しました", { exact: true })).toBeVisible();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect(openRow).toHaveCount(0);
 
     const admin = localAdmin();
@@ -93,12 +97,14 @@ test.describe("accounting approval queue", () => {
 
   test("shows the approved row as 承認済 in the ledger", async ({ page }) => {
     const description = uniqueDescription("queue ledger");
-    await seedExpense("memberA", description);
+    await seedExpense("memberB", description);
     await openHome(page);
     const row = queueRow(page, description);
     await expect(row).toBeVisible();
     await row.getByRole("button", { name: "承認する", exact: true }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "承認する", exact: true }).click();
+    await expect(page.getByText("承認しました", { exact: true })).toBeVisible();
+    await expect(page.getByRole("alertdialog")).toHaveCount(0);
     await expect(row).toHaveCount(0);
 
     await page.goto("/ledger");
@@ -121,8 +127,8 @@ test.describe("accounting approval queue", () => {
   test("sorts by amount and defaults to the oldest submission first", async ({ page }) => {
     const small = uniqueDescription("queue small");
     const large = uniqueDescription("queue large");
-    await seedExpense("memberA", small, groups.team.id, -111);
-    await seedExpense("memberA", large, groups.team.id, -99999);
+    await seedExpense("memberB", small, groups.team.id, -111);
+    await seedExpense("memberB", large, groups.team.id, -99999);
 
     await openHome(page);
     await expect(queueRow(page, small)).toBeVisible();

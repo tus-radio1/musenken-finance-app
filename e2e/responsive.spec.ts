@@ -187,7 +187,7 @@ test.describe("mobile wallet selector", () => {
   test("home approval queue shows cards below the desktop table breakpoint", async ({ page }) => {
     if ((page.viewportSize()?.width ?? QUEUE_TABLE_BREAKPOINT_PX) >= QUEUE_TABLE_BREAKPOINT_PX) test.skip();
     const description = uniqueDescription("responsive queue card");
-    await seedExpense("memberA", description, groups.team.id);
+    await seedExpense("memberB", description, groups.team.id);
     await page.goto("/");
     const queue = page.getByRole("region", { name: "承認待ちの申請" });
     const card = queue.locator("div.border.rounded-lg").filter({ hasText: description }).filter({ visible: true });
