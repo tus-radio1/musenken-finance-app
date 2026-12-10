@@ -6,7 +6,9 @@ import {
   SUBSIDY_STATUS_DISPLAY,
   SUBSIDY_TERMINAL_STATUSES,
   TRANSACTION_STATUS_DISPLAY,
+  TRANSFER_STATUS_DISPLAY,
   getStatusDisplay,
+  getTransactionStatusDisplay,
   getStatusOptions,
   isActiveSubsidyStatus,
   isTerminalSubsidyStatus,
@@ -151,5 +153,23 @@ describe("status display registry", () => {
     // 「審査通過前」 is prose in an error message, not the status label.
     expect(count("審査通過(?!前)")).toBe(1);
     expect(count("承認済")).toBe(1);
+  });
+});
+
+describe("transfer status display (Issue #71)", () => {
+  it("shows 処理済 for an approved transfer", () => {
+    expect(TRANSFER_STATUS_DISPLAY.label).toBe("処理済");
+    expect(getTransactionStatusDisplay("approved", "transfer")).toBe(TRANSFER_STATUS_DISPLAY);
+  });
+
+  it("keeps 受付中 for a legacy pending transfer leg", () => {
+    expect(getTransactionStatusDisplay("pending", "transfer").label).toBe("受付中");
+  });
+
+  it("keeps the ordinary labels for other rows and never reuses the refunded label", () => {
+    expect(getTransactionStatusDisplay("approved", "expense").label).toBe("承認済");
+    expect(getTransactionStatusDisplay("approved").label).toBe("承認済");
+    expect(getTransactionStatusDisplay("refunded", null).label).toBe("処理済(確定)");
+    expect(TRANSFER_STATUS_DISPLAY.label).not.toBe(TRANSACTION_STATUS_DISPLAY.refunded.label);
   });
 });

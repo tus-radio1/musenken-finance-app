@@ -11,8 +11,11 @@ INSERT INTO public.roles (id, name, type) VALUES
 ('a6620000-0000-4000-8000-000000000001', '会計', 'accounting');
 INSERT INTO public.user_roles (user_id, role_id) VALUES
 ('a6610000-0000-4000-8000-000000000001', 'a6620000-0000-4000-8000-000000000001');
-INSERT INTO public.fiscal_years (year, start_date, end_date)
-VALUES (2096, '2096-04-01', '2097-03-31') ON CONFLICT (year) DO NOTHING;
+-- Issue #71: 会計 may create transfers only in the current fiscal year, so the
+-- fixture year becomes the current one for this test.
+UPDATE public.fiscal_years SET is_current = false WHERE is_current IS TRUE;
+INSERT INTO public.fiscal_years (year, start_date, end_date, is_current)
+VALUES (2096, '2096-04-01', '2097-03-31', true) ON CONFLICT (year) DO UPDATE SET is_current = true;
 INSERT INTO public.financial_accounts (id, name, type) VALUES
 ('a6630000-0000-4000-8000-000000000001', 'I66 cash', 'cash'),
 ('a6630000-0000-4000-8000-000000000002', 'I66 bank', 'bank');

@@ -15,6 +15,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { TransactionRowActions } from "@/components/transaction-row-actions";
+import { TransferRowActions } from "./transfer-row-actions";
+import { NO_TRANSFER_PAIRS, type TransferPair } from "@/lib/transfer-pairs";
 import { StatusBadge } from "@/components/status-badge";
 import { RejectedReasonDisplay } from "@/components/rejected-reason-display";
 import { canCorrectLinkedPurchase, canDecideLinkedPurchase } from "@/lib/roles/permissions";
@@ -33,6 +35,7 @@ import type { LedgerTransaction, SortKey, SortDir } from "./types";
 import type { RoleAccessContext } from "@/lib/roles/types";
 import {
   getTransactionRowPermissions,
+  getTransferRowPermissions,
   isAdminOrAccounting,
   canSelectTransactionWallet,
 } from "@/lib/roles/permissions";
@@ -100,6 +103,8 @@ type Props = {
   showExtendedColumns?: boolean;
   walletSelectionAccounts: Array<{ id: string; name: string; is_active: boolean | null }>;
   walletSelectionError: boolean;
+  /** Both legs of every complete transfer, keyed by transfer_id. */
+  transferPairs?: ReadonlyMap<string, TransferPair>;
 };
 
 export function LedgerDesktopTable({
@@ -118,6 +123,7 @@ export function LedgerDesktopTable({
   showExtendedColumns = false,
   walletSelectionAccounts,
   walletSelectionError,
+  transferPairs = NO_TRANSFER_PAIRS,
 }: Props) {
   return (
     <div className="hidden xl:block">
@@ -188,6 +194,14 @@ export function LedgerDesktopTable({
                 isCurrentFiscalYear,
                 isReadOnly,
               });
+            const transferPair =
+              r.transaction_kind === "transfer" && r.transfer_id
+                ? transferPairs.get(r.transfer_id)
+                : undefined;
+            const transferPermissions = getTransferRowPermissions(access, {
+              isCurrentFiscalYear,
+              isReadOnly,
+            });
 
             return (
               <TableRow key={r.id}>
@@ -314,6 +328,11 @@ export function LedgerDesktopTable({
                       status={r.subsidy_status || r.approval_status || "pending"}
                       domain="subsidy"
                     />
+                  ) : r.transaction_kind === "transfer" ? (
+                    <StatusBadge
+                      status={r.approval_status || "approved"}
+                      transactionKind={r.transaction_kind}
+                    />
                   ) : (
                     <ApprovalActions
                       transactionId={r.id}
@@ -336,6 +355,14 @@ export function LedgerDesktopTable({
                   {r.is_subsidy ? "-" : r.approved_by_name || "-"}
                 </TableCell>
                 <TableCell className="text-right">
+                  {transferPair && (
+                    <TransferRowActions
+                      pair={transferPair}
+                      canEdit={transferPermissions.canEdit}
+                      canDelete={transferPermissions.canDelete}
+                      walletAccounts={walletSelectionAccounts}
+                    />
+                  )}
                   {!r.is_subsidy && (
                     <TransactionRowActions
                       transaction={r}

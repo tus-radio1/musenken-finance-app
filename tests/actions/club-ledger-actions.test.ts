@@ -20,7 +20,13 @@ vi.mock("@/lib/auth/context", () => ({
     access: buildRoleAccess([{ name: roleName, type: "general", accountingGroupId: null }]),
   }),
 }));
-const { fetchLedgerTransactions, fetchFinancialAccounts, createTransfer } =
+const {
+  fetchLedgerTransactions,
+  fetchFinancialAccounts,
+  createTransfer,
+  updateTransfer,
+  deleteTransfer,
+} =
   await import("@/app/(authenticated)/ledger/actions");
 
 beforeEach(() => {
@@ -101,5 +107,133 @@ describe("createTransfer fiscal year (Issue #66)", () => {
     });
 
     expect(result).toEqual({ error: "資金移動の作成に失敗しました" });
+  });
+});
+
+const TRANSFER = "66666666-6666-4666-8666-666666666666";
+const updateParams = {
+  transferId: TRANSFER,
+  expectedFromVersion: 2,
+  expectedToVersion: 3,
+  date: "2026-05-01",
+  amount: 700,
+  fromAccountId: WALLET,
+  toAccountId: OTHER_WALLET,
+  description: "移動",
+  remarks: "メモ",
+};
+const deleteParams = { transferId: TRANSFER, expectedFromVersion: 2, expectedToVersion: 3 };
+
+describe("createTransfer error mapping (Issue #71)", () => {
+  beforeEach(() => { roleName = "会計"; });
+
+  it.each([
+    ["transfer_past_fiscal_year", "42501", "過年度の資金移動を登録できるのは管理者のみです"],
+    ["Transfer wallet must be active", "22023", "有効な財布を選択してください"],
+    ["Accounting system user not configured", "P0002", "会計アカウントが設定されていません。管理者に連絡してください。"],
+  ])("maps %s", async (message, code, expected) => {
+    rpc.mockResolvedValue({ data: null, error: { message, code } });
+    expect(await createTransfer({ date: "2026-05-01", amount: 100,
+      fromAccountId: WALLET, toAccountId: OTHER_WALLET, description: "移動",
+    })).toEqual({ error: expected });
+  });
+});
+
+describe("updateTransfer (Issue #71)", () => {
+  beforeEach(() => { roleName = "会計"; });
+
+  it("calls update_transfer with both legs' expected versions", async () => {
+    rpc.mockResolvedValue({ data: TRANSFER, error: null });
+
+    expect(await updateTransfer(updateParams)).toEqual({ success: true });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith("update_transfer", {
+      p_transfer_id: TRANSFER,
+      p_expected_from_version: 2,
+      p_expected_to_version: 3,
+      p_date: "2026-05-01",
+      p_amount: 700,
+      p_from_account_id: WALLET,
+      p_to_account_id: OTHER_WALLET,
+      p_description: "移動",
+      p_remarks: "メモ",
+    });
+  });
+
+  it("falls back to the SQL default when remarks are omitted", async () => {
+    rpc.mockResolvedValue({ data: TRANSFER, error: null });
+    await updateTransfer({ ...updateParams, remarks: null });
+    expect(rpc).toHaveBeenCalledWith("update_transfer", expect.objectContaining({ p_remarks: undefined }));
+  });
+
+  it.each([
+    ["same wallets", { toAccountId: WALLET }],
+    ["zero amount", { amount: 0 }],
+    ["missing version", { expectedFromVersion: 0 }],
+    ["bad id", { transferId: "nope" }],
+  ])("rejects invalid input (%s) before the RPC", async (_label, override) => {
+    expect(await updateTransfer({ ...updateParams, ...override })).toHaveProperty("error");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it.each(["部長", "副部長", "一般部員", "仮部員"])("refuses %s before the RPC", async (name) => {
+    roleName = name;
+    expect(await updateTransfer(updateParams)).toHaveProperty("error");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["transfer_conflict", "55000", { error: "他の操作で更新されています。再読み込みしてください", errorKey: "transfer_conflict" }],
+    ["transfer_inconsistent", "55000", { error: "他の操作で更新されています。再読み込みしてください", errorKey: "transfer_conflict" }],
+    ["transfer_past_fiscal_year", "42501", { error: "過年度の資金移動を変更できるのは管理者のみです" }],
+    ["No fiscal year covers the transfer date", "22023", { error: "取引日に対応する会計年度がありません" }],
+    ["Transfer wallet must be active", "22023", { error: "有効な財布を選択してください" }],
+    ["transfer_not_found", "P0002", { error: "対象のデータが見つかりません", errorKey: "transfer_not_found" }],
+    ["Accounting system user not configured", "P0002", { error: "会計アカウントが設定されていません。管理者に連絡してください。" }],
+    ["db down", "XX000", { error: "資金移動の更新に失敗しました" }],
+  ])("maps the RPC error %s", async (message, code, expected) => {
+    rpc.mockResolvedValue({ data: null, error: { message, code } });
+    expect(await updateTransfer(updateParams)).toEqual(expected);
+  });
+});
+
+describe("deleteTransfer (Issue #71)", () => {
+  beforeEach(() => { roleName = "会計"; });
+
+  it("calls delete_transfer with both legs' expected versions", async () => {
+    rpc.mockResolvedValue({ data: 2, error: null });
+
+    expect(await deleteTransfer(deleteParams)).toEqual({ success: true });
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith("delete_transfer", {
+      p_transfer_id: TRANSFER,
+      p_expected_from_version: 2,
+      p_expected_to_version: 3,
+    });
+  });
+
+  it.each([
+    ["bad id", { transferId: "nope" }],
+    ["missing version", { expectedToVersion: 0 }],
+  ])("rejects invalid input (%s) before the RPC", async (_label, override) => {
+    expect(await deleteTransfer({ ...deleteParams, ...override })).toHaveProperty("error");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it.each(["部長", "副部長", "一般部員", "仮部員"])("refuses %s before the RPC", async (name) => {
+    roleName = name;
+    expect(await deleteTransfer(deleteParams)).toHaveProperty("error");
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["transfer_conflict", "55000", { error: "他の操作で更新されています。再読み込みしてください", errorKey: "transfer_conflict" }],
+    ["transfer_past_fiscal_year", "42501", { error: "過年度の資金移動を変更できるのは管理者のみです" }],
+    ["transfer_not_found", "P0002", { error: "対象のデータが見つかりません", errorKey: "transfer_not_found" }],
+    ["Accounting system user not configured", "P0002", { error: "会計アカウントが設定されていません。管理者に連絡してください。" }],
+    ["db down", "XX000", { error: "資金移動の削除に失敗しました" }],
+  ])("maps the RPC error %s", async (message, code, expected) => {
+    rpc.mockResolvedValue({ data: null, error: { message, code } });
+    expect(await deleteTransfer(deleteParams)).toEqual(expected);
   });
 });

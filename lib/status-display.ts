@@ -46,6 +46,29 @@ export const TRANSACTION_STATUS_DISPLAY = {
   },
 } as const satisfies Record<string, StatusDisplay>;
 
+/**
+ * Display-only status of a transfer (資金移動). The database keeps `approved`;
+ * a transfer is processed by accounting when it is registered. Not the
+ * `refunded` label, which carries the subsidy-purchase meaning.
+ */
+export const TRANSFER_STATUS_DISPLAY = {
+  label: "処理済",
+  variant: "neutral",
+  description: "資金移動は登録時点で会計が処理済みです",
+} as const satisfies StatusDisplay;
+
+/** Status display of a ledger row; transfers show the transfer label. */
+export function getTransactionStatusDisplay(
+  status: string,
+  transactionKind?: string | null,
+): StatusDisplay {
+  // Legacy pending transfer legs keep the ordinary 受付中 label.
+  if (transactionKind === "transfer" && status === "approved") {
+    return TRANSFER_STATUS_DISPLAY;
+  }
+  return getStatusDisplay("transaction", status);
+}
+
 // Keys follow the subsidy flow order in docs/manual/business-flows/flows.md.
 // Dropdown options and the status guide render in this order.
 export const SUBSIDY_STATUS_DISPLAY = {
