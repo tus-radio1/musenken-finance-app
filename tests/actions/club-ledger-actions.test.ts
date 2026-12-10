@@ -44,11 +44,17 @@ describe.each(["部長", "副部長"])("club ledger for %s", (name) => {
   beforeEach(() => { roleName = name; });
 
   it("reads club transactions with wallet names, budget and read-only row metadata", async () => {
+    const balances = [{ id: WALLET, name: "金庫", is_active: true, balance: 100 }];
+    rpc.mockResolvedValue({ data: balances, error: null });
     const result = await fetchLedgerTransactions({ accountingGroupId: CLUB, fyYear: 2026 });
     expect(result).toMatchObject({
       data: [expect.objectContaining({ description: "Club income", accounting_group_type: "club", financial_account_name: "金庫" })],
       budgetAmount: 1000, carryoverAmount: 100,
+      walletBalances: balances,
     });
+    // Issue #67: read-only officers get the cross-group balance read, never a write RPC.
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledWith("get_wallet_balances", { p_fiscal_year_id: 2026 });
     expect(db.calls.map((call) => call.table)).toEqual(expect.arrayContaining([
       "accounting_groups", "transactions", "subsidy_items", "budgets", "financial_accounts",
     ]));

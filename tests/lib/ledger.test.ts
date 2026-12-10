@@ -398,18 +398,19 @@ describe("totals with subsidy links", () => {
     expect(calculateLedgerTotals(rows, 20000, 0)).toEqual({ income: 0, expense: 12000, budgetRemaining: 8000 });
   });
 
-  it("excludes an unreceived grant from club income but keeps wallet balances unchanged", () => {
+  it("excludes an unreceived grant from club income and still counts the purchase as expense", () => {
     const rows = [
       { amount: 6000, approval_status: "approved", transaction_kind: "income", financial_account_id: "cash", subsidy_link: grantLink },
       { amount: 1000, approval_status: "approved", transaction_kind: "income", financial_account_id: "cash" },
       { amount: -3000, approval_status: "refunded", transaction_kind: "expense", financial_account_id: "cash", subsidy_link: purchaseLink },
     ];
 
-    const summary = calculateClubLedgerSummary(rows, rows, [{ id: "cash", name: "Cash" }]);
+    // Wallet balances are computed by get_wallet_balances (Issue #67), which
+    // counts the approved grant row like any other approved row.
+    const summary = calculateClubLedgerSummary(rows);
 
     expect(summary.income).toBe(1000);
     expect(summary.expense).toBe(3000);
-    expect(summary.walletBalances).toEqual({ cash: 4000 });
   });
 
   it("counts a received grant as club income", () => {
@@ -417,6 +418,6 @@ describe("totals with subsidy links", () => {
       { amount: 6000, approval_status: "received", transaction_kind: "income", subsidy_link: grantLink },
     ];
 
-    expect(calculateClubLedgerSummary(rows, rows, []).income).toBe(6000);
+    expect(calculateClubLedgerSummary(rows).income).toBe(6000);
   });
 });

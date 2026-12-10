@@ -3,7 +3,8 @@ import {
   calculateIncomeTotal,
   calculateExpenseTotal,
   calculateClubLedgerSummary,
-  type FinancialAccountInfo,
+  selectWalletBalancesForDisplay,
+  type WalletBalance,
 } from "@/lib/ledger";
 import {
   canViewClubLedger,
@@ -17,11 +18,6 @@ import type { RoleAccessContext } from "@/lib/roles/types";
 // ---------------------------------------------------------------------------
 
 describe("calculateClubLedgerSummary", () => {
-  const accounts: FinancialAccountInfo[] = [
-    { id: "cash", name: "金庫" },
-    { id: "bank", name: "銀行口座" },
-  ];
-
   it("computes income and expense excluding transfers", () => {
     const rows = [
       { amount: 5000, transaction_kind: "income", financial_account_id: "cash", approval_status: "approved" },
@@ -30,7 +26,7 @@ describe("calculateClubLedgerSummary", () => {
       { amount: -3000, transaction_kind: "transfer", financial_account_id: "bank", approval_status: "approved" },
     ];
 
-    const result = calculateClubLedgerSummary(rows, rows, accounts);
+    const result = calculateClubLedgerSummary(rows);
     expect(result.income).toBe(5000);
     expect(result.expense).toBe(2000);
     expect(result.balance).toBe(3000);
@@ -43,38 +39,18 @@ describe("calculateClubLedgerSummary", () => {
       { amount: -500, transaction_kind: "expense", financial_account_id: "cash", approval_status: "rejected" },
     ];
 
-    const result = calculateClubLedgerSummary(rows, rows, accounts);
+    const result = calculateClubLedgerSummary(rows);
     expect(result.income).toBe(1000);
     expect(result.expense).toBe(0);
   });
 
-  it("calculates wallet balances across all approved transactions", () => {
+  it("does not derive wallet balances from the selected group's rows (Issue #67)", () => {
     const rows = [
       { amount: 10000, transaction_kind: "income", financial_account_id: "cash", approval_status: "approved" },
-      { amount: -3000, transaction_kind: "expense", financial_account_id: "cash", approval_status: "approved" },
-      { amount: 5000, transaction_kind: "income", financial_account_id: "bank", approval_status: "approved" },
-      { amount: -2000, transaction_kind: "transfer", financial_account_id: "bank", approval_status: "approved" },
-      { amount: 2000, transaction_kind: "transfer", financial_account_id: "cash", approval_status: "approved" },
     ];
 
-    const result = calculateClubLedgerSummary(rows, rows, accounts);
-    // cash: 10000 - 3000 + 2000 = 9000
-    expect(result.walletBalances["cash"]).toBe(9000);
-    // bank: 5000 - 2000 = 3000
-    expect(result.walletBalances["bank"]).toBe(3000);
-  });
-
-  it("transfer does not affect total balance", () => {
-    const rows = [
-      { amount: 10000, transaction_kind: "income", financial_account_id: "cash", approval_status: "approved" },
-      { amount: -5000, transaction_kind: "transfer", financial_account_id: "cash", approval_status: "approved" },
-      { amount: 5000, transaction_kind: "transfer", financial_account_id: "bank", approval_status: "approved" },
-    ];
-
-    const result = calculateClubLedgerSummary(rows, rows, accounts);
-    const totalBalance = Object.values(result.walletBalances).reduce((s, v) => s + v, 0);
-    // Total should be 10000 (income) - transfers cancel out
-    expect(totalBalance).toBe(10000);
+    const result = calculateClubLedgerSummary(rows);
+    expect(result).not.toHaveProperty("walletBalances");
   });
 
   it("calculates transfer total from positive approved transfer amounts", () => {
@@ -84,19 +60,70 @@ describe("calculateClubLedgerSummary", () => {
       { amount: 2000, transaction_kind: "transfer", financial_account_id: "cash", approval_status: "pending" },
     ];
 
-    const result = calculateClubLedgerSummary(rows, rows, accounts);
+    const result = calculateClubLedgerSummary(rows);
     // Only the approved positive transfer counts
     expect(result.transferTotal).toBe(3000);
   });
 
   it("handles empty rows", () => {
-    const result = calculateClubLedgerSummary([], [], accounts);
-    expect(result.income).toBe(0);
-    expect(result.expense).toBe(0);
-    expect(result.balance).toBe(0);
-    expect(result.transferTotal).toBe(0);
-    expect(result.walletBalances["cash"]).toBe(0);
-    expect(result.walletBalances["bank"]).toBe(0);
+    expect(calculateClubLedgerSummary([])).toEqual({
+      income: 0,
+      expense: 0,
+      balance: 0,
+      transferTotal: 0,
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// selectWalletBalancesForDisplay (balances come from get_wallet_balances)
+// ---------------------------------------------------------------------------
+
+describe("selectWalletBalancesForDisplay", () => {
+  const cash: WalletBalance = { id: "cash", name: "金庫", is_active: true, balance: 9000 };
+  const bank: WalletBalance = { id: "bank", name: "銀行口座", is_active: true, balance: 3000 };
+
+  it("shows every active wallet and totals them", () => {
+    const result = selectWalletBalancesForDisplay([cash, bank]);
+    expect(result.wallets).toEqual([cash, bank]);
+    expect(result.total).toBe(12000);
+  });
+
+  it("shows an active wallet even when its balance is zero", () => {
+    const empty = { ...bank, balance: 0 };
+    const result = selectWalletBalancesForDisplay([cash, empty]);
+    expect(result.wallets).toEqual([cash, empty]);
+    expect(result.total).toBe(9000);
+  });
+
+  it("shows an inactive wallet that still holds money and counts it in the total", () => {
+    const retired: WalletBalance = { id: "old", name: "旧口座", is_active: false, balance: 1500 };
+    const result = selectWalletBalancesForDisplay([cash, bank, retired]);
+    expect(result.wallets).toEqual([cash, bank, retired]);
+    expect(result.total).toBe(13500);
+  });
+
+  it("shows an inactive wallet with a negative balance", () => {
+    const overdrawn: WalletBalance = { id: "old", name: "旧口座", is_active: false, balance: -200 };
+    const result = selectWalletBalancesForDisplay([cash, overdrawn]);
+    expect(result.wallets).toEqual([cash, overdrawn]);
+    expect(result.total).toBe(8800);
+  });
+
+  it("hides an inactive wallet with a zero balance", () => {
+    const retired: WalletBalance = { id: "old", name: "旧口座", is_active: false, balance: 0 };
+    const result = selectWalletBalancesForDisplay([cash, retired]);
+    expect(result.wallets).toEqual([cash]);
+    expect(result.total).toBe(9000);
+  });
+
+  it("keeps the RPC order", () => {
+    const result = selectWalletBalancesForDisplay([bank, cash]);
+    expect(result.wallets.map((w) => w.id)).toEqual(["bank", "cash"]);
+  });
+
+  it("handles no wallets", () => {
+    expect(selectWalletBalancesForDisplay([])).toEqual({ wallets: [], total: 0 });
   });
 });
 

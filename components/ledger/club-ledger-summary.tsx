@@ -3,23 +3,31 @@
 /**
  * Club-wide ledger summary cards.
  * Shows: income, expense, balance, wallet balances, and transfer total.
+ *
+ * Wallet balances come from the get_wallet_balances RPC (Issue #67): every
+ * accounting group's approved-onward transactions through the end of the
+ * selected fiscal year. Inactive wallets that still hold money are shown with
+ * a "（停止中）" note; 合計残高 always covers every wallet.
  */
 
 import { formatCurrency } from "@/lib/format";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import type { ClubLedgerSummary as ClubSummaryType } from "@/lib/ledger";
-import type { FinancialAccountInfo } from "./types";
+import {
+  selectWalletBalancesForDisplay,
+  type ClubLedgerSummary as ClubSummaryType,
+  type WalletBalance,
+} from "@/lib/ledger";
 
 type Props = {
   summary: ClubSummaryType;
-  financialAccounts: FinancialAccountInfo[];
+  /** undefined while loading; null when the balance read failed. */
+  walletBalances: WalletBalance[] | null | undefined;
 };
 
-export function ClubLedgerSummary({ summary, financialAccounts }: Props) {
-  const totalBalance = Object.values(summary.walletBalances).reduce(
-    (sum, v) => sum + v,
-    0,
-  );
+export function ClubLedgerSummary({ summary, walletBalances }: Props) {
+  const walletDisplay = walletBalances
+    ? selectWalletBalancesForDisplay(walletBalances)
+    : null;
 
   return (
     <Card>
@@ -52,24 +60,42 @@ export function ClubLedgerSummary({ summary, financialAccounts }: Props) {
         </div>
 
         {/* Wallet balances */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {financialAccounts.map((fa) => (
-            <div key={fa.id} className="bg-muted rounded p-4">
-              <div className="text-sm text-muted-foreground">
-                {fa.name}残高
-              </div>
-              <div className="text-xl font-semibold">
-                {formatCurrency(summary.walletBalances[fa.id] || 0)}
+        {walletDisplay ? (
+          <div className="space-y-2">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {walletDisplay.wallets.map((wallet) => (
+                <div key={wallet.id} className="bg-muted rounded p-4">
+                  <div className="text-sm text-muted-foreground">
+                    {wallet.name}残高
+                    {!wallet.is_active && "（停止中）"}
+                  </div>
+                  <div
+                    className={`text-xl font-semibold ${wallet.balance < 0 ? "text-expense" : ""}`}
+                  >
+                    {formatCurrency(wallet.balance)}
+                  </div>
+                </div>
+              ))}
+              <div className="bg-muted rounded p-4">
+                <div className="text-sm text-muted-foreground">合計残高</div>
+                <div
+                  className={`text-xl font-semibold ${walletDisplay.total < 0 ? "text-expense" : ""}`}
+                >
+                  {formatCurrency(walletDisplay.total)}
+                </div>
               </div>
             </div>
-          ))}
-          <div className="bg-muted rounded p-4">
-            <div className="text-sm text-muted-foreground">合計残高</div>
-            <div className="text-xl font-semibold">
-              {formatCurrency(totalBalance)}
-            </div>
+            <p className="text-xs text-muted-foreground">
+              残高は全会計グループの取引（承認待ち・却下・削除済みを除く）を、選択年度の末日まで累計した額です。
+            </p>
           </div>
-        </div>
+        ) : (
+          <div className="bg-muted rounded p-4 text-sm text-muted-foreground">
+            {walletBalances === null
+              ? "財布別残高を取得できませんでした。時間をおいて再度お試しください。"
+              : "財布別残高を読み込み中です…"}
+          </div>
+        )}
 
         {/* Transfer total */}
         {summary.transferTotal > 0 && (
