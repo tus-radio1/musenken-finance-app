@@ -66,7 +66,9 @@ export async function readApprovalQueue(ctx: Context): Promise<ApprovalQueueResu
     .eq("approval_status", "pending")
     .is("deleted_at", null)
     .neq("transaction_kind", "transfer")
-    .neq("created_by", profileId);
+    // created_by is nullable and `neq` would drop NULL rows too; the server
+    // can still decide those, so keep them. The count shares this filter.
+    .or(`created_by.is.null,created_by.neq.${profileId}`);
   if (!admin && typeof currentFiscalYear !== "undefined") {
     query = query.eq("fiscal_year_id", currentFiscalYear);
   }

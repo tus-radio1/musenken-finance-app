@@ -8,6 +8,7 @@ const OTHER = "22222222-2222-4222-8222-222222222222";
 type TestRole = { name: string; type: string };
 const ACCOUNTING: TestRole = { name: "会計", type: "accounting" };
 let role: TestRole = ACCOUNTING;
+let currentYear: number | null = 2026;
 let db: ReturnType<typeof createSupabaseMock>;
 
 vi.mock("server-only", () => ({}));
@@ -29,9 +30,15 @@ const { default: Home } = await import("@/app/(authenticated)/page");
 
 beforeEach(() => {
   role = ACCOUNTING;
+  currentYear = 2026;
   db = createSupabaseMock((call) => {
     const isQueue = call.table === "transactions" && hasFilter(call, "eq", "approval_status");
-    if (call.table === "fiscal_years") return { data: { year: 2026 } };
+    if (call.table === "fiscal_years") {
+      // `.eq("is_current", true)` is the current-year lookup; otherwise the latest-year fallback.
+      return hasFilter(call, "eq", "is_current")
+        ? { data: currentYear === null ? null : { year: currentYear } }
+        : { data: [{ year: 2025 }] };
+    }
     if (call.table === "financial_accounts") {
       return { data: [{ id: "w1", name: "現金", type: "cash", is_active: true, display_order: 1 }] };
     }
@@ -81,8 +88,32 @@ describe("home approval queue", () => {
     const queueCalls = db.calls.filter(
       (c) =>
         (c.table === "transactions" && hasFilter(c, "eq", "approval_status")) ||
-        c.table === "subsidy_item_links",
+        c.table === "subsidy_item_links" ||
+        (c.table === "subsidy_items" && hasFilter(c, "eq", "status")),
     );
     expect(queueCalls).toHaveLength(0);
+  });
+
+  const queueQueries = () =>
+    db.calls.filter(
+      (c) =>
+        (c.table === "transactions" && hasFilter(c, "eq", "approval_status")) ||
+        (c.table === "subsidy_items" && hasFilter(c, "eq", "status")),
+    );
+
+  it("gives 会計 an empty queue without querying when no year is current, ignoring the latest-year fallback", async () => {
+    currentYear = null;
+    const html = await render();
+    expect(html).toContain("承認待ちの申請はありません");
+    expect(html).not.toContain("Queue snack");
+    expect(queueQueries()).toHaveLength(0);
+  });
+
+  it("keeps showing the queue to admin when no year is current", async () => {
+    role = { name: "Local Admin", type: "admin" };
+    currentYear = null;
+    const html = await render();
+    expect(html).toContain("Queue snack");
+    expect(queueQueries().length).toBeGreaterThan(0);
   });
 });

@@ -61,7 +61,11 @@ describe("readApprovalQueue", () => {
     expect(call.filters).toContainEqual({ method: "eq", args: ["approval_status", "pending"] });
     expect(call.filters).toContainEqual({ method: "is", args: ["deleted_at", null] });
     expect(call.filters).toContainEqual({ method: "neq", args: ["transaction_kind", "transfer"] });
-    expect(call.filters).toContainEqual({ method: "neq", args: ["created_by", ME] });
+    expect(call.filters).toContainEqual({
+      method: "or",
+      args: [`created_by.is.null,created_by.neq.${ME}`],
+    });
+    expect(hasFilter(call, "neq", "created_by")).toBe(false);
     expect(call.filters).toContainEqual({ method: "order", args: ["created_at", { ascending: true }] });
     expect(call.filters).toContainEqual({ method: "limit", args: [QUEUE_LIMIT] });
   });
@@ -104,6 +108,17 @@ describe("readApprovalQueue", () => {
       id: "t1", groupName: "Team", creatorName: "Sato", amount: -1200, mode: "inline", fiscalYear: FY,
     });
     expect(result.rows[1]).toMatchObject({ groupName: "Club", creatorName: "会計" });
+  });
+
+  it("keeps a row whose creator is NULL, which the server can still decide", async () => {
+    const { supabase, calls } = setup({
+      transactions: { data: [tx({ id: "t-null", created_by: null })], count: 1 },
+    });
+    const result = await run(supabase);
+    expect(result.rows).toHaveLength(1);
+    expect(result.rows[0]).toMatchObject({ id: "t-null", creatorId: null, creatorName: "不明", mode: "inline" });
+    expect(result.totalCount).toBe(1);
+    expect(calls.filter((c) => c.table === "profiles")).toHaveLength(0);
   });
 
   it("does not look up the 会計 system user as a profile", async () => {

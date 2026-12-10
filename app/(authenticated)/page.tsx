@@ -86,6 +86,9 @@ export default async function Home() {
   if (profileId) mySubQuery = mySubQuery.eq("applicant_id", profileId);
   if (typeof fyYear !== "undefined") mySubQuery = mySubQuery.eq("fiscal_year_id", fyYear);
 
+  // 会計の承認範囲は is_current の年度だけ。最新年度へのフォールバックは使わない
+  // （管理者は年度で絞らないので影響しない）
+  const currentFyYear: number | undefined = fyCurrent?.year ?? undefined;
   // 承認待ちの一覧は管理者・会計だけが読み込む（他のロールのホームは従来どおり）
   const isApprover = isAdminOrAccounting(access);
   const queuePromise = isApprover
@@ -93,12 +96,12 @@ export default async function Home() {
         supabase,
         profileId,
         access,
-        currentFiscalYear: fyYear,
+        currentFiscalYear: currentFyYear,
         groups: allGroups,
       })
     : Promise.resolve(EMPTY_APPROVAL_QUEUE);
   const pendingSubsidyPromise = isApprover
-    ? readPendingSubsidyCount(supabase, access, fyYear)
+    ? readPendingSubsidyCount(supabase, access, currentFyYear)
     : Promise.resolve(null);
 
   const [
