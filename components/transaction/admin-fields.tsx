@@ -24,9 +24,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Combobox } from "@/components/ui/combobox";
+import { buildMemberOptions } from "@/lib/member-options";
 import { ROLE_TYPES } from "@/lib/roles/constants";
 import type { formSchema } from "@/lib/schema";
 import { getStatusDisplay } from "@/lib/status-display";
+
+/** 承認者の「(未設定)」を表す値 (保存時に null へ変換される) */
+const APPROVER_CLEAR_VALUE = "clear";
 
 type FormInputValues = z.input<typeof formSchema>;
 type FormOutputValues = z.output<typeof formSchema>;
@@ -54,13 +59,13 @@ export function AdminFields({
 
   if (!isEditing) return null;
 
-  // 会計ユーザーを含むユーザーリスト
-  const buildOptions = () => {
-    if (!users) return [];
-    return users.some((u) => u.id === accountingUserId)
-      ? users
-      : [{ id: accountingUserId, name: "会計" }, ...users];
-  };
+  // 会計を先頭に置いた部員候補
+  const memberOptions = buildMemberOptions(users ?? [], accountingUserId);
+  // 承認者は「(未設定)」を先頭に置く。値は従来どおり "clear" で送る
+  const approverOptions = [
+    { value: APPROVER_CLEAR_VALUE, label: "(未設定)" },
+    ...memberOptions,
+  ];
 
   return (
     <>
@@ -69,32 +74,20 @@ export function AdminFields({
         <FormField
           control={form.control}
           name="created_by"
-          render={({ field }) => {
-            const options = buildOptions();
-            return (
-              <FormItem>
-                <FormLabel>申請者</FormLabel>
-                <Select
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>申請者</FormLabel>
+              <FormControl>
+                <Combobox
+                  options={memberOptions}
+                  value={field.value}
                   onValueChange={field.onChange}
-                  defaultValue={field.value}
-                >
-                  <FormControl>
-                    <SelectTrigger>
-                      <SelectValue placeholder="申請者を選択" />
-                    </SelectTrigger>
-                  </FormControl>
-                  <SelectContent>
-                    {options.map((u) => (
-                      <SelectItem key={u.id} value={u.id}>
-                        {u.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FormMessage />
-              </FormItem>
-            );
-          }}
+                  placeholder="申請者を選択"
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
         />
       )}
 
@@ -141,35 +134,20 @@ export function AdminFields({
         <FormField
           control={form.control}
           name="approved_by"
-          render={({ field }) => {
-            const options = buildOptions();
-            return (
-              <FormItem>
-                <FormLabel>承認者</FormLabel>
-                <Select
-                  onValueChange={field.onChange}
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>承認者</FormLabel>
+              <FormControl>
+                <Combobox
+                  options={approverOptions}
                   value={field.value || undefined}
-                >
-                  <FormControl>
-                    <SelectTrigger>
-                      <SelectValue placeholder="承認者を選択" />
-                    </SelectTrigger>
-                  </FormControl>
-                  <SelectContent>
-                    <SelectItem value="clear" className="text-gray-400">
-                      (未設定)
-                    </SelectItem>
-                    {options.map((u) => (
-                      <SelectItem key={u.id} value={u.id}>
-                        {u.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <FormMessage />
-              </FormItem>
-            );
-          }}
+                  onValueChange={field.onChange}
+                  placeholder="承認者を選択"
+                />
+              </FormControl>
+              <FormMessage />
+            </FormItem>
+          )}
         />
       )}
     </>

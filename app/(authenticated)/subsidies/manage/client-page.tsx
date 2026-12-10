@@ -15,6 +15,8 @@ import {
 import { useReceiptUpload } from "@/components/receipt/use-receipt-upload";
 import { toast } from "sonner";
 import { dateInputValueToJstTimestamp, toDateInputValue } from "@/lib/date";
+import { buildMemberOptions } from "@/lib/member-options";
+import { ACCOUNTING_USER_ID_FALLBACK } from "@/lib/system-config.shared";
 
 import { ManageFilterBar } from "./_components/manage-filter-bar";
 import { ManageMobileCardList } from "./_components/manage-mobile-card-list";
@@ -89,18 +91,11 @@ export function SubsidiesManageClientPage({
   canManageGrants?: boolean;
   today?: string;
 }) {
-  const ACCOUNTING_USER_ID =
+  const accountingUserId =
     process.env.NEXT_PUBLIC_ACCOUNTING_SYSTEM_USER_ID ??
-    "9701edd2-bd9d-4d57-9dd6-7235686103bf";
-
-  const augmentedProfiles = profiles.some(
-    (p) => p.id === ACCOUNTING_USER_ID,
-  )
-    ? profiles
-    : [
-        { id: ACCOUNTING_USER_ID, name: "会計" },
-        ...profiles,
-      ];
+    ACCOUNTING_USER_ID_FALLBACK;
+  // 申請者の候補は会計を先頭にそろえる
+  const memberOptions = buildMemberOptions(profiles, accountingUserId);
 
   // --- フィルタ・ソート状態 ---
   const router = useRouter();
@@ -409,8 +404,8 @@ export function SubsidiesManageClientPage({
       setEditingItem(null);
     } else {
       toast.success("申請情報を更新しました");
-      const updatedProfile = augmentedProfiles.find(
-        (p) => p.id === editForm.applicant_id,
+      const updatedProfile = memberOptions.find(
+        (option) => option.value === editForm.applicant_id,
       );
       const updatedGroup = accountingGroups.find(
         (g) => g.id === editForm.accounting_group_id,
@@ -428,7 +423,7 @@ export function SubsidiesManageClientPage({
                 term: parseInt(editForm.term, 10),
                 actual_expense: isLinked ? i.actual_expense : editForm.actual_amount,
                 applicant_name: updatedProfile
-                  ? updatedProfile.name
+                  ? updatedProfile.label
                   : i.applicant_name,
                 accounting_group_name: updatedGroup
                   ? updatedGroup.name
@@ -594,7 +589,7 @@ export function SubsidiesManageClientPage({
         sortKey={sortKey}
         sortOrder={sortOrder}
         onSortToggle={handleSortToggle}
-        profiles={augmentedProfiles}
+        memberOptions={memberOptions}
       />
 
       {/* モバイルカード一覧 (xl未満) */}
@@ -642,7 +637,7 @@ export function SubsidiesManageClientPage({
         isAdmin={isAdmin}
         isLinked={editingItem?.ledger_mode === "linked"}
         linkedContentLocked={editingItem ? hasItemLinks(editingItem) : false}
-        profiles={augmentedProfiles}
+        memberOptions={memberOptions}
         accountingGroups={accountingGroups}
         file={file}
         onFileChange={setFile}

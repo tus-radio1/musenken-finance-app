@@ -9,6 +9,8 @@ import {
 } from "@/lib/audit-log-display";
 import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
+import { buildMemberOptions } from "@/lib/member-options";
+import { getAccountingUserIdSync } from "@/lib/system-config";
 import { AccessDenied } from "@/components/feedback/access-denied";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { ErrorState } from "@/components/feedback/error-state";
@@ -16,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ActorFilter } from "./_components/actor-filter";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 const selectClass = "h-9 w-full rounded-md border border-input bg-background px-3 text-sm";
@@ -62,6 +65,17 @@ export default async function AuditLogsPage({ searchParams }: Props) {
     </PageShell>;
   }
   const actors = new Map((profiles.data ?? []).map((profile) => [profile.id, profile.name]));
+  // 変更者の候補: 「すべて」、会計、部員の順 (削除済みの部員も履歴には現れる)
+  const actorOptions = [
+    { value: "", label: "すべて" },
+    ...buildMemberOptions(
+      (profiles.data ?? []).map((profile) => ({
+        id: profile.id,
+        name: `${profile.name || "不明"}${profile.deleted_at ? "（削除済み）" : ""}`,
+      })),
+      getAccountingUserIdSync(),
+    ),
+  ];
   const total = logs.count ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / AUDIT_PAGE_SIZE));
 
@@ -84,12 +98,7 @@ export default async function AuditLogsPage({ searchParams }: Props) {
       </div>
       <div className="space-y-2">
         <Label htmlFor="audit-actor">変更者</Label>
-        <select id="audit-actor" name="actor" defaultValue={params.actor ?? ""} className={selectClass}>
-          <option value="">すべて</option>
-          {(profiles.data ?? []).map((profile) => <option key={profile.id} value={profile.id}>
-            {profile.name || "不明"}{profile.deleted_at ? "（削除済み）" : ""}
-          </option>)}
-        </select>
+        <ActorFilter id="audit-actor" name="actor" options={actorOptions} defaultValue={params.actor ?? ""} />
       </div>
       <div className="space-y-2">
         <Label htmlFor="audit-from">開始日</Label>

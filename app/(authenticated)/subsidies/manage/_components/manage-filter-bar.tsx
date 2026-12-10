@@ -15,11 +15,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { Combobox } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
 import { getStatusOptions } from "@/lib/status-display";
+import type { MemberOption } from "@/lib/member-options";
 import type { SortKey, SortOrder } from "./types";
 
-type Profile = { id: string; name: string };
+const ALL_APPLICANTS_VALUE = "all";
+const ALL_APPLICANTS_LABEL = "すべての申請者";
 
 type ManageFilterBarProps = {
   searchQuery: string;
@@ -35,7 +38,8 @@ type ManageFilterBarProps = {
   sortKey: SortKey;
   sortOrder: SortOrder;
   onSortToggle: (key: SortKey) => void;
-  profiles: Profile[];
+  /** 申請者の候補 (会計が先頭) */
+  memberOptions: MemberOption[];
 };
 
 export function ManageFilterBar({
@@ -52,8 +56,13 @@ export function ManageFilterBar({
   sortKey,
   sortOrder,
   onSortToggle,
-  profiles,
+  memberOptions,
 }: ManageFilterBarProps) {
+  // 「すべての申請者」を先頭に置く
+  const applicantOptions = [
+    { value: ALL_APPLICANTS_VALUE, label: ALL_APPLICANTS_LABEL },
+    ...memberOptions,
+  ];
   return (
     <div className="space-y-3 bg-muted/50 p-4 rounded-lg">
       <div className="relative">
@@ -101,19 +110,13 @@ export function ManageFilterBar({
 
         <div className="w-full sm:w-40 space-y-1">
           <span id="subsidy-filter-applicant-label" className="text-sm font-medium">申請者</span>
-          <Select value={selectedApplicant} onValueChange={onApplicantChange}>
-            <SelectTrigger aria-labelledby="subsidy-filter-applicant-label">
-              <SelectValue placeholder="すべての申請者" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">すべての申請者</SelectItem>
-              {profiles.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <Combobox
+            aria-labelledby="subsidy-filter-applicant-label"
+            options={applicantOptions}
+            value={selectedApplicant}
+            onValueChange={onApplicantChange}
+            placeholder={ALL_APPLICANTS_LABEL}
+          />
         </div>
 
         <div className="w-full sm:w-40 space-y-1">
