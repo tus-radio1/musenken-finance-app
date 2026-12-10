@@ -4,7 +4,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(12);
+SELECT plan(14);
 
 -- ---------------------------------------------------------------------------
 -- Bucket and policy configuration
@@ -13,6 +13,29 @@ SELECT is(
   (SELECT public FROM storage.buckets WHERE id = 'receipts'),
   false,
   'receipts bucket is private'
+);
+
+SELECT is(
+  (SELECT file_size_limit FROM storage.buckets WHERE id = 'receipts'),
+  10485760::bigint,
+  'receipts bucket enforces the 10 MiB limit'
+);
+
+SELECT is(
+  (SELECT array_agg(mime_type ORDER BY mime_type)
+   FROM unnest((SELECT allowed_mime_types FROM storage.buckets WHERE id = 'receipts')) AS mime_type),
+  ARRAY[
+    'application/pdf',
+    'image/bmp',
+    'image/gif',
+    'image/heic',
+    'image/heif',
+    'image/jpeg',
+    'image/png',
+    'image/tiff',
+    'image/webp'
+  ]::text[],
+  'receipts bucket MIME allowlist matches the application'
 );
 
 SELECT is_empty(

@@ -283,3 +283,15 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 - RELEASE GATE for 4b (reimbursement check): cleared 2026-12-07 — see Release plan.
 - Data cleanup DONE (user ran it, main verified read-only 2026-12-07): 2 FY2026 未執行 items (9357c228-…, 31a76e70-…) receipt_url NULL, both objects deleted from bucket `receipts`, evidence_url kept. Tape-measure receipt file stays.
 - Note: Supabase MCP on prod is read-only (UPDATE rejected); prod data writes must be run by the user.
+
+## Current Work: Issue #69 direct receipt upload (Codex handoff)
+
+<!-- Maintained by the Claude main agent. Last updated: 2026-12-10. -->
+
+- Branch: `fix/issue-69-direct-receipt-upload` (from origin/develop). The PR8 8c branch `chore/subsidy-pr8c-readiness` still holds 4 unpushed handoff/runbook commits; it is untouched.
+- User decision (2026-12-10): fix via browser-direct upload to Storage with a server-issued signed upload URL (Issue's mid-term option), keeping the 10 MB limit. No interim 4 MB fix.
+- Routing: Codex (Sol read-only for spec/review, Luna xhigh for implementation). Spec call raised to effort medium because the change is security-sensitive.
+- Spec: `.claude/docs/plans/issue69-direct-upload-spec.md` (Sol, effort medium). User chose MINIMAL scope (2026-12-10): signed upload URL issuance + direct browser upload + server completion check (size/MIME via storage metadata) + bucket reconciliation migration + SSOT test + retire `uploadReceiptAction`/`bodySizeLimit`. DEFERRED to a new follow-up issue: upload-intent table, DB attachment metadata guard, automatic orphan cleanup job, content inspection.
+- Prod fact (read-only, 2026-12-10): prod bucket `receipts` has `file_size_limit = NULL` (staging 10485760); MIME list matches. The reconciliation migration is a release gate.
+- Status (2026-12-10): DONE on branch — commits a8d2e20 (bucket migration 20261210100000), dcdea59 (issue/complete actions), 5ec6e63 (client direct transfer), afa1feb (review fixes: protected mismatch cleanup, generation-owned pending paths, stale-state checks, CSP localhost dev-only, tests), 413843d (re-discard after a cancelled transfer settles). Sol reviews: FIX-FIRST → FIX-FIRST (regression) → SHIP (`.claude/logs/codex/*-issue69-rereview2.md`). Main verified on 413843d: lint, typecheck, vitest 1178, db reset, db lint, pgTAP 2712, build, E2E desktop 99 passed / 2 skipped. Follow-up hardening issue #183 (intents, DB attachment guard, orphan cleanup, magic bytes). Next: PR → develop, CI, merge, release PR → main, user approves Production Deploy Supabase, read-only check prod bucket file_size_limit = 10485760, exact-10MiB PDF check on a deployed environment (Issue acceptance), then close #69.
+- Acceptance: npm run lint; npm run typecheck; npm test; supabase db reset --local; supabase db lint --local --fail-on error --level error; supabase test db --local; npm run build; npm run e2e -- --project=desktop.

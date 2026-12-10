@@ -197,12 +197,10 @@ vi.mock("@/lib/auth/context", () => {
 
 const {
   createTransaction,
-  uploadReceiptAction,
   updateTransactionStatus,
   updateTransaction,
   deleteTransaction,
 } = await import("@/app/actions");
-const { createAdminClient } = await import("@/utils/supabase/server");
 const { removeUnreferencedReceipt } = await import("@/lib/receipt-storage");
 
 // ---------------------------------------------------------------------------
@@ -773,15 +771,6 @@ describe("createTransaction", () => {
     expect(removeUnreferencedReceipt).not.toHaveBeenCalled();
   });
 
-  it("rejects Tier 7 receipt uploads before creating a service-role client", async () => {
-    actor = "tier7";
-    vi.mocked(createAdminClient).mockClear();
-
-    const result = await uploadReceiptAction(new FormData());
-
-    expect(result).toHaveProperty("error");
-    expect(createAdminClient).not.toHaveBeenCalled();
-  });
 
   // Bug (item 4): only the club case was checked, not group membership.
   it("rejects filing into a restricted group the user has no role in", async () => {

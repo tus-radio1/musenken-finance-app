@@ -1,7 +1,7 @@
 /**
  * 領収書・根拠書類アップロードの共有定数とバリデーション。
  *
- * サーバー (uploadReceiptAction) とクライアント (事前チェック・UI 表示) の
+ * サーバー (署名 URL 発行・完了確認) とクライアント (事前チェック・UI 表示) の
  * 両方から参照されるため、サーバー専用モジュールを import してはならない。
  */
 
@@ -10,12 +10,6 @@ export const MAX_RECEIPT_FILE_SIZE_MB = 10;
 
 /** Maximum upload size in bytes (enforced by client pre-check and server). */
 export const MAX_RECEIPT_FILE_SIZE_BYTES = MAX_RECEIPT_FILE_SIZE_MB * 1024 * 1024;
-
-/**
- * Server Action body size limit. Larger than the file limit to leave headroom
- * for multipart encoding overhead (boundaries, headers, other fields).
- */
-export const RECEIPT_SERVER_ACTION_BODY_LIMIT = "12mb";
 
 /**
  * Allowed MIME types mapped to the extension the server uses for the stored

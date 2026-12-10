@@ -80,7 +80,7 @@ async function persistSubsidyItem(
   if (isTier7(authResult.access)) return { error: "申請の作成権限がありません" };
   const auth = authResult.context;
 
-  // The evidence file must be an object the caller uploaded via uploadReceiptAction.
+  // The evidence file must be an object uploaded through the receipt upload flow.
   if (!isReceiptPathOwnedBy(validatedValues.evidence_url, auth.userId)) {
     return { error: RECEIPT_PATH_ERROR_MESSAGE };
   }
