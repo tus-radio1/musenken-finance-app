@@ -2,110 +2,102 @@
 
 /**
  * 支援金申請一覧: フィルタ・検索バー
- * 種別・収支区分・会計区分・状態のフィルタと項目名検索を提供する。
+ * 項目名の検索と、種別・収支・会計区分・状態の絞り込み。条件は URL に持ち、
+ * サーバーが全件から絞る。
  */
 
-import { Search, Filter } from "lucide-react";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { useMemo } from "react";
+import { FilterBar } from "@/components/filters/filter-bar";
+import { SearchFilter } from "@/components/filters/search-filter";
+import { SelectFilter } from "@/components/filters/select-filter";
+import type { FilterParamPatch } from "@/lib/filter-params";
+import type { SubsidyItemFilters } from "@/lib/subsidy-item-filters";
+import { CATEGORY_LABELS } from "@/lib/constants/subsidy";
 import { getStatusOptions } from "@/lib/status-display";
 
-type AccountingGroup = { id: string; name: string };
+const CATEGORY_OPTIONS = [
+  { value: "activity", label: CATEGORY_LABELS.activity },
+  { value: "league", label: CATEGORY_LABELS.league },
+  { value: "special", label: CATEGORY_LABELS.special },
+];
+
+const INCOME_OPTIONS = [
+  { value: "expense", label: "支出" },
+  { value: "income", label: "収入" },
+];
 
 type ItemsFilterBarProps = {
-  searchQuery: string;
-  onSearchQueryChange: (query: string) => void;
-  categoryFilter: string;
-  onCategoryFilterChange: (category: string) => void;
-  incomeTypeFilter: string;
-  onIncomeTypeFilterChange: (incomeType: string) => void;
-  accountingGroupFilter: string;
-  onAccountingGroupFilterChange: (group: string) => void;
-  statusFilter: string;
-  onStatusFilterChange: (status: string) => void;
-  accountingGroups: AccountingGroup[];
+  filters: SubsidyItemFilters;
+  onChange: (patch: FilterParamPatch) => void;
+  onClear: () => void;
+  hasActiveFilter: boolean;
+  accountingGroups: { id: string; name: string }[];
+  /** 表示中の行数と、条件に合う総数 */
+  resultCount: { shown: number; total: number };
 };
 
 export function ItemsFilterBar({
-  searchQuery,
-  onSearchQueryChange,
-  categoryFilter,
-  onCategoryFilterChange,
-  incomeTypeFilter,
-  onIncomeTypeFilterChange,
-  accountingGroupFilter,
-  onAccountingGroupFilterChange,
-  statusFilter,
-  onStatusFilterChange,
+  filters,
+  onChange,
+  onClear,
+  hasActiveFilter,
   accountingGroups,
+  resultCount,
 }: ItemsFilterBarProps) {
+  const groupOptions = useMemo(
+    () => accountingGroups.map((g) => ({ value: g.id, label: g.name })),
+    [accountingGroups],
+  );
+  const statusOptions = useMemo(
+    () =>
+      getStatusOptions("subsidy").map(({ value, label }) => ({ value, label })),
+    [],
+  );
+
   return (
-    <div className="flex flex-col gap-3">
-      <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" aria-hidden="true" />
-        <Input
-          placeholder="概要で検索..."
-          value={searchQuery}
-          onChange={(e) => onSearchQueryChange(e.target.value)}
-          className="pl-9"
-        />
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Filter className="h-4 w-4 text-muted-foreground shrink-0" aria-hidden="true" />
-        <Select value={categoryFilter} onValueChange={onCategoryFilterChange}>
-          <SelectTrigger className="w-[160px]">
-            <SelectValue placeholder="種別" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">すべての種別</SelectItem>
-            <SelectItem value="activity">活動支援金</SelectItem>
-            <SelectItem value="league">連盟登録支援金</SelectItem>
-            <SelectItem value="special">特別支援金</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select value={incomeTypeFilter} onValueChange={onIncomeTypeFilterChange}>
-          <SelectTrigger className="w-[130px]">
-            <SelectValue placeholder="支出・収入" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">支出・収入</SelectItem>
-            <SelectItem value="expense">支出</SelectItem>
-            <SelectItem value="income">収入</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select value={accountingGroupFilter} onValueChange={onAccountingGroupFilterChange}>
-          <SelectTrigger className="w-[160px]">
-            <SelectValue placeholder="会計区分" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">すべての会計区分</SelectItem>
-            {accountingGroups.map((g) => (
-              <SelectItem key={g.id} value={g.id}>
-                {g.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={statusFilter} onValueChange={onStatusFilterChange}>
-          <SelectTrigger className="w-[140px]">
-            <SelectValue placeholder="状態" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">すべての状態</SelectItem>
-            {getStatusOptions("subsidy").map(({ value, label }) => (
-              <SelectItem key={value} value={value}>
-                {label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-    </div>
+    <FilterBar
+      resultCount={resultCount}
+      hasActiveFilter={hasActiveFilter}
+      onClear={onClear}
+    >
+      <SearchFilter
+        id="subsidies-filter-q"
+        label="項目名"
+        placeholder="項目名で検索"
+        value={filters.q}
+        onValueChange={(q) => onChange({ q })}
+        className="sm:w-64"
+      />
+      <SelectFilter
+        id="subsidies-filter-category"
+        label="種別"
+        value={filters.category}
+        onValueChange={(category) => onChange({ category })}
+        options={CATEGORY_OPTIONS}
+      />
+      <SelectFilter
+        id="subsidies-filter-income"
+        label="収支"
+        value={filters.income}
+        onValueChange={(income) => onChange({ income })}
+        options={INCOME_OPTIONS}
+        className="sm:w-32"
+      />
+      <SelectFilter
+        id="subsidies-filter-group"
+        label="会計区分"
+        value={filters.group}
+        onValueChange={(group) => onChange({ group })}
+        options={groupOptions}
+      />
+      <SelectFilter
+        id="subsidies-filter-status"
+        label="状態"
+        value={filters.status}
+        onValueChange={(status) => onChange({ status })}
+        options={statusOptions}
+        className="sm:w-40"
+      />
+    </FilterBar>
   );
 }

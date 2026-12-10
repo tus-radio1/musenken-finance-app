@@ -28,9 +28,6 @@ export type SubsidyItem = {
   remarks?: string | null;
 };
 
-export type SortKey = "created_at" | "requested_amount";
-export type SortOrder = "asc" | "desc";
-
 export type EditFormState = {
   category: string;
   term: string;
