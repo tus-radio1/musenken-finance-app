@@ -51,20 +51,39 @@ export function createReceiptUploadController() {
   let generation = 0;
   let submissions = 0;
   const pendingPaths = new Map<string, number>();
+  const inFlightTransfers = new Set<string>();
+  const retainedPaths = new Set<string>();
+  const discard = async (path: string): Promise<void> => {
+    try {
+      const result = await discardReceiptUpload(path);
+      if (result.error) console.warn("[receipt cleanup]", result.error);
+    } catch (error) {
+      console.error("[receipt cleanup] Request failed:", error);
+    }
+  };
   const cleanup = async (ownerGeneration?: number): Promise<void> => {
     if (submissions > 0) return;
     const paths = [...pendingPaths.entries()]
       .filter(([, pathGeneration]) => ownerGeneration === undefined || pathGeneration === ownerGeneration)
       .map(([path]) => path);
     paths.forEach((path) => pendingPaths.delete(path));
-    await Promise.all(paths.map(async (path) => {
-      try {
-        const result = await discardReceiptUpload(path);
-        if (result.error) console.warn("[receipt cleanup]", result.error);
-      } catch (error) {
-        console.error("[receipt cleanup] Request failed:", error);
-      }
-    }));
+    await Promise.all(paths.map(discard));
+  };
+  const cleanupSettledTransfer = async (path: string, ownerGeneration: number): Promise<void> => {
+    if (retainedPaths.delete(path)) return;
+    const currentOwner = pendingPaths.get(path);
+    if (currentOwner !== undefined && currentOwner !== ownerGeneration) return;
+    if (submissions > 0) {
+      if (currentOwner === undefined) pendingPaths.set(path, ownerGeneration);
+      return;
+    }
+    if (currentOwner === ownerGeneration) {
+      await cleanup(ownerGeneration);
+      return;
+    }
+    // Cancellation may already have removed this entry and sent a discard
+    // before Storage created the object. The operation still owns this path.
+    await discard(path);
   };
   const listeners = new Set<() => void>();
   const isBusy = (): boolean => state.status === "preparing" || state.status === "uploading";
@@ -78,7 +97,10 @@ export function createReceiptUploadController() {
   };
 
   return {
-    retain: (path: string): void => { pendingPaths.delete(path); },
+    retain: (path: string): void => {
+      pendingPaths.delete(path);
+      if (inFlightTransfers.has(path)) retainedPaths.add(path);
+    },
     // Keep cleanup behind the save request: closing a dialog must not delete
     // an upload that an in-flight create/update is about to reference.
     withSubmission: async <T>(save: () => Promise<T>): Promise<T> => {
@@ -120,6 +142,7 @@ export function createReceiptUploadController() {
       update({ ...state, status: "preparing", error: null });
       let stage: "preparing" | "uploading" = "preparing";
       let activePath: string | null = null;
+      let transferAttempted = false;
 
       try {
         const preparedFile = await prepareReceiptFile(file);
@@ -147,15 +170,23 @@ export function createReceiptUploadController() {
         if (!issued.filePath || !issued.token) return fail("書類のアップロードに失敗しました");
 
         const supabase = createClient();
-        const transfer = await supabase.storage
-          .from("receipts")
-          .uploadToSignedUrl(issued.filePath, issued.token, preparedFile, {
-            contentType: preparedFile.type,
-          });
+        transferAttempted = true;
+        inFlightTransfers.add(issued.filePath);
+        let transfer: Awaited<ReturnType<ReturnType<typeof supabase.storage.from>["uploadToSignedUrl"]>>;
+        try {
+          transfer = await supabase.storage
+            .from("receipts")
+            .uploadToSignedUrl(issued.filePath, issued.token, preparedFile, {
+              contentType: preparedFile.type,
+            });
+        } finally {
+          inFlightTransfers.delete(issued.filePath);
+        }
         if (uploadGeneration !== generation) {
-          await cleanup(uploadGeneration);
+          await cleanupSettledTransfer(issued.filePath, uploadGeneration);
           return { error: UPLOAD_SESSION_CANCELED_ERROR };
         }
+        retainedPaths.delete(issued.filePath);
         if (transfer.error) {
           await cleanup(uploadGeneration);
           if (uploadGeneration !== generation) return { error: UPLOAD_SESSION_CANCELED_ERROR };
@@ -187,9 +218,14 @@ export function createReceiptUploadController() {
         return { filePath: completed.filePath };
       } catch (error) {
         if (uploadGeneration !== generation) {
-          await cleanup(uploadGeneration);
+          if (transferAttempted && activePath) {
+            await cleanupSettledTransfer(activePath, uploadGeneration);
+          } else {
+            await cleanup(uploadGeneration);
+          }
           return { error: UPLOAD_SESSION_CANCELED_ERROR };
         }
+        if (transferAttempted && activePath) retainedPaths.delete(activePath);
         if (activePath) {
           await cleanup(uploadGeneration);
           if (uploadGeneration !== generation) return { error: UPLOAD_SESSION_CANCELED_ERROR };

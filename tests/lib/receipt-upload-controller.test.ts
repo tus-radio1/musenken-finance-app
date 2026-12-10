@@ -294,17 +294,91 @@ describe("receipt upload controller", () => {
     expect(createReceiptUploadUrlAction).not.toHaveBeenCalled();
   });
 
-  it("cleans a late transfer after cancellation and never runs completion", async () => {
+  it("discards the object again after a cancelled transfer settles", async () => {
+    const objects = new Set<string>();
+    const discardObservations: Array<{ objectPresent: boolean; transferSettled: boolean }> = [];
+    let transferSettled = false;
+    vi.mocked(discardReceiptUpload).mockImplementation(async (path) => {
+      discardObservations.push({ objectPresent: objects.has(path), transferSettled });
+      objects.delete(path);
+      return { success: true };
+    });
+    const controller = createReceiptUploadController();
+    controller.setFile(pdf());
+    let finishTransfer!: (result: { data: { path: string }; error: null }) => void;
+    uploadToSignedUrl.mockImplementation((path: string) => new Promise((resolve) => {
+      finishTransfer = (result) => {
+        objects.add(path);
+        transferSettled = true;
+        resolve(result);
+      };
+    }));
+    const pending = controller.upload();
+    await vi.waitFor(() => expect(uploadToSignedUrl).toHaveBeenCalled());
+    controller.setFile(null);
+    await vi.waitFor(() => expect(discardReceiptUpload).toHaveBeenCalledOnce());
+    expect(objects.has(FILE_PATH)).toBe(false);
+    expect(discardObservations).toEqual([{ objectPresent: false, transferSettled: false }]);
+
+    finishTransfer({ data: { path: FILE_PATH }, error: null });
+    expect(await pending).toHaveProperty("error");
+    expect(objects.has(FILE_PATH)).toBe(false);
+    expect(discardObservations).toEqual([
+      { objectPresent: false, transferSettled: false },
+      { objectPresent: true, transferSettled: true },
+    ]);
+    expect(completeReceiptUploadAction).not.toHaveBeenCalled();
+  });
+
+  it("does not discard a path retained while its transfer is in flight", async () => {
     const controller = createReceiptUploadController();
     controller.setFile(pdf());
     let finishTransfer!: (result: { data: { path: string }; error: null }) => void;
     uploadToSignedUrl.mockImplementation(() => new Promise((resolve) => { finishTransfer = resolve; }));
     const pending = controller.upload();
     await vi.waitFor(() => expect(uploadToSignedUrl).toHaveBeenCalled());
-    controller.setFile(null);
+
+    controller.retain(FILE_PATH);
+    controller.cancel();
     finishTransfer({ data: { path: FILE_PATH }, error: null });
+
     expect(await pending).toHaveProperty("error");
-    await vi.waitFor(() => expect(discardReceiptUpload).toHaveBeenCalledWith(FILE_PATH));
+    expect(discardReceiptUpload).not.toHaveBeenCalled();
+    expect(completeReceiptUploadAction).not.toHaveBeenCalled();
+  });
+
+  it("discards a cancelled transfer's object after an uncertain transfer rejection", async () => {
+    const objects = new Set<string>();
+    const discardObservations: Array<{ objectPresent: boolean; transferSettled: boolean }> = [];
+    let transferSettled = false;
+    vi.mocked(discardReceiptUpload).mockImplementation(async (path) => {
+      discardObservations.push({ objectPresent: objects.has(path), transferSettled });
+      objects.delete(path);
+      return { success: true };
+    });
+    const controller = createReceiptUploadController();
+    controller.setFile(pdf());
+    let failTransfer!: (error: Error) => void;
+    uploadToSignedUrl.mockImplementation((path: string) => new Promise((_, reject) => {
+      failTransfer = (error) => {
+        objects.add(path);
+        transferSettled = true;
+        reject(error);
+      };
+    }));
+    const pending = controller.upload();
+    await vi.waitFor(() => expect(uploadToSignedUrl).toHaveBeenCalled());
+    controller.cancel();
+    await vi.waitFor(() => expect(discardReceiptUpload).toHaveBeenCalledOnce());
+    expect(discardObservations).toEqual([{ objectPresent: false, transferSettled: false }]);
+
+    failTransfer(new TypeError("connection lost after upload"));
+    expect(await pending).toHaveProperty("error");
+    expect(objects.has(FILE_PATH)).toBe(false);
+    expect(discardObservations).toEqual([
+      { objectPresent: false, transferSettled: false },
+      { objectPresent: true, transferSettled: true },
+    ]);
     expect(completeReceiptUploadAction).not.toHaveBeenCalled();
   });
 
