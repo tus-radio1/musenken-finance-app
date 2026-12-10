@@ -346,6 +346,19 @@ describe("synthesizeLedgerRows dual mode", () => {
     expect(result.map((row) => row.id)).toEqual(["tx-purchase"]);
   });
 
+  it("matches the conversion preview rows when a legacy item becomes linked", () => {
+    const legacy = item({ status: "approved", actual_amount: 2198, approved_amount: 2000, ledger_mode: "legacy_virtual" });
+    const before = synthesizeLedgerRows([], [legacy], "grp-1");
+    const after = synthesizeLedgerRows([], [{ ...legacy, ledger_mode: "linked" }], "grp-1");
+    const removed = before.filter((row) => !after.some((kept) => kept.id === row.id));
+
+    expect(removed.map((row) => ({ description: row.description, amount: row.amount }))).toEqual([
+      { description: "[支援金支出] Microphone", amount: -2198 },
+      { description: "[支援金収入] Microphone", amount: 2000 },
+    ]);
+    expect(after).toEqual([]);
+  });
+
   it("does not hide FK transactions that point at a linked item", () => {
     const linked = item({ status: "paid", ledger_mode: "linked" });
     const fk = tx({ id: "tx-fk", subsidy_item_id: "sub" });

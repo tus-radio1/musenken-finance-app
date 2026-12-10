@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { FileDropzone } from "@/components/receipt/file-dropzone";
+import { discardReceiptUpload } from "@/app/actions";
 import { useReceiptUpload } from "@/components/receipt/use-receipt-upload";
 import { createSubsidyGrant, fetchGrantTransaction } from "@/app/(authenticated)/subsidies/grant-actions";
 import { formatCurrency } from "@/lib/format";
@@ -28,6 +29,7 @@ import {
   confirmationTargetFromFetch,
   evaluateGrantDraft,
   grantCreateFailureOutcome,
+  shouldDiscardGrantEvidence,
   grantWalletLabel,
   grantCandidatesForGroup,
   grantCreateKey,
@@ -86,6 +88,17 @@ export function GrantEntryDialog({ initialDraft, candidates, groups, wallets, is
     setError(null);
   };
 
+  const discardEvidence = (path: string) => {
+    setUploaded(null);
+    void discardReceiptUpload(path).catch((error) => console.error("Grant evidence cleanup failed", error));
+  };
+
+  const close = () => {
+    if (inFlight.current) return;
+    if (uploaded && shouldDiscardGrantEvidence({ pathExists: true, registered: !!registered, uncertain: frozen })) discardEvidence(uploaded.path);
+    onClose();
+  };
+
   const submit = async () => {
     if (pending || inFlight.current || registered || dataStale) return;
     inFlight.current = true;
@@ -104,7 +117,7 @@ export function GrantEntryDialog({ initialDraft, candidates, groups, wallets, is
         path = result.filePath;
       }
       const current = evaluateGrantDraft(draft, candidates, path);
-      if (!current.ok) { setError(current.problems.map((problem) => GRANT_DRAFT_PROBLEM_MESSAGES[problem]).join(" / ")); return; }
+      if (!current.ok) { if (path) discardEvidence(path); setError(current.problems.map((problem) => GRANT_DRAFT_PROBLEM_MESSAGES[problem]).join(" / ")); return; }
       const key = grantCreateKey(current.input);
       if (!canSendGrantCreate(attempt, key)) { setError(GRANT_CREATE_UNCERTAIN_MESSAGE); return; }
       sentKey = key;
@@ -113,6 +126,7 @@ export function GrantEntryDialog({ initialDraft, candidates, groups, wallets, is
         // Never a new UUID here; a stale item version refreshes the candidates, never auto-retries.
         const outcome = grantCreateFailureOutcome(attempt, key, { thrown: false, ...result });
         setAttempt(outcome.attempt);
+        if (path && shouldDiscardGrantEvidence({ pathExists: true, registered: false, uncertain: outcome.attempt.uncertainKey !== null })) discardEvidence(path);
         setError(outcome.message);
         if (outcome.refresh) onRefresh();
         return;
@@ -167,7 +181,7 @@ export function GrantEntryDialog({ initialDraft, candidates, groups, wallets, is
   }
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !pending) onClose(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent className="max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>支援課入金を登録</DialogTitle>
@@ -277,7 +291,7 @@ export function GrantEntryDialog({ initialDraft, candidates, groups, wallets, is
                 <Textarea id="grant-reason" maxLength={1000} value={draft.reason} onChange={(event) => update({ ...draft, reason: event.target.value })} />
               </div>
             )}
-            <FileDropzone label="証憑（任意）" file={receipt.file} onFileChange={(file) => { receipt.setFile(file); setError(null); }}
+            <FileDropzone label="証憑（任意）" file={receipt.file} onFileChange={(file) => { if (uploaded && shouldDiscardGrantEvidence({ pathExists: true, registered: !!registered, uncertain: frozen })) discardEvidence(uploaded.path); receipt.setFile(file); setError(null); }}
               disabled={pending || frozen} error={receipt.error} />
           </fieldset>
 

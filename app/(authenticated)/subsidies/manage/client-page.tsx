@@ -20,6 +20,7 @@ import { ManageFilterBar } from "./_components/manage-filter-bar";
 import { ManageMobileCardList } from "./_components/manage-mobile-card-list";
 import { ManageDesktopTable } from "./_components/manage-desktop-table";
 import { ManageEditDialog } from "./_components/manage-edit-dialog";
+import { legacyEditFields } from "./_components/manage-edit-payload";
 import type { SubsidyItem, SortKey, SortOrder, EditFormState } from "./_components/types";
 import { ConfirmDialog } from "@/components/feedback/confirm-dialog";
 import { SubsidyStatusGuide } from "@/components/subsidy/subsidy-status-guide";
@@ -58,6 +59,7 @@ export function SubsidiesManageClientPage({
   accountingGroups = [],
   isAdmin = false,
   isReadOnly = false,
+  convertedIds = [],
   linkedDetails = {},
   linkedFilings = {},
   grantSummaries = {},
@@ -74,6 +76,7 @@ export function SubsidiesManageClientPage({
   isAdmin?: boolean;
   isReadOnly?: boolean;
   /** Linked items only; null when the read failed. */
+  convertedIds?: string[];
   linkedDetails?: Record<string, LinkedItemDetailData> | null;
   linkedFilings?: Record<string, ItemFiling[]> | null;
   /** Grant aggregates and history of linked items; null when the read failed. */
@@ -268,7 +271,7 @@ export function SubsidiesManageClientPage({
     if (!detail || detail.purchases.some((purchase) => !purchase.visible)) return null;
     return detail.purchases.filter((purchase) => purchase.confirmed).reduce((sum, purchase) => sum + purchase.allocatedAmount, 0);
   };
-  const renderGrantBadges = (item: SubsidyItem) => item.ledger_mode !== "linked" ? null : itemGrantBadges(grantSummaries?.[item.id], item.status)
+  const renderGrantBadges = (item: SubsidyItem) => item.ledger_mode !== "linked" ? null : [...(convertedIds.includes(item.id) ? ["移行済み"] : []), ...itemGrantBadges(grantSummaries?.[item.id], item.status)]
     .map((badge) => (
       <span key={badge} className="inline-block rounded border border-warning/50 bg-warning px-1.5 text-[11px] text-warning-foreground">{badge}</span>
     ));
@@ -345,9 +348,10 @@ export function SubsidiesManageClientPage({
     if (!editingItem) return;
     setIsSubmitting(true);
 
+    const isLinked = editingItem.ledger_mode === "linked";
     let uploadedReceiptUrl = editingItem.receipt_url;
 
-    if (file) {
+    if (!isLinked && file) {
       const uploaded = await upload();
       if (uploaded.error !== undefined) {
         toast.error(uploaded.error);
@@ -378,13 +382,15 @@ export function SubsidiesManageClientPage({
       name: editForm.name,
       applicant_id: editForm.applicant_id,
       requested_amount: editForm.requested_amount,
-      approved_amount: editForm.calculated_amount,
-      actual_amount: editForm.actual_amount,
+      ...legacyEditFields(isLinked, {
+        approved_amount: editForm.calculated_amount,
+        actual_amount: editForm.actual_amount,
+        receipt_date: editForm.receipt_date || null,
+        receipt_url: uploadedReceiptUrl,
+      }),
       created_at: editForm.created_at
         ? dateInputValueToJstTimestamp(editForm.created_at)
         : undefined,
-      receipt_date: editForm.receipt_date || null,
-      receipt_url: uploadedReceiptUrl,
       remarks: editForm.remarks,
       usage_period: editForm.usage_period || null,
       justification: editForm.justification || null,
@@ -417,10 +423,10 @@ export function SubsidiesManageClientPage({
                 ...i,
                 ...editForm,
                 version: result.version ?? i.version,
-                approved_amount: editForm.calculated_amount,
-                calculated_amount: editForm.calculated_amount,
+                approved_amount: isLinked ? i.approved_amount : editForm.calculated_amount,
+                calculated_amount: isLinked ? i.calculated_amount : editForm.calculated_amount,
                 term: parseInt(editForm.term, 10),
-                actual_expense: editForm.actual_amount,
+                actual_expense: isLinked ? i.actual_expense : editForm.actual_amount,
                 applicant_name: updatedProfile
                   ? updatedProfile.name
                   : i.applicant_name,
@@ -430,8 +436,8 @@ export function SubsidiesManageClientPage({
                 created_at: editForm.created_at
                   ? dateInputValueToJstTimestamp(editForm.created_at)
                   : i.created_at,
-                receipt_date: editForm.receipt_date || null,
-                receipt_url: uploadedReceiptUrl,
+                receipt_date: isLinked ? i.receipt_date : editForm.receipt_date || null,
+                receipt_url: isLinked ? i.receipt_url : uploadedReceiptUrl,
                 remarks: editForm.remarks,
                 usage_period: editForm.usage_period || null,
                 justification: editForm.justification || null,
@@ -634,6 +640,7 @@ export function SubsidiesManageClientPage({
         uploadError={uploadError}
         evidenceUploadError={evidenceUploadError}
         isAdmin={isAdmin}
+        isLinked={editingItem?.ledger_mode === "linked"}
         linkedContentLocked={editingItem ? hasItemLinks(editingItem) : false}
         profiles={augmentedProfiles}
         accountingGroups={accountingGroups}

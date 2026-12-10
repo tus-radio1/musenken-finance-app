@@ -309,6 +309,22 @@ export function classifyGrantFailure(failure: { errorKey?: string; uncertain?: b
   return "show";
 }
 
+export function grantConfirmDefiniteFailureMessage(
+  errorKey: string | undefined,
+  input: { overpayment_confirmed?: boolean },
+): string | undefined {
+  if (errorKey !== "subsidy_invalid_input" || input.overpayment_confirmed !== true) return undefined;
+  return "確認内容が変わりました。確認し直してください";
+}
+
+export function shouldDiscardGrantEvidence(input: {
+  pathExists: boolean;
+  registered: boolean;
+  uncertain: boolean;
+}): boolean {
+  return input.pathExists && !input.registered && !input.uncertain;
+}
+
 export type GrantActionResult =
   | { success: true; data: GrantResult }
   | { error: string; errorKey?: GrantActionErrorKey; uncertain?: boolean };

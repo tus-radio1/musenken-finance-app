@@ -275,3 +275,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 - テスト: pgTAP `subsidy_grant_write_guards.test.sql`、並行実行スクリプトに「確認中の入金への直接編集」「備考の直接編集中の確認」の 2 件、Vitest `tests/actions/subsidy-grant-direct-refusal.test.ts` を追加しました。
 - 7b のアプリを本番に反映した後に適用します。7c 適用後に入金を保守できるのは 7b 以降のアプリだけです。
 - 本番の機能フラグは `false` のままです。
+
+### 支援金の旧方式からの移行
+
+会計・管理者向けに、今年度の移行対象一覧とプレビューを用意している。プレビューはフラグ無効時にも利用できる。有効化は運用担当者が手順書に沿って実施する。[有効化手順](../subsidy-migration/flag-on-runbook.md)

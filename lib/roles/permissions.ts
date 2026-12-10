@@ -261,6 +261,10 @@ export function canManageSubsidies(access: RoleAccessContext): boolean {
   return isAdminOrAccounting(access);
 }
 
+export function canAccessSubsidyConversion(access: RoleAccessContext): boolean {
+  return !access.isTier7 && canManageSubsidies(access);
+}
+
 /** Admins and accounting may soft-delete subsidy items. */
 export function canSoftDeleteSubsidyItems(access: RoleAccessContext): boolean {
   return isAdminOrAccounting(access);

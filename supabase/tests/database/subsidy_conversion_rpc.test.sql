@@ -557,6 +557,12 @@ GRANT SELECT ON pr8_tx_case TO authenticated;
 SELECT is(pg_temp.codes(pg_temp.conv(pg_temp.item(30), jsonb_build_array(pg_temp.tx(pg_temp.t(c.t), c.a)))),
   c.codes, 'transaction rule: ' || c.label)
 FROM pr8_tx_case AS c ORDER BY c.t, c.a;
+SELECT throws_ok(
+  format('SELECT pg_temp.conv(pg_temp.item(30), jsonb_build_array(pg_temp.tx(pg_temp.t(%s), %s)), false)', c.t, c.a),
+  CASE WHEN c.codes IN ('subsidy_purchase_state_invalid', 'subsidy_receipt_required', 'subsidy_invalid_input')
+    THEN '22023' ELSE '42501' END,
+  c.codes, 'execution rejects ' || c.label)
+FROM pr8_tx_case AS c WHERE c.t IN (10, 11, 12, 14, 15, 20, 23, 24) ORDER BY c.t;
 SELECT throws_ok($$SELECT pg_temp.conv(pg_temp.item(30), jsonb_build_array(pg_temp.tx(pg_temp.t(13), 500)))$$,
   'P0002', 'subsidy_purchase_not_found', 'a deleted expense is not found');
 SELECT throws_ok($$SELECT pg_temp.conv(pg_temp.item(30), jsonb_build_array(pg_temp.tx(gen_random_uuid(), 500)))$$,

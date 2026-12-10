@@ -148,7 +148,8 @@ describe("status display registry", () => {
         0,
       );
 
-    expect(count("審査通過")).toBe(1);
+    // 「審査通過前」 is prose in an error message, not the status label.
+    expect(count("審査通過(?!前)")).toBe(1);
     expect(count("承認済")).toBe(1);
   });
 });

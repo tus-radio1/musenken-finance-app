@@ -165,6 +165,18 @@ export function auditRecordSummary(table: string, oldData: Json, newData: Json, 
       return [typeof data.name === "string" && data.name ? data.name : "支援金", GRANT_RPC_LABELS[rpc.name], transition,
         ...preserved, ...grantRpcDetails(rpc, rpc.name)].join(" / ");
     }
+    if (rpc.name === "convert_subsidy_to_linked") {
+      const delta = rpc.report_delta;
+      const totals = delta && typeof delta === "object" && !Array.isArray(delta)
+        ? Object.entries({ expenses: "支出", pending: "申請中", income: "収入", remaining: "残額" })
+          .flatMap(([key, label]) => typeof delta[key] === "number" ? [`${label} ${delta[key].toLocaleString("ja-JP")}円`] : [])
+        : [];
+      const attached = Array.isArray(rpc.attached) ? rpc.attached.flatMap((tx) =>
+        tx && typeof tx === "object" && !Array.isArray(tx) && typeof tx.transaction_id === "string"
+          && typeof tx.allocated_amount === "number"
+          ? [`経費申請 ${tx.transaction_id}（${tx.allocated_amount.toLocaleString("ja-JP")}円）`] : []) : [];
+      return ["旧方式からの移行", ...totals, ...attached, ...(typeof rpc.reason === "string" ? [rpc.reason] : [])].join(" / ");
+    }
     if (rpc.name === "set_subsidy_status") {
       const oldStatus = asRecord(oldData).status;
       const newStatus = after.status;

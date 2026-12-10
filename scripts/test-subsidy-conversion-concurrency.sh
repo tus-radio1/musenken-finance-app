@@ -105,10 +105,21 @@ session_preamble() {
 # applied | exact SQLERRM with its SQLSTATE.
 race() { # name actorA callA actorB callB expect expected_sqlstate
   local name="$1" actor_a="$2" call_a="$3" actor_b="$4" call_b="$5" expect="$6" expect_state="${7:-none}"
+  local application="pr8-race-$group_id"
   local log_a="$log_dir/conv-${name}-a-${stamp}.log" log_b="$log_dir/conv-${name}-b-${stamp}.log"
   {
     session_preamble "$actor_a"; echo "$call_a;"
-    echo '\echo PR8_A_HOLDING_UNCOMMITTED'; echo 'SELECT pg_catalog.pg_sleep(1.2);'; echo 'COMMIT;'
+    echo '\echo PR8_A_HOLDING_UNCOMMITTED'
+    for _ in $(seq 1 150); do
+      if [[ "$(pg_value "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name='$application' AND cardinality(pg_blocking_pids(pid)) > 0)")" == t ]]; then
+        echo 'COMMIT;'
+        exit 0
+      fi
+      sleep 0.1
+    done
+    echo "[$name] B did not reach its lock wait" >&2
+    echo 'ROLLBACK;'
+    echo 'SELECT 1 / 0;'
   } | pg >"$log_a" 2>&1 &
   local pid_a=$!
   for _ in $(seq 1 150); do
@@ -118,6 +129,7 @@ race() { # name actorA callA actorB callB expect expected_sqlstate
   done
   grep -q 'PR8_A_HOLDING_UNCOMMITTED' "$log_a" || { cat "$log_a" >&2; echo "[$name] no barrier" >&2; exit 1; }
   {
+    echo "SET application_name = '$application';"
     session_preamble "$actor_b"
     echo "SELECT set_config('pr8.call', \$pr8call\$$call_b\$pr8call\$, true);"
     echo "SELECT set_config('pr8.expect', \$pr8expect\$$expect\$pr8expect\$, true);"
@@ -144,7 +156,6 @@ BEGIN
     END IF;
     RAISE NOTICE 'PR8_B_ERROR % waited %',SQLERRM,waited;
   END;
-  IF waited<interval '0.4 seconds' THEN RAISE EXCEPTION 'PR8_B_DID_NOT_WAIT %',waited; END IF;
 END; $$;
 COMMIT;
 SQL
@@ -323,14 +334,26 @@ budget_of() {
 i17="$(mk_item approved 8000 4000)"; t17="$(mk_tx 4000)"
 before17="$(budget_of)"
 log17="$log_dir/conv-budget-a-$stamp.log"
+sampled17="$log17.sampled"
 { session_preamble "$accountant"; echo "$(make_convert "$i17" "$(tx_entry "$t17" 4000)");"
-  echo '\echo PR8_A_HOLDING_UNCOMMITTED'; echo 'SELECT pg_catalog.pg_sleep(1.2);'; echo 'COMMIT;'
+  echo '\echo PR8_A_HOLDING_UNCOMMITTED'
+  for _ in $(seq 1 150); do
+    if [[ -f "$sampled17" ]]; then
+      echo 'COMMIT;'
+      exit 0
+    fi
+    sleep 0.1
+  done
+  echo 'ROLLBACK;'
+  echo 'SELECT 1 / 0;'
 } | pg >"$log17" 2>&1 &
 pid17=$!
 for _ in $(seq 1 150); do grep -q 'PR8_A_HOLDING_UNCOMMITTED' "$log17" && break; sleep 0.1; done
 grep -q 'PR8_A_HOLDING_UNCOMMITTED' "$log17" || { cat "$log17" >&2; echo "[budget] no barrier" >&2; exit 1; }
 during17="$(budget_of)"
+touch "$sampled17"
 wait "$pid17" || { cat "$log17" >&2; echo "[budget] conversion failed" >&2; exit 1; }
+rm -f "$sampled17"
 after17="$(budget_of)"
 [[ "$during17" == "$before17" ]] || { echo "[budget] reader saw a partial state: $before17 / $during17" >&2; exit 1; }
 read -r _ be bp bi <<< "$before17"; read -r _ ae ap ai <<< "$after17"

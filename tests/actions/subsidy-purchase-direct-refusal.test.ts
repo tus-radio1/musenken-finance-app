@@ -22,6 +22,6 @@ it.each(actions)("refuses linked rows before a direct write", async (action) => 
 });
 it.each(actions)("fails closed on a links lookup error", async (action) => {
   failed = true;
-  expect(await action()).toEqual({ error: "購入情報の取得に失敗しました。再読み込みしてください" });
+  expect(await action()).toEqual({ error: "紐付け情報の取得に失敗しました。再読み込みしてください" });
   expect(writesTo(db.calls, "transactions")).toHaveLength(0);
 });

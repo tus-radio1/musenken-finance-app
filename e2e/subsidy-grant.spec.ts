@@ -41,6 +41,37 @@ async function grantTx(transactionId: string) {
   if (error || !data) throw error;
   return data;
 }
+async function receiptPaths(ownerId: string): Promise<string[]> {
+  const { data, error } = await localAdmin().storage.from("receipts").list(ownerId, { limit: 1000 });
+  if (error) throw error;
+  return (data ?? []).map((object) => `${ownerId}/${object.name}`).sort();
+}
+async function waitForNewReceipt(ownerId: string, previousPaths: string[]): Promise<string> {
+  let newPath = "";
+  await expect.poll(async () => {
+    const current = await receiptPaths(ownerId);
+    const added = current.filter((path) => !previousPaths.includes(path));
+    newPath = added[0] ?? "";
+    return added.length;
+  }).toBe(1);
+  return newPath;
+}
+async function expectReceiptRemoved(path: string): Promise<void> {
+  const ownerId = path.slice(0, path.lastIndexOf("/"));
+  const previous = (await receiptPaths(ownerId)).filter((current) => current !== path);
+  await expect.poll(() => receiptPaths(ownerId)).toEqual(previous);
+}
+async function fillGrantEntry(dialog: Locator, itemName: string, description: string, date: string, walletId: string, filename: string): Promise<void> {
+  await dialog.getByLabel("会計グループ", { exact: true }).selectOption({ label: groups.team.name });
+  await dialog.getByRole("checkbox", { name: `配分する（${itemName}）`, exact: true }).check();
+  await dialog.getByLabel(`配分額（${itemName}）`, { exact: true }).fill("1000");
+  await dialog.getByLabel("入金日", { exact: true }).fill(date);
+  await dialog.getByLabel("入金額（円）", { exact: true }).fill("1000");
+  await dialog.getByLabel("入金先の財布", { exact: true }).selectOption(walletId);
+  await dialog.getByLabel("摘要", { exact: true }).fill(description);
+  await dialog.locator('input[type="file"]').setInputFiles(`e2e/fixtures/${filename}`);
+  await expect(dialog.getByText(filename, { exact: false })).toBeVisible();
+}
 async function setStatus(itemId: string, to: Database["public"]["Enums"]["subsidy_status"], extra: { p_reason?: string; p_partial_purchase_confirmed?: boolean } = {}) {
   const item = await itemState(itemId);
   const { error } = await (await actor("accounting")).rpc("set_subsidy_status", {
@@ -193,6 +224,124 @@ test.describe("subsidy grants (PR7)", () => {
     await expect(historyEntry(section, "確認済み")).toHaveCount(1);
     await expect(section).toContainText("実受領額");
     await expect(section).not.toContainText("受領見込み額");
+  });
+
+  test("7b N3: a definite invalid-input response clears the overpayment acknowledgement and preview", async ({ page }) => {
+    const name = uniqueDescription("grant stale acknowledgement");
+    const itemId = await filedItem(name);
+    const transactionId = await createGrant([{ itemId, amount: 12000 }]);
+    const section = await grantSection(page, name);
+    await historyEntry(section, "入金確認待ち").getByRole("button", { name: "入金を確認", exact: true }).click();
+    const confirm = page.getByRole("dialog", { name: "支援課入金を確認" });
+    await confirm.getByRole("checkbox", { name: `この品目の入金を完了する（${name}）`, exact: true }).check();
+    await confirm.getByRole("button", { name: "確認内容を表示", exact: true }).click();
+    await expect(confirm.getByText("実受領額が算定額を上回ります。", { exact: true })).toBeVisible();
+
+    const acknowledgement = confirm.getByRole("checkbox", {
+      name: "算定額または確認済みの購入額を上回る入金であることを確認しました（実際の金額のまま記録します）",
+      exact: true,
+    });
+    await acknowledgement.check();
+    await confirm.getByLabel(/^理由/).fill("支援課の確定額が算定額を上回ったため");
+    await confirm.getByRole("button", { name: "確認内容を表示", exact: true }).click();
+    await expect(confirm.getByText("確認結果: 実行できます", { exact: true })).toBeVisible();
+
+    const current = await itemState(itemId);
+    const { error } = await localAdmin().from("subsidy_items")
+      .update({ remarks: "concurrent edit before grant confirmation" }).eq("id", itemId);
+    expect(error).toBeNull();
+    expect((await itemState(itemId)).version).toBeGreaterThan(current.version);
+
+    let actionRequests = 0;
+    let injected = false;
+    await page.route("**/subsidies/manage**", async (route) => {
+      const request = route.request();
+      if (!injected && request.method() === "POST" && request.headers()["next-action"]
+        && (request.postData() ?? "").includes(transactionId)) {
+        injected = true;
+        actionRequests += 1;
+        const response = await route.fetch();
+        const body = await response.text();
+        expect(body).toContain("subsidy_grant_conflict");
+        await route.fulfill({ response, body: body.replaceAll("subsidy_grant_conflict", "subsidy_invalid_input") });
+        return;
+      }
+      await route.continue();
+    });
+
+    await confirm.getByRole("button", { name: "入金を確認して受領を完了", exact: true }).click();
+    await expect(confirm.getByText("確認内容が変わりました。確認し直してください", { exact: true })).toBeVisible();
+    await expect(acknowledgement).toHaveCount(0);
+    await expect(confirm.getByText("確認結果: 実行できます", { exact: true })).toHaveCount(0);
+    await expect(confirm.getByRole("button", { name: "入金を確認して受領を完了", exact: true })).toBeDisabled();
+    expect(injected).toBe(true);
+    expect(actionRequests).toBe(1);
+    expect((await grantTx(transactionId)).approval_status).toBe("pending");
+  });
+
+  test("7b N5: removes grant evidence on definite failure, file change and close, and keeps uncertain evidence", async ({ page }) => {
+    const metadata = await setupMetadata();
+    const ownerId = metadata.userIds.accounting;
+    const failedName = uniqueDescription("grant evidence definite failure");
+    const failedItemId = await filedItem(failedName);
+    await page.goto("/subsidies/manage");
+    await page.getByRole("button", { name: "支援課入金を登録", exact: true }).click();
+    const failedDialog = page.getByRole("dialog", { name: "支援課入金を登録" });
+    await fillGrantEntry(failedDialog, failedName, uniqueDescription("grant definite create"), metadata.date, metadata.financialAccountId, "receipt.pdf");
+    const beforeDefinite = await receiptPaths(ownerId);
+    const versionBeforeFailure = (await itemState(failedItemId)).version;
+    const { error: staleError } = await localAdmin().from("subsidy_items")
+      .update({ remarks: "concurrent edit before grant creation" }).eq("id", failedItemId);
+    expect(staleError).toBeNull();
+    expect((await itemState(failedItemId)).version).toBeGreaterThan(versionBeforeFailure);
+    await failedDialog.getByRole("button", { name: "入金を登録", exact: true }).click();
+    await expect(failedDialog.getByRole("alert")).toContainText("再読み込み");
+    await expect.poll(() => receiptPaths(ownerId)).toEqual(beforeDefinite);
+
+    const uncertainName = uniqueDescription("grant evidence uncertain");
+    const uncertainItemId = await filedItem(uncertainName);
+    await page.goto("/subsidies/manage");
+    await page.getByRole("button", { name: "支援課入金を登録", exact: true }).click();
+    const uncertainDialog = page.getByRole("dialog", { name: "支援課入金を登録" });
+    const description = uniqueDescription("grant uncertain create");
+    await fillGrantEntry(uncertainDialog, uncertainName, description, metadata.date, metadata.financialAccountId, "receipt.pdf");
+    const beforeUncertain = await receiptPaths(ownerId);
+    let intercepted = 0;
+    await page.route("**/subsidies/manage**", async (route) => {
+      const request = route.request();
+      if (request.method() === "POST" && request.headers()["next-action"]
+        && (request.postData() ?? "").includes(description)) {
+        intercepted += 1;
+        await route.abort("failed");
+        return;
+      }
+      await route.continue();
+    });
+    await uncertainDialog.getByRole("button", { name: "入金を登録", exact: true }).click();
+    await expect(uncertainDialog.getByRole("alert")).toContainText("反映されたか確認できませんでした");
+    const firstReceipt = await waitForNewReceipt(ownerId, beforeUncertain);
+    const { error: firstReceiptError } = await localAdmin().storage.from("receipts").download(firstReceipt);
+    expect(firstReceiptError).toBeNull();
+
+    await uncertainDialog.getByRole("button", { name: "新しい入金として入力し直す", exact: true }).click();
+    await expect(uncertainDialog.getByText("receipt.pdf", { exact: false })).toBeVisible();
+    await uncertainDialog.locator('input[type="file"]').setInputFiles("e2e/fixtures/receipt.png");
+    await expect(uncertainDialog.getByText("receipt.png", { exact: false })).toBeVisible();
+    await expectReceiptRemoved(firstReceipt);
+
+    const beforeSecondUncertain = await receiptPaths(ownerId);
+    await uncertainDialog.getByRole("button", { name: "入金を登録", exact: true }).click();
+    await expect(uncertainDialog.getByRole("alert")).toContainText("反映されたか確認できませんでした");
+    const secondReceipt = await waitForNewReceipt(ownerId, beforeSecondUncertain);
+    const { error: secondReceiptError } = await localAdmin().storage.from("receipts").download(secondReceipt);
+    expect(secondReceiptError).toBeNull();
+    expect(intercepted).toBe(2);
+
+    await uncertainDialog.getByRole("button", { name: "新しい入金として入力し直す", exact: true }).click();
+    await uncertainDialog.getByRole("button", { name: "閉じる", exact: true }).click();
+    await expect(uncertainDialog).toBeHidden();
+    await expectReceiptRemoved(secondReceipt);
+    expect((await itemState(uncertainItemId)).status).toBe("receipt_submitted");
   });
 
   test("2: one grant is shared by two items of different applicants in the same group", async ({ page }) => {
