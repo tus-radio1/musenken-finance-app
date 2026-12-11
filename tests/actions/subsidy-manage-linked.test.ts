@@ -49,7 +49,7 @@ let db: ReturnType<typeof createSupabaseMock>;
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn(), unstable_cache: (fn: unknown) => fn }));
-vi.mock("@/lib/system-config", () => ({ getAccountingUserIdSync: vi.fn(() => null) }));
+vi.mock("@/lib/system-config", () => ({}));
 vi.mock("@/lib/receipt-storage", () => ({ removeReplacedReceipt: vi.fn() }));
 vi.mock("@/lib/auth/context", () => ({
   resolveAuthWithRoles: vi.fn(async () => ({
