@@ -7,8 +7,11 @@ on:
     branches: [develop, main]
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # PRs: the newest run wins. Pushes to develop/main: one group per run (run_id,
+  # not sha: two pushes can share a sha), so a push run that may carry a DB
+  # deploy is never cancelled or dropped as pending.
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -126,3 +129,86 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  # Decides whether this push carries migrations that the environment has not
+  # received yet. Runs in parallel with app/db/e2e; deploy-gate waits for all.
+  db-changes:
+    name: db-changes
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: read
+    outputs:
+      deploy: ${{ steps.decide.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_ENVIRONMENT: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+        run: scripts/ci/db-deploy-needed.sh
+
+  # Runs only after app, db and e2e are green. Rejects a run whose commit is no
+  # longer the branch tip BEFORE it enters the deploy concurrency group, so a
+  # slow, older run can never replace a newer pending deploy (queue order
+  # follows CI completion, not commit order).
+  deploy-gate:
+    name: deploy-gate
+    needs: [app, db, e2e, db-changes]
+    if: github.event_name == 'push' && needs.db-changes.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      is_tip: ${{ steps.tip.outputs.is_tip }}
+    steps:
+      - id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            echo "is_tip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_tip=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$GITHUB_SHA superseded by $tip; the newer run deploys (its diff is computed from the last successful deployment)."
+          fi
+
+  # Production still waits for the required reviewers of the `production`
+  # environment. The approval request now appears on this job of the CI run.
+  # To retry a failed deploy, re-run this job (same green commit).
+  deploy-db:
+    name: deploy-db
+    needs: [deploy-gate]
+    if: needs.deploy-gate.outputs.is_tip == 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy-db-${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      cancel-in-progress: false
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      # Re-check at execution time (an approval can arrive much later). Fail,
+      # never succeed silently: a success would record a deployment for a sha
+      # whose migrations were not pushed and cause a false skip later.
+      - name: Still the branch tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+          [ "$tip" = "$GITHUB_SHA" ] || { echo "::error::superseded by $tip; let the newer run deploy"; exit 1; }
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.120.0
+      - run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
+      - run: supabase db push --dry-run
+      - run: supabase db push --yes
