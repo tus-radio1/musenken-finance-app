@@ -71,6 +71,20 @@ jobs:
       # `supabase db reset --local` whenever a migration changes.
       - name: Check generated types drift
         run: supabase gen types typescript --local > lib/database.types.ts && git diff --stat --exit-code lib/database.types.ts
+      # The scripts the scheduled backup will run (Issue #75), exercised against
+      # this local stack with no secret: ephemeral age key, local demo S3 keys,
+      # a local directory as the encrypted destination. They keep child output
+      # in private files, so nothing from the dumps reaches this public log.
+      - name: Backup scripts unit tests
+        run: |
+          scripts/backup/test-run-quiet.sh
+          scripts/backup/test-check-dump.sh
+      - name: Install backup tools
+        timeout-minutes: 5
+        run: scripts/backup/install-tools.sh
+      - name: Backup smoke test
+        timeout-minutes: 10
+        run: scripts/backup/smoke-test.sh
 
   e2e:
     name: e2e

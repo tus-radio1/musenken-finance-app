@@ -162,7 +162,7 @@ Settings → Environments で作る。Deployment branches は `main` のみ。Re
 
 1. Box から `age` の秘密鍵と `rclone crypt` のパスフレーズを取り出す。
 2. 復元用の B2 キーを作る（S2 の手順 6）。
-3. rclone の接続は、`rclone-env.sh`（PR で導入予定）と同じく、環境変数で組み立てる。設定ファイルは作らない。
+3. rclone の接続は、`scripts/backup/rclone-env.sh` と同じく、環境変数で組み立てる。設定ファイルは作らない。
 4. `psql` は、Supabase の DB コンテナの中のものを使う（`docker exec -i supabase_db_<project> psql ...`）。dump に `\restrict` が含まれ、`psql` 17.6 以上が要るためである。
 
 ### DB をローカルに復元する（四半期のテストと同じ手順）
