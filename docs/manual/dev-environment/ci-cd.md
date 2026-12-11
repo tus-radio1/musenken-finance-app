@@ -4,8 +4,26 @@
 
 | ファイル | 実行契機 | 内容 |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | `develop` / `main` 向け PR と push | `app` ジョブで lint、型検査、テスト、ビルドを実行し、`db` ジョブでローカル Supabase の reset、seed、lint を検証し、`e2e` ジョブで Playwright の E2E を実行します。 |
-| `.github/workflows/deploy-db.yml` | 対象ブランチへの push で Supabase 関連ファイルが変化した場合、または手動実行 | マイグレーションを適用します。年度切替 cron も SQL マイグレーションで更新されます。 |
+| `.github/workflows/ci.yml` | `develop` / `main` 向け PR と push | `app` ジョブで lint、型検査、テスト、ビルドを実行し、`db` ジョブでローカル Supabase の reset、seed、lint を検証し、`e2e` ジョブで Playwright の E2E を実行します。push のときは、`app`・`db`・`e2e` がすべて成功した場合に限り、`db-changes`・`deploy-gate`・`deploy-db` が Supabase へマイグレーションを適用します（次節）。年度切替 cron も SQL マイグレーションで更新されます。 |
+
+`.github/workflows/deploy-db.yml` は廃止しました（Issue #73）。DB のデプロイは `ci.yml` の中で、CI の成功を待ってから実行します。
+
+### DB デプロイ（`ci.yml` の push 実行）
+
+`develop` / `main` への push では、`app`・`db`・`e2e` と並行して `db-changes` が動き、3 つがすべて成功した同じコミットでだけデプロイに進みます。1 つでも失敗または取り消しになると、`deploy-gate` と `deploy-db` はスキップされ、Supabase には何も適用されません。
+
+| ジョブ | 役割 |
+| --- | --- |
+| `db-changes` | `scripts/ci/db-deploy-needed.sh` を実行します。同じ環境（staging / production）へ最後に成功したデプロイのコミットと現在のコミットを比べ、`supabase/migrations/` に差分があるときだけ `deploy=true` にします。`github.event.before` との差分は使いません。直前の push で CI が失敗してマイグレーションが未適用のまま残っていても、次に緑になった push が拾うためです。履歴が分からないときと、記録のコミットが見つからないときはデプロイする側に倒します。GitHub API がエラーを返したときはジョブを失敗させ、黙ってスキップはしません。 |
+| `deploy-gate` | 実行中のコミットがブランチの先頭かどうかを確認します。先頭でなければ、新しい実行がデプロイを引き受けるので、この実行は進みません。CI の完了順とコミット順は一致しないため、遅れて終わった古い実行が、待機中の新しいデプロイを置き換えるのを防ぎます。 |
+| `deploy-db` | `staging`（`develop`）または `production`（`main`）の Environment で、`supabase link` → `db push --dry-run` → `db push --yes` を実行します。承認を待っている間にブランチが進んだ場合に備え、実行の直前にもう一度先頭のコミットか確認します。先頭でなければ成功扱いにせず失敗させます。成功扱いにすると、適用していないコミットのデプロイ記録が残り、後の判定を誤らせるためです。 |
+
+- **本番の承認**: `production` Environment の required reviewers による承認は従来どおり必要です。承認依頼は「Deploy Supabase」ではなく、**CI の実行にある `deploy-db` ジョブ**に出ます。`main` へのマージから CI（約 10 分）が終わるまで、承認依頼は出ません。マイグレーションを含まないリリースでは `deploy-db` がスキップされ、承認依頼も出ません。
+- **手動実行は廃止**: `workflow_dispatch` はありません。失敗したデプロイを再試行するときは、その CI の実行で `deploy-db` ジョブを再実行します（Re-run jobs。緑だった同じコミットを再度デプロイします）。再実行できるのは実行から 30 日以内です。それを過ぎたら、`develop` / `main` への新しい緑の push（例: 空コミットの PR）で、未適用のマイグレーションがまとめて適用されます。赤いコミットを手動でデプロイする経路はありません。
+- **古い実行の再実行**: 新しいデプロイが成功した後に古い実行の `deploy-db` を再実行すると、リモートにあるバージョンがローカルに無いとして `db push` が失敗します。安全側に失敗するだけで、データには影響しません。
+- **`supabase/config.toml` は対象外**: `db push` はマイグレーションだけを適用し、ホスト側の Auth・API・Storage の設定は同期しません。以前のパスフィルタは `config.toml` の変更でも起動していましたが、実質的には何も適用していませんでした。ホスト側の設定は、これまでどおり手動でレビューして変更します。
+- **同時実行**: PR の CI は同じ ref の古い実行を取り消します。`develop` / `main` への push の CI は実行ごとに別グループにし、デプロイを含む実行を取り消しません。そのため、すべての push で CI が全部走ります。デプロイジョブ自体も環境ごとの同時実行グループで直列化し、取り消しません。
+- **Vercel は待ちません**: フロントエンドの Vercel デプロイは push 直後に始まり、CI の完了を待ちません。そのため、staging の DB の反映はフロントエンドより約 10 分遅れます。DB が先に必要な変更（DB 先行のリリース）では、CI の `deploy-db` の成功を確認してから、それに依存するコードの PR をマージします。
 
 ### CI の安定化策
 
@@ -25,10 +43,23 @@
 
 1. `npx supabase migration new <name>` で新規マイグレーションを作成します。
 2. `npm run db:reset` でローカルのマイグレーションと seed を検証します。
-3. PR を作成し、CI の `app` と `db` を通します。
-4. `develop` へマージすると staging に自動デプロイされます。
+3. PR を作成し、CI の `app`・`db`・`e2e` を通します。`db` ジョブはマイグレーションの順序と不変性も検査します（下記）。
+4. `develop` へマージすると、その push の CI（`app`・`db`・`e2e`）が全部成功したあとに、マイグレーションがあれば staging へ自動デプロイされます。
 5. `develop` から `main` へ PR を作成し、レビュー後にマージします。
-6. `main` へのマージ後、`production` Environment の required reviewers が承認すると production にデプロイされます。
+6. `main` へのマージ後、CI が全部成功し、マイグレーションがあれば、CI の実行の `deploy-db` ジョブに `production` Environment の承認依頼が出ます。required reviewers が承認すると production にデプロイされます。
+
+### マイグレーションの順序と不変性の検査
+
+`db` ジョブは、PR のときだけ `scripts/ci/check-migrations.sh` で次を検査し、1 つでも違反すると失敗します。`supabase db push` はリモートの最後のマイグレーションより前に並ぶ新規ファイルを拒否し、適用済みのバージョンを書き換えても何もせず成功するためです。
+
+- 追加したファイルは `<14 桁のバージョン>_<名前>.sql` の形式であること。
+- 追加したファイルのバージョンが、ベースブランチ（`origin/<base>`）にある最新のバージョンより大きいこと。ほかの PR が先にマージされて順序が前後した場合は、バージョンを付け直します。
+- ベースブランチに既にあるマイグレーションを変更・改名・削除していないこと。直す場合は新しいファイルを追加します。
+- 同じバージョンのファイルが 2 つ以上ないこと。
+
+`strict_required_status_checks_policy` が `false` のため、CI のあとにベースブランチが進むことがあります。この検査は有効な防御ですが、完全な保証ではありません。複数の PR を並行して進めるときは、マージ前に最新のベースと比べてバージョンの順序を確認してください。
+
+検査スクリプトのテストは `scripts/ci/test-check-migrations.sh`、デプロイ判定スクリプトのテストは `scripts/ci/test-db-deploy-needed.sh` で実行できます（どちらも一時ディレクトリだけを使います。後者は `jq` が無いときは Docker の jq を使います）。
 
 Vercel のフロントエンド配信と Supabase の DB 配信はアトミックではありません。マイグレーションは expand/contract を守り、古いフロントエンドでも安全に動作する後方互換な変更にします。適用済みマイグレーションは編集せず、必ず新しいファイルを追加します。
 

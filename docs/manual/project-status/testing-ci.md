@@ -81,12 +81,15 @@ GitHub Actions の直近の実行は `gh run list --limit 12` と `gh run view 3
 - `db` ジョブ: `supabase/setup-cli@v1`（2.120.0）を使い、`supabase start -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor` で起動します。auth、storage、PostgREST、postgres-meta は残します。続けて `supabase db reset --local`（全マイグレーションと `seed.sql`）、`supabase db lint --fail-on error` を実行し、最後に型のドリフトを検査します（`continue-on-error: true`）。
 - `app` と `db` は独立したジョブです。アプリを実際の DB につないで動かす検証はありません。
 
-### `.github/workflows/deploy-db.yml`
+### DB デプロイ（`ci.yml` の `db-changes`・`deploy-gate`・`deploy-db`。Issue #73 で `deploy-db.yml` から移行）
 
-- 実行契機: `develop` / `main` への push のうち `supabase/migrations/**` または `supabase/config.toml` が変わったとき、または `workflow_dispatch`。
-- `develop` は `staging`、`main` は `production` の Environment に対応します。`supabase link` → `db push --dry-run` → `db push --yes` の順に実行します。
+- 以前は `deploy-db.yml` が `ci.yml` の成功を待たずに起動していました。実際に、初回の CI が失敗した develop のコミットで staging へのデプロイが成功した例が 3 件あります（`28aff04`、`1c2469d`、`47230df`。いずれも CI の失敗はインフラ起因で、再実行で通った）。
+- 現在は `develop` / `main` への push の CI で、`app`・`db`・`e2e` がすべて成功し、`db-changes` が「前回成功したデプロイからマイグレーションに差分あり」と判定した場合だけ、`deploy-gate`（先頭のコミットか確認）→ `deploy-db`（`supabase link` → `db push --dry-run` → `db push --yes`）の順に進みます。`develop` は `staging`、`main` は `production` の Environment です。
+- `workflow_dispatch` は廃止しました。再試行は CI の実行で `deploy-db` ジョブを再実行します（30 日以内）。本番の承認依頼も、この CI の実行の `deploy-db` ジョブに出ます。
+- `supabase/config.toml` は対象から外しました（`db push` はマイグレーションだけを適用するため）。
+- PR の `db` ジョブは `scripts/ci/check-migrations.sh` で、マイグレーションの順序と既存ファイルの不変性も検査します。
 - デプロイ後のスモークテスト（staging に対する疎通確認など）はありません。
-- **`ci.yml` の成功を待たずに起動します**（`workflow_run` や `needs` が無い）。マイグレーションを含むコミットを push すると、CI の結果に関係なく staging へ適用されます。PR 段階では `db` が必須チェックなので、直接 push しない限りは実害がありません。
+- 詳細は `docs/manual/dev-environment/ci-cd.md` を参照してください。
 
 ### ブランチ保護と Environment（`gh api` で確認）
 
@@ -99,7 +102,7 @@ GitHub Actions の直近の実行は `gh run list --limit 12` と `gh run view 3
 | Environment `staging` | 保護ルールなし。`deployment_branch_policy: null` | 「`develop` のみ」に制限するとあるが、**未設定** |
 | `Preview`、`Preview – musenken-finance-app`、`Production – musenken-finance-app` | Vercel の Git 連携が作成した Environment（ルールなし） | — |
 
-Environment にブランチ制限が無いため、`workflow_dispatch` を任意のブランチで実行すると、staging のシークレットを使ってそのブランチの内容をデプロイできてしまいます。production は required reviewers の承認が必要なので、承認者が止めることはできます。
+Environment にブランチ制限が無いため、任意のブランチ上のワークフローから staging のシークレットを使えます（`workflow_dispatch` は廃止したが、制限自体は未設定）。production は required reviewers の承認が必要なので、承認者が止めることはできます。ブランチ制限の設定は GitHub 側の作業で、Issue #73 の残りの手順です。
 
 ### Vercel
 
@@ -126,7 +129,7 @@ Environment にブランチ制限が無いため、`workflow_dispatch` を任意
 5. **ログインのレート制限が E2E の妨げになる。** `app/login/actions.ts` は IP ごとに 15 分で 5 回までに制限しています（インメモリ）。CI では IP がすべて `unknown` などの同じ値になるため、テストごとに UI からログインすると 6 回目以降が失敗します。
 6. **カバレッジを CI で計測していない。** 閾値も無いので、テストが減っても検知できません。
 7. **型ドリフト検査が `continue-on-error`。** `lib/database.types.ts` がマイグレーションとずれていても CI は通ります。
-8. **ガバナンスの穴。** PR レビュー必須になっていない（`main` も同様）、Environment のブランチ制限が未設定、`deploy-db.yml` が CI 成功を待たない。
+8. **ガバナンスの穴。** PR レビュー必須になっていない（`main` も同様）、Environment のブランチ制限が未設定。（`deploy-db.yml` が CI 成功を待たない問題は、Issue #73 で `ci.yml` に統合して解消した。）
 9. **年度切替の境界式は DB の pgTAP で確認する。** 型検査対象の Edge Function はありません。
 10. **補助的な不足。** フォーマッタの検査が無い。Node バージョンを固定していない（`.nvmrc` も `engines` も無く、ローカル v24 と CI v22 が食い違う）。`dependabot.yml` や `npm audit` が無い。`data-testid` が無い。
 
@@ -181,8 +184,8 @@ Environment にブランチ制限が無いため、`workflow_dispatch` を任意
 
 ### 段階 3（P2、随時）: デプロイ後の検証と保守
 
-- `deploy-db.yml` の staging デプロイ後に、読み取りだけのスモークテスト（staging の Vercel Preview に対して `/login` が表示されるか）を追加します。production には書き込みを伴う E2E を流しません。
-- `deploy-db.yml` を `workflow_run`（CI が成功したとき）で起動するようにするか、`ci.yml` の中で `needs: [app, db]` を付けたデプロイジョブにまとめます。
+- `ci.yml` の `deploy-db` の staging デプロイ後に、読み取りだけのスモークテスト（staging の Vercel Preview に対して `/login` が表示されるか）を追加します。production には書き込みを伴う E2E を流しません。
+- ~~`deploy-db.yml` を CI の成功後に動かす。~~ **対応済み**：`ci.yml` の中に `needs: [app, db, e2e, db-changes]` を付けたデプロイジョブ（`deploy-gate` → `deploy-db`）としてまとめ、`deploy-db.yml` は削除した（Issue #73）。
 - 年度切替 cron: pgTAP で境界条件、権限、ジョブ定義を検証します。
 - `.github/dependabot.yml`（npm と GitHub Actions）を追加し、カバレッジの閾値を少しずつ引き上げます。
 

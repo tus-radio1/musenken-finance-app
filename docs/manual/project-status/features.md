@@ -109,8 +109,8 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 環境 | DB | フロントエンド | 手順書 |
 | --- | --- | --- | --- |
 | ローカル | Docker 上の Supabase（`npm run db:start` / `db:reset` で migrations と `seed.sql` を適用） | `npm run dev` | `docs/manual/dev-environment/local-setup.md` |
-| staging | `develop` への push で `deploy-db.yml` がマイグレーションを適用 | Vercel Preview | `docs/manual/dev-environment/staging-setup.md` |
-| production | `main` への push 後、`production` Environment の承認者が承認するとデプロイ | Vercel Production | `docs/manual/dev-environment/ci-cd.md` |
+| staging | `develop` への push の CI（`app`・`db`・`e2e`）が成功したあと、`ci.yml` の `deploy-db` ジョブがマイグレーションを適用 | Vercel Preview | `docs/manual/dev-environment/staging-setup.md` |
+| production | `main` への push の CI が成功したあと、CI の実行の `deploy-db` ジョブで `production` Environment の承認者が承認するとデプロイ（マイグレーションが無いリリースでは承認依頼なし） | Vercel Production | `docs/manual/dev-environment/ci-cd.md` |
 
 - CI: `.github/workflows/ci.yml`（`develop` / `main` 向け PR と push で lint、型検査、テスト、ビルド、ローカル DB の reset と lint）
 - 環境変数の雛形: `.env.example`、`.env.local.example`、`.env.production.example`。`.env.local` は `.gitignore:34` で除外済み
