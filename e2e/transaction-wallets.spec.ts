@@ -11,6 +11,13 @@ import {
   uniqueDescription,
 } from "./support";
 
+// Open /applications filtered to this test's unique description, so the row is found
+// by search and never by its position on page 1 (the list is paginated and the
+// shared DB accumulates rows from other specs).
+async function gotoApplicationsFor(page: Page, description: string): Promise<void> {
+  await page.goto(`/applications?q=${encodeURIComponent(description)}`);
+}
+
 async function recordContainer(page: Page, description: string): Promise<Locator> {
   const row = transactionRow(page, description).first();
   const card = page.locator("div.border.rounded-lg")
@@ -81,6 +88,7 @@ test.describe("accountant wallet selection", () => {
     expect(createFetchError).toBeNull();
     expect(created?.financial_account_id).toBe(bank?.id);
 
+    await gotoApplicationsFor(page, description);
     const row = await recordContainer(page, description);
     if (!(await row.getByRole("button", { name: "メニューを開く", exact: true }).isVisible())) {
       await row.getByRole("button", { name: "詳細", exact: true }).click();
@@ -206,7 +214,7 @@ test.describe("applicant wallet preservation", () => {
       .update({ financial_account_id: bank!.id }).eq("id", id);
     expect(error).toBeNull();
 
-    await page.goto("/applications");
+    await gotoApplicationsFor(page, description);
     const editDialog = await openEdit(page, description);
     await expect(editDialog.getByRole("combobox", { name: "財布", exact: true })).toHaveCount(0);
     await editDialog.getByRole("button", { name: "登録する", exact: true }).click();
