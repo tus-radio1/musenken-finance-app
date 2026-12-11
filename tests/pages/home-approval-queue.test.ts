@@ -19,7 +19,7 @@ vi.mock("@/lib/auth/context", () => ({
 vi.mock("@/lib/cache", () => ({
   getAccountingGroups: async () => [{ id: "g1", name: "Team One", type: "team", is_active: true }],
 }));
-vi.mock("@/lib/system-config", () => ({ getAccountingUserIdSync: () => "accounting-system" }));
+vi.mock("@/lib/system-config", () => ({ getAccountingUserId: async () => "accounting-system" }));
 vi.mock("@/app/actions", () => ({ updateTransactionStatus: vi.fn() }));
 vi.mock("@/components/mobile-new-transaction-fab", () => ({ MobileNewTransactionFab: () => null }));
 vi.mock("next/navigation", () => ({

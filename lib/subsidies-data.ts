@@ -3,7 +3,7 @@ import "server-only";
 import type { AuthContext } from "@/lib/auth/types";
 import type { RoleAccessContext } from "@/lib/roles/types";
 import { canManageSubsidies, isAdmin } from "@/lib/roles/permissions";
-import { getAccountingUserIdSync } from "@/lib/system-config";
+import { getAccountingUserId } from "@/lib/system-config";
 import type { Database } from "@/lib/database.types";
 
 export async function readAllSubsidies(auth: AuthContext, access: RoleAccessContext, year?: number) {
@@ -68,7 +68,7 @@ export async function readAllSubsidies(auth: AuthContext, access: RoleAccessCont
     accounting_groups?: { name?: string | null } | null;
   };
 
-  const accountingUserId = getAccountingUserIdSync();
+  const accountingUserId = await getAccountingUserId();
   const processedData = (data as unknown as SubsidyRow[]).map((item) => {
     return {
       id: item.id,

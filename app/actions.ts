@@ -101,6 +101,8 @@ function normalizeAccountingUserId(
     return null;
   }
 
+  // A form that was built without the DB value submits the fixed fallback ID;
+  // map it onto the DB-backed 会計 ID rather than trusting it as a real user.
   if (
     userId === accountingUserId ||
     userId === ACCOUNTING_USER_ID_FALLBACK

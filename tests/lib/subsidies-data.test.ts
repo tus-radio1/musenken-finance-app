@@ -5,7 +5,7 @@ import { buildRoleAccess } from "@/lib/roles/parse";
 import { createSupabaseMock } from "../helpers/supabase-mock";
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/system-config", () => ({ getAccountingUserIdSync: () => "accounting-system" }));
+vi.mock("@/lib/system-config", () => ({ getAccountingUserId: async () => "accounting-system" }));
 
 const accountant = buildRoleAccess([{ name: "会計", type: "accounting", accountingGroupId: null }]);
 

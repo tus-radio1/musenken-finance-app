@@ -685,6 +685,8 @@ export function TransactionForm({
   onOpenChange: setControlledOpen,
   userRole,
   users,
+  // Pure default for callers that pass no `users` (the 会計 option list is then
+  // unused). Ledger, the only caller with `users`, passes the DB-backed ID.
   accountingUserId = ACCOUNTING_USER_ID_FALLBACK,
   financialAccounts,
   defaultFinancialAccountId,
