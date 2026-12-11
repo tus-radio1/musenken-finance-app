@@ -102,7 +102,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 - 日本語ロール名: 会計・部長・副部長・仮部員・OB・OG・OB・OG（同上。Tier 7 は仮部員・OB・OG・OB・OG のいずれかの完全一致で判定）
 - 判定ロジック: `lib/roles/access.ts`（`isAdmin`、`hasAccountingRole`、`canManageMembers`、グループ別ロール）
 - ナビ表示: Tier 7 には出納帳・部員情報・管理・新規申請へのリンクを表示しません。Tier 7 のアクセス制限はクライアントの表示だけでなく、ページ・Server Action・RLS でも確認します。
-- ページ側の権限チェック: `/budget`（`budget/page.tsx:119`）、`/members/manage`、`/subsidies/manage`（`fetchAllSubsidies` 内）はサーバー側で拒否します。
+- ページ側の権限チェック: `/budget`（`budget/page.tsx:119`）、`/members/manage`、`/subsidies/manage`（`readAllSubsidies` 内）はサーバー側で拒否します。
 
 ## 環境とデプロイ
 

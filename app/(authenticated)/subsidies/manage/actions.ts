@@ -1,6 +1,6 @@
 "use server";
 
-import { readAllSubsidies, readProfilesList } from "@/lib/subsidies-data";
+import { readProfilesList } from "@/lib/subsidies-data";
 import {
   updateSubsidyStatusSchema,
   updateSubsidyItemSchema,
@@ -26,15 +26,6 @@ import {
   getSubsidyStatusErrorKey,
   mapSubsidyStatusError,
 } from "@/lib/subsidy-status";
-
-export async function fetchAllSubsidies(year?: number) {
-  const authResult = await resolveAuthWithRoles();
-  if (!authResult.ok) return { error: authResult.error, data: [] };
-  const auth = authResult.context;
-  const access = authResult.access;
-
-  return readAllSubsidies(auth, access, year);
-}
 
 export async function fetchProfilesList() {
   const authResult = await resolveAuthWithRoles();

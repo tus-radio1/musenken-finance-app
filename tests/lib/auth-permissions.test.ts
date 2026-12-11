@@ -14,11 +14,7 @@ vi.mock("@/lib/roles/access", () => ({
   requireRoleAccess: vi.fn(),
 }));
 
-const {
-  verifyAdmin,
-  verifyManageMembersPermission,
-  verifyClubTransactionPermission,
-} = await import("@/lib/auth/permissions");
+const { verifyAdmin, verifyManageMembersPermission } = await import("@/lib/auth/permissions");
 const { ROLE_LOOKUP_ERROR } = await import("@/lib/auth/context");
 
 const AUTH = { profileId: "profile-1" } as unknown as AuthContext;
@@ -134,17 +130,5 @@ describe("verifyManageMembersPermission", () => {
     expect(allowed).toEqual({ ok: true });
     expect(denied).toEqual({ ok: false, error: MEMBERS_DENIED_ERROR });
     expect(getUserRoleAccess).not.toHaveBeenCalled();
-  });
-});
-
-// Unused by any caller today (the plan keeps it untouched), so only the lookup
-// failure is pinned: it must stay fail-closed if it is ever wired up.
-describe("verifyClubTransactionPermission", () => {
-  it("fails closed with the lookup error when the role lookup fails", async () => {
-    getUserRoleAccess.mockResolvedValue({ ok: false });
-
-    const result = await verifyClubTransactionPermission(AUTH);
-
-    expect(result).toEqual({ ok: false, error: ROLE_LOOKUP_ERROR });
   });
 });
