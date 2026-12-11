@@ -110,7 +110,7 @@ test("a password-change-required Tier 7 account keeps the gate before its read-o
   const admin = localAdmin();
   const { error: assignmentError } = await admin.from("user_roles").insert({
     user_id: member.userId,
-    role_id: "e2e00000-0000-4000-8000-000000000016",
+    role_id: (await setupMetadata()).provisionalRoleId,
   });
   if (assignmentError) throw assignmentError;
   const context = await anonymousContext(browser);
