@@ -82,6 +82,25 @@ scenario "new migration with a malformed name" fail \
   "echo 'select 1;' > $MIGRATIONS/new_without_version.sql"
 scenario "non-migration change only" pass "echo hi > README.md"
 
+# A non-migration file in the base's migrations dir must not become the "newest
+# version" (letters sort after digits) and must not mask the order check.
+git -C "$REPO" checkout -q -B develop-readme develop
+echo "notes" >"$REPO/$MIGRATIONS/README.md"
+git -C "$REPO" add -A
+git -C "$REPO" commit -q -m "develop with README"
+set +e
+(cd "$REPO" && git checkout -q -B pr-readme develop-readme \
+  && echo 'select 1;' >"$MIGRATIONS/${after}_new.sql" && git add -A \
+  && git commit -q -m pr && "$SCRIPT" develop-readme >/dev/null 2>&1)
+rc_ok=$?
+(cd "$REPO" && git checkout -q -B pr-readme2 develop-readme \
+  && echo 'select 1;' >"$MIGRATIONS/${before}_late.sql" && git add -A \
+  && git commit -q -m pr && "$SCRIPT" develop-readme >/dev/null 2>&1)
+rc_bad=$?
+set -e
+if [ "$rc_ok" -eq 0 ]; then pass "README in base migrations dir: valid new migration passes"; else fail "README in base migrations dir: valid new migration passes (exit $rc_ok)"; fi
+if [ "$rc_bad" -ne 0 ]; then pass "README in base migrations dir: old timestamp still fails"; else fail "README in base migrations dir: old timestamp still fails"; fi
+
 # Base branch without migrations: any version is fine.
 git -C "$REPO" checkout -q --orphan empty-base
 git -C "$REPO" rm -rq --cached . >/dev/null

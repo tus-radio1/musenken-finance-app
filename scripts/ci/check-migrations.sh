@@ -40,9 +40,19 @@ version_of() { # version_of <path> -> leading digits before the first underscore
 added=$(git diff --no-renames --diff-filter=A --name-only "$base"...HEAD -- "$MIGRATIONS_DIR")
 changed=$(git diff --no-renames --diff-filter=MDT --name-only "$base"...HEAD -- "$MIGRATIONS_DIR")
 
+# Versions of the migration files in <ref>, one per line. Entries that do not
+# match NAME_PATTERN (a README, a stray file) are not migrations and are ignored.
+versions_in() { # versions_in <ref>
+  local path
+  git ls-tree --name-only "$1" "$MIGRATIONS_DIR/" | while read -r path; do
+    if [[ $(basename "$path") =~ $NAME_PATTERN ]]; then
+      version_of "$path"
+    fi
+  done
+}
+
 # Newest version on the base (empty when the base has no migrations yet).
-base_latest=$(git ls-tree --name-only "$base" "$MIGRATIONS_DIR/" \
-  | while read -r path; do version_of "$path"; done | sort | tail -n 1)
+base_latest=$(versions_in "$base" | sort | tail -n 1)
 
 while read -r path; do
   [ -n "$path" ] || continue
@@ -61,8 +71,7 @@ while read -r path; do
   fail "$path: already exists on $base and was modified, renamed or deleted; add a new migration instead"
 done <<<"$changed"
 
-duplicates=$(git ls-tree --name-only HEAD "$MIGRATIONS_DIR/" \
-  | while read -r path; do version_of "$path"; done | sort | uniq -d)
+duplicates=$(versions_in HEAD | sort | uniq -d)
 while read -r version; do
   [ -n "$version" ] || continue
   fail "version $version is used by more than one migration file"
