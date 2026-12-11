@@ -9,14 +9,13 @@
  *     approved → receipt_url のみ変更可（領収書提出用）
  *   - deleteMySubsidyItem: 申請者本人は pending のみ削除可（RLS:
  *     subsidy_items_delete_own_pending）。管理者は全ステータスを論理削除可
- *   - fetchMySubsidyItems / fetchPendingSubsidyItems: 自分の申請のみ取得
  */
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { Json, TablesUpdate } from "@/lib/database.types";
 import { subsidyFormSchema } from "@/lib/schema";
-import { resolveAuthContext, resolveAuthWithRoles } from "@/lib/auth/context";
+import { resolveAuthWithRoles } from "@/lib/auth/context";
 import { isAdmin, isTier7 } from "@/lib/roles/permissions";
 import { formatDateForDatabase } from "@/lib/date";
 import {
@@ -120,47 +119,6 @@ async function persistSubsidyItem(
   revalidatePath("/subsidies");
   revalidatePath("/");
   return { success: true };
-}
-
-export async function fetchMySubsidyItems() {
-  const authResult = await resolveAuthContext();
-  if (!authResult.ok) return { error: authResult.error };
-  const auth = authResult.context;
-
-  const { data, error } = await auth.supabase
-    .from("subsidy_items")
-    .select(
-      "id, category, term, expense_type, name, requested_amount, approved_amount, status, ledger_mode, version, filing_locked, justification, usage_period, evidence_url, receipt_url, created_at, accounting_group_id, accounting_groups(name)",
-    )
-    .eq("applicant_id", auth.profileId)
-    .is("deleted_at", null)
-    .order("created_at", { ascending: false });
-
-  if (error) {
-    console.error("Fetch subsidy items error:", error);
-    return { error: "支援金申請の取得に失敗しました" };
-  }
-
-  return { data: data || [] };
-}
-
-export async function fetchPendingSubsidyItems() {
-  const authResult = await resolveAuthContext();
-  if (!authResult.ok) return { data: [] };
-  const auth = authResult.context;
-
-  const { data } = await auth.supabase
-    .from("subsidy_items")
-    .select(
-      "id, category, term, expense_type, name, requested_amount, status, accounting_groups(name)",
-    )
-    .eq("applicant_id", auth.profileId)
-    .eq("status", "pending")
-    .is("deleted_at", null)
-    .order("created_at", { ascending: false })
-    .limit(10);
-
-  return { data: data || [] };
 }
 
 export async function updateMySubsidyItem(
