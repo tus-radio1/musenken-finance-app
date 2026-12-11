@@ -4,7 +4,6 @@ import {
   authPath,
   groups,
   localAdmin,
-  openLedger,
   seedExpense,
   setupMetadata,
   transactionRow,
@@ -16,6 +15,15 @@ import {
 // shared DB accumulates rows from other specs).
 async function gotoApplicationsFor(page: Page, description: string): Promise<void> {
   await page.goto(`/applications?q=${encodeURIComponent(description)}`);
+}
+
+// Open the team ledger filtered to this test's unique description (the same ?q= search
+// the filter specs use). The ledger is not paginated, so this is not about position: it keeps
+// the rendered table to the one row under test, so approving it does not re-render every
+// row the shared database has accumulated (the 承認済 check timed out once in 25 local runs before).
+async function openTeamLedgerFor(page: Page, description: string): Promise<void> {
+  await page.goto(`/ledger?group=${groups.team.id}&q=${encodeURIComponent(description)}`);
+  await expect(page.getByRole("heading", { level: 1 })).toContainText(groups.team.name);
 }
 
 async function recordContainer(page: Page, description: string): Promise<Locator> {
@@ -126,7 +134,7 @@ test.describe("admin approval wallet correction", () => {
       .select("id").eq("type", "bank").eq("is_active", true)
       .order("display_order", { ascending: true }).limit(1).single();
 
-    await openLedger(page, groups.team.name);
+    await openTeamLedgerFor(page, description);
     const record = await recordContainer(page, description);
     await record.getByRole("button", { name: "承認する", exact: true }).click();
     const dialog = page.getByRole("alertdialog");
@@ -150,7 +158,7 @@ test.describe("admin approval wallet correction", () => {
     const id = await seedExpense("memberA", description);
     const metadata = await setupMetadata();
 
-    await openLedger(page, groups.team.name);
+    await openTeamLedgerFor(page, description);
     const record = await recordContainer(page, description);
     await record.getByRole("button", { name: "承認する", exact: true }).click();
     const dialog = page.getByRole("alertdialog");
@@ -181,7 +189,7 @@ test.describe("admin approval wallet correction", () => {
       .update({ financial_account_id: inactiveWalletId }).eq("id", id);
     expect(txError).toBeNull();
 
-    await openLedger(page, groups.team.name);
+    await openTeamLedgerFor(page, description);
     const record = await recordContainer(page, description);
     await record.getByRole("button", { name: "承認する", exact: true }).click();
     const dialog = page.getByRole("alertdialog");

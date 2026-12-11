@@ -230,6 +230,32 @@ global setup が `9900001`〜`9900006`（メールは `<学籍番号>@ed.tus.ac.
 
 段階 0 のリポジトリ内の未対応分も追加しました。`npm run test:coverage` は `lib/**`（生成 DB 型を除く）の lines 40% を下限とし、既存の `app` ジョブで実行します。Node は `.nvmrc` を参照します。型ドリフトの必須検査と pgTAP は既存の `db` ジョブを継続します。GitHub Environments のブランチ制限・main の PR 承認設定はリポジトリ外の設定なので、管理側で別途確認します。
 
+### E2E の project と spec の対応（Issue #74）
+
+`playwright.config.ts` には 3 つの project があります。機能テストは `desktop`（1440x1000）だけで動かし、CI の実行時間を増やさないようにしています。
+
+| project | 画面幅 | 動かす spec |
+|---------|--------|-------------|
+| `desktop` | 1440px | `mobile-expenses.spec.ts` を除くすべて |
+| `tablet` | 810px（iPad gen 7 を Chromium で実行） | `responsive.spec.ts` のみ |
+| `mobile` | 412px（Pixel 7） | `responsive.spec.ts` と `mobile-expenses.spec.ts` |
+
+Issue #74 で次の 3 つの spec を追加しました。いずれも専用のデータだけを使い、各テストの後に後始末をします。
+
+- `e2e/member-add.spec.ts`（desktop）: 会計が `/members/manage` から部員を追加し、初期パスワードの表示、一覧への反映、仮部員ロールと初回変更フラグ、表示されたパスワードでのログイン（`/settings` に限定されること）を確認します。登録済みの学籍番号が拒否されることも確認します。Server Action、Auth 管理 API、操作者の権限で動く RPC（`initialize_member`）をまとめて通す唯一のテストです。
+- `e2e/budget.spec.ts`（desktop）: 会計が `/budget` で現在年度の予算額と繰入金を更新し、再読み込み後の表示と DB の値を確認します。負の金額が弾かれることも確認します。他の spec が読む `E2E Team` と `E2E Open` の予算には触れず、専用の会計グループと予算を作ります。グループは後始末で無効にします。
+- `e2e/mobile-expenses.spec.ts`（mobile のみ）: スマートフォン幅で領収書（PNG・PDF）付きの経費を申請し、カード表示から署名付き領収書を開けることを確認します。
+
+新しい E2E を追加するときの約束事です。
+
+- 学籍番号は用途ごとの予約範囲から取ります。`password-change` は 9600000〜9699999、`member-soft-delete` は 9700000〜9799999、`member-add` は 9800000〜9899999、固定のテストユーザーは 9900001 以降です。
+- 申請や取引は固有の文字列を持たせ、`?q=` の検索 URL で探します。一覧の何番目かには頼りません。
+- 後始末は `test.afterEach` で行い、失敗したら例外を投げます。取引は `deleted_at` で論理削除し、部員は Auth ユーザーを BAN して論理削除し（削除はしません）、会計グループは `is_active = false` にします。
+- 新しいアカウントでのログインは、ランダムな `x-forwarded-for` を付けた新しいコンテキストで行います。ログインの回数制限が IP ごとにかかるためです。
+- 新しい spec は、`--repeat-each=5 --retries=0` で 5 回続けて通ることを確認してから入れます。CI は `retries: 1` なので、flaky が見逃されないようにするためです。
+
+`initialize_member`（部員追加の RPC）は、`仮部員` という名前の全体ロールがちょうど 1 件であることを要求します。このロールは migration が作るので、global setup は同名の E2E 用ロールを作らず、既存のロールを使います。以前の実行で作られた E2E 用の複製（id が `e2e00000-0000-4000-8000-000000000016`）は、global setup が削除します。
+
 ---
 
 ## 関連ドキュメント
