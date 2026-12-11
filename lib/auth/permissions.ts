@@ -8,11 +8,7 @@
 import type { AuthContext } from "./types";
 import type { RoleAccessContext } from "@/lib/roles/types";
 import { getUserRoleAccess } from "@/lib/roles/access";
-import {
-  canCreateClubTransaction,
-  canManageMembers,
-  isAdmin,
-} from "@/lib/roles/permissions";
+import { canManageMembers, isAdmin } from "@/lib/roles/permissions";
 import { ROLE_LOOKUP_ERROR } from "./context";
 
 export type PermissionCheckResult =
@@ -61,25 +57,6 @@ export async function verifyManageMembersPermission(
   if (!lookup.ok) return lookup;
   if (!canManageMembers(lookup.access)) {
     return { ok: false, error: "権限がありません" };
-  }
-  return { ok: true };
-}
-
-/**
- * Verify that the user has permission to write club-wide transactions.
- * Returns PermissionCheckResult for use in server actions.
- */
-export async function verifyClubTransactionPermission(
-  auth: AuthContext,
-  access?: RoleAccessContext,
-): Promise<PermissionCheckResult> {
-  const lookup = await resolveAccess(auth, access);
-  if (!lookup.ok) return lookup;
-  if (!canCreateClubTransaction(lookup.access)) {
-    return {
-      ok: false,
-      error: "部全体取引の作成には会計担当または管理者権限が必要です",
-    };
   }
   return { ok: true };
 }
