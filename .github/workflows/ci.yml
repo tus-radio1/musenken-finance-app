@@ -43,8 +43,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          # The migration guard diffs the PR against the full base history.
-          fetch-depth: 0
+          # The migration guard (PR only) diffs against the full base history.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
       # `supabase db push` rejects a migration that sorts before the last one
       # applied and silently skips an already-applied version, so new migrations
       # must sort after the base and existing ones must stay untouched.
@@ -162,10 +162,13 @@ jobs:
           DEPLOY_ENVIRONMENT: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
         run: scripts/ci/db-deploy-needed.sh
 
-  # Runs only after app, db and e2e are green. Rejects a run whose commit is no
-  # longer the branch tip BEFORE it enters the deploy concurrency group, so a
-  # slow, older run can never replace a newer pending deploy (queue order
-  # follows CI completion, not commit order).
+  # Runs only after app, db and e2e are green. Rejects a run whose commit was
+  # superseded by a newer one that changes migrations BEFORE it enters the deploy
+  # concurrency group, so a slow, older run can never replace a newer pending
+  # deploy (queue order follows CI completion, not commit order). A commit that
+  # is only behind commits without migration changes may still deploy: those
+  # commits can have no push CI run (Dependabot auto-merge, [skip ci]), so
+  # waiting for "the newer run" could mean waiting forever.
   deploy-gate:
     name: deploy-gate
     needs: [app, db, e2e, db-changes]
@@ -174,27 +177,26 @@ jobs:
     permissions:
       contents: read
     outputs:
-      is_tip: ${{ steps.tip.outputs.is_tip }}
+      deployable: ${{ steps.tip.outputs.deployable }}
     steps:
+      - uses: actions/checkout@v7
       - id: tip
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
-          if [ "$tip" = "$GITHUB_SHA" ]; then
-            echo "is_tip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "is_tip=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::$GITHUB_SHA superseded by $tip; the newer run deploys (its diff is computed from the last successful deployment)."
-          fi
+        run: scripts/ci/deploy-tip-check.sh
 
   # Production still waits for the required reviewers of the `production`
   # environment. The approval request now appears on this job of the CI run.
   # To retry a failed deploy, re-run this job (same green commit).
+  #
+  # INVARIANT: no other job or workflow may use `environment: staging` or
+  # `production`. db-deploy-needed.sh answers deploy=false from the newest
+  # github-actions success record of that environment and branch, which is only
+  # sound if every such record was written by this job.
   deploy-db:
     name: deploy-db
     needs: [deploy-gate]
-    if: needs.deploy-gate.outputs.is_tip == 'true'
+    if: needs.deploy-gate.outputs.deployable == 'true'
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
     permissions:
@@ -208,15 +210,14 @@ jobs:
       SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v7
-      # Re-check at execution time (an approval can arrive much later). Fail,
-      # never succeed silently: a success would record a deployment for a sha
-      # whose migrations were not pushed and cause a false skip later.
-      - name: Still the branch tip
+      # Re-check at execution time (an approval can arrive much later), with the
+      # same rule as deploy-gate. Fail, never succeed silently: a success would
+      # record a deployment for a sha whose migrations were not pushed and cause
+      # a false skip later.
+      - name: Still the branch tip, or only non-migration commits behind it
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
-          [ "$tip" = "$GITHUB_SHA" ] || { echo "::error::superseded by $tip; let the newer run deploy"; exit 1; }
+        run: scripts/ci/deploy-tip-check.sh --require
       - uses: supabase/setup-cli@v3
         with:
           version: 2.120.0

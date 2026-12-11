@@ -18,7 +18,8 @@ trap 'rm -rf "$WORK"' EXIT
 if command -v jq >/dev/null 2>&1; then
   JQ_STR="jq"
 else
-  JQ_STR="docker run --rm -i ghcr.io/jqlang/jq:latest"
+  # -e: the filters read `env.*`, so the container needs the variables.
+  JQ_STR="docker run --rm -i -e MIGRATIONS_PREFIX -e DEPLOY_ENVIRONMENT -e GITHUB_REF_NAME ghcr.io/jqlang/jq:latest"
 fi
 export JQ_STR
 
@@ -44,7 +45,14 @@ case "$url" in
     id="${url#*/deployments/}"
     id="${id%%/*}"
     name="statuses-$id" ;;
-  repos/*/deployments\?*) name="deployments" ;;
+  repos/*/deployments\?*)
+    # The query must carry both filters: `environment` alone folds case and
+    # also returns the Vercel integration's records.
+    case "$url" in
+      *"environment=staging&ref=develop&"*) ;;
+      *) echo "stub gh: deployments query lacks environment/ref: $url" >&2; exit 64 ;;
+    esac
+    name="deployments" ;;
   *) echo "stub gh: unexpected url: $url" >&2; exit 64 ;;
 esac
 echo "$url" >>"$FIXTURES/calls.log"
@@ -87,14 +95,22 @@ reset_fixtures() {
   : >"$output_file"
 }
 
-# deployments_json <id:sha> ...
+# deployments_json <id:sha[:environment:ref:app-slug]> ...  (newest first)
+# Defaults: environment=staging, ref=develop, app-slug=github-actions
+# (app-slug "none" -> performed_via_github_app: null).
 deployments_json() {
-  local first=1 pair
+  local first=1 spec id sha env ref slug app
   printf '['
-  for pair in "$@"; do
+  for spec in "$@"; do
+    IFS=: read -r id sha env ref slug <<<"$spec"
+    env=${env:-staging}
+    ref=${ref:-develop}
+    slug=${slug:-github-actions}
+    if [ "$slug" = none ]; then app=null; else app="{\"slug\":\"$slug\"}"; fi
     [ "$first" = 1 ] || printf ','
     first=0
-    printf '{"id":%s,"sha":"%s"}' "${pair%%:*}" "${pair#*:}"
+    printf '{"id":%s,"sha":"%s","environment":"%s","ref":"%s","performed_via_github_app":%s}' \
+      "$id" "$sha" "$env" "$ref" "$app"
   done
   printf ']\n'
 }
@@ -115,8 +131,8 @@ statuses_json() {
 run_script() { # sets RC and OUT
   set +e
   OUT=$(cd "$REPO" && PATH="$WORK/bin:$PATH" FIXTURES="$WORK/fixtures" \
-    GITHUB_REPOSITORY=o/r GITHUB_SHA="$1" GITHUB_OUTPUT="$output_file" \
-    DEPLOY_ENVIRONMENT=staging "$SCRIPT" 2>&1)
+    GITHUB_REPOSITORY=o/r GITHUB_SHA="$1" GITHUB_REF_NAME=develop \
+    GITHUB_OUTPUT="$output_file" DEPLOY_ENVIRONMENT=staging "$SCRIPT" 2>&1)
   RC=$?
   set -e
 }
@@ -145,6 +161,11 @@ reset_fixtures
 deployments_json >"$WORK/fixtures/deployments.json"
 run_script "$SHA_C"
 expect_output "no deployment history -> deploy=true" zero "deploy=true"
+if grep -q 'deployments?environment=staging&ref=develop&per_page=' "$WORK/fixtures/calls.log"; then
+  pass "deployments query carries environment and ref filters"
+else
+  fail "deployments query carries environment and ref filters" "$(cat "$WORK/fixtures/calls.log")"
+fi
 
 reset_fixtures
 deployments_json "1:$SHA_B" >"$WORK/fixtures/deployments.json"
@@ -225,6 +246,32 @@ if grep -q 'deployments/1/statuses' "$WORK/fixtures/calls.log"; then
   fail "newest success stops the search" "queried the older record"
 else
   pass "newest success stops the search"
+fi
+
+# Foreign records: the environment filter folds case, so a Vercel `Production`
+# success (ref = a sha, vercel[bot]) can sit in the response. Here the newer
+# foreign record has sha B (no diff to C) and the older Actions record has sha A
+# (migration m2 pending): trusting the foreign one would wrongly skip the deploy.
+reset_fixtures
+deployments_json "2:$SHA_B:staging:$SHA_B:vercel" "1:$SHA_A" >"$WORK/fixtures/deployments.json"
+statuses_json 2 success
+statuses_json 1 success
+run_script "$SHA_C"
+expect_output "foreign app (vercel) success is ignored" zero "deploy=true"
+
+reset_fixtures
+deployments_json "3:$SHA_B:Production:$SHA_B:github-actions" \
+  "2:$SHA_B:staging:other-branch:github-actions" "1:$SHA_B:staging:develop:none" \
+  >"$WORK/fixtures/deployments.json"
+statuses_json 3 success
+statuses_json 2 success
+statuses_json 1 success
+run_script "$SHA_C"
+expect_output "only filtered-out records (env case, other ref, no app) -> deploy=true" zero "deploy=true"
+if grep -q 'deployments/[0-9]*/statuses' "$WORK/fixtures/calls.log"; then
+  fail "filtered-out records are not queried" "$(cat "$WORK/fixtures/calls.log")"
+else
+  pass "filtered-out records are not queried"
 fi
 
 echo

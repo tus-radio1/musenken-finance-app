@@ -3,25 +3,41 @@
 # deployed successfully to the same environment, so a migration whose own push
 # run failed or was skipped is still picked up by the next green push.
 #
-# Env (required): GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_OUTPUT, DEPLOY_ENVIRONMENT
-#   (the exact environment name recorded on deployments: production / staging),
-#   plus GH_TOKEN for `gh`. Run inside a clone that has full history.
+# Env (required): GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_REF_NAME, GITHUB_OUTPUT,
+#   DEPLOY_ENVIRONMENT (production / staging), plus GH_TOKEN for `gh`. Run inside
+#   a clone that has full history.
+#
+# Which records count as a baseline: only deployments written by this
+# repository's GitHub Actions for this environment AND this branch. The
+# `environment` filter of the deployments API is case-insensitive, so
+# `production` also returns the Vercel integration's `Production` records
+# (ref = a commit sha, created by vercel[bot]); those say nothing about the
+# Supabase DB. Do not filter on the creator login: a human can be the actor.
+# This relies on deploy-db being the only job that uses these environments.
+#
 # Writes `deploy=true|false` to $GITHUB_OUTPUT. Fails open: when the history is
 # unknown the answer is `true` (production still needs approval). An API error
 # exits non-zero without writing `deploy=`, so the run fails loudly instead of
 # silently skipping a deploy.
 set -euo pipefail
 
-: "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}" "${GITHUB_OUTPUT:?}" "${DEPLOY_ENVIRONMENT:?}"
+: "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}" "${GITHUB_REF_NAME:?}" \
+  "${GITHUB_OUTPUT:?}" "${DEPLOY_ENVIRONMENT:?}"
 
 MIGRATIONS_DIR="supabase/migrations"
 DEPLOYMENTS_PER_PAGE=30
 
 # Plain assignments, not `< <(...)`: set -e does not see a failing command
 # inside process substitution, which would turn an API error into deploy=true.
+# `ref` is an exact, server-side filter, so foreign records are dropped before
+# pagination; the jq filter re-checks every field because `environment` folds case.
 deployments=$(gh api \
-  "repos/$GITHUB_REPOSITORY/deployments?environment=$DEPLOY_ENVIRONMENT&per_page=$DEPLOYMENTS_PER_PAGE" \
-  --jq '.[] | "\(.id) \(.sha)"')
+  "repos/$GITHUB_REPOSITORY/deployments?environment=$DEPLOY_ENVIRONMENT&ref=$GITHUB_REF_NAME&per_page=$DEPLOYMENTS_PER_PAGE" \
+  --jq '.[]
+        | select(.environment == env.DEPLOY_ENVIRONMENT
+                 and .ref == env.GITHUB_REF_NAME
+                 and .performed_via_github_app.slug == "github-actions")
+        | "\(.id) \(.sha)"')
 
 # Deployments are newest first. A record counts only when its latest status is
 # success: later statuses such as inactive or failure mean it is not a state to
