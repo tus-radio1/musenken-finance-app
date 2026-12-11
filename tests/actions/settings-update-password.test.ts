@@ -172,4 +172,73 @@ describe("updateUserPassword", () => {
     expect(result).toEqual({ success: false, error: "認証が必要です" });
     expect(updateUser).not.toHaveBeenCalled();
   });
+
+  it("maps an unexpected Auth error to a generic message without clearing flags", async () => {
+    updateUser.mockResolvedValue({
+      data: {},
+      error: { code: "unexpected_failure", message: "auth down" },
+    });
+
+    const result = await updateUserPassword(STRONG_PASSWORD);
+
+    expect(result).toEqual({ success: false, error: "パスワードの更新に失敗しました" });
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+    expect(getUserById).not.toHaveBeenCalled();
+    expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it("reports a flag-clear failure without writing when the latest user cannot be re-read", async () => {
+    getUserById.mockResolvedValue({ data: { user: null }, error: { message: "read failed" } });
+
+    const result = await updateUserPassword(STRONG_PASSWORD);
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("パスワードは変更されましたが");
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+    expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it("reports a flag-clear failure when the re-read returns no user", async () => {
+    getUserById.mockResolvedValue({ data: { user: null }, error: null });
+
+    const result = await updateUserPassword(STRONG_PASSWORD);
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("パスワードは変更されましたが");
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("still reports the documented result when sign-out also fails after a refresh failure", async () => {
+    refreshSession.mockResolvedValue({ data: {}, error: { message: "hook failed" } });
+    signOut.mockResolvedValue({ error: { message: "sign-out failed" } });
+
+    const result = await updateUserPassword(STRONG_PASSWORD);
+
+    expect(result).toEqual({ success: true, requiresLogin: true });
+    expect(signOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips the initial-password check for a user without a student number", async () => {
+    // Without a student number the derived initial password is unknown, so the
+    // request falls through to the password policy instead of the initial check.
+    getUser.mockResolvedValue({
+      data: {
+        user: {
+          id: USER_ID,
+          email: "ops@example.com",
+          user_metadata: {},
+          app_metadata: { provider: "email" },
+        },
+      },
+      error: null,
+    });
+
+    const result = await updateUserPassword("25rc4625001");
+
+    expect(result).toEqual({
+      success: false,
+      error: "パスワードは8文字以上で、大文字・小文字・数字を含む必要があります",
+    });
+    expect(updateUser).not.toHaveBeenCalled();
+  });
 });
