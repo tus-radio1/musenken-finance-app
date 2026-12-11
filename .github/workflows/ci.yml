@@ -42,8 +42,6 @@ jobs:
       - uses: supabase/setup-cli@v3
         with:
           version: 2.120.0
-      # Keep auth, storage-api, PostgREST, and postgres-meta: migrations need
-      # auth/storage schemas and type generation needs the metadata API.
       - name: Start Supabase
         run: scripts/ci/supabase-start.sh
       - name: Apply all migrations and seed from scratch
@@ -108,7 +106,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-results.json
       # With retries: 1 a flaky test is green, so surface the count here.
       - name: Summarize flaky tests
-        if: always()
+        if: ${{ !cancelled() }}
         run: scripts/ci/playwright-flaky-summary.sh playwright-results.json
       # The HTML report embeds the per-device screenshots from responsive.spec.ts,
       # so it is kept for human review whether or not the run passed.

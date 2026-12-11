@@ -16,6 +16,12 @@ if [ ! -f "$report" ]; then
   exit 0
 fi
 
+# A truncated or malformed report must not turn the required check red.
+if ! jq -e . "$report" >/dev/null 2>&1; then
+  echo "::warning::Playwright JSON report unreadable; flaky count not available."
+  exit 0
+fi
+
 flaky=$(jq '.stats.flaky // 0' "$report")
 unexpected=$(jq '.stats.unexpected // 0' "$report")
 expected=$(jq '.stats.expected // 0' "$report")
@@ -31,8 +37,8 @@ skipped=$(jq '.stats.skipped // 0' "$report")
     echo
     echo "Flaky tests (failed, then passed on retry):"
     echo
-    jq -r '[.suites[] | recurse(.suites[]?) | .specs[]?
-            | select(any(.tests[]; .status == "flaky"))
+    jq -r '[.suites[]? | recurse(.suites[]?) | .specs[]?
+            | select(any(.tests[]?; .status == "flaky"))
             | "- `\(.file)`: \(.title)"] | unique | .[]' "$report"
   fi
 } >> "$out"

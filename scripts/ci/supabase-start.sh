@@ -13,6 +13,8 @@ MAX_ATTEMPTS=3
 START_TIMEOUT_SECONDS=300
 STOP_TIMEOUT_SECONDS=60
 RETRY_SLEEP_SECONDS=10
+# Keep auth, storage-api, PostgREST, and postgres-meta: migrations need
+# auth/storage schemas and type generation needs the metadata API.
 EXCLUDED_SERVICES="studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor"
 
 reserve_ports() {
@@ -23,7 +25,7 @@ reserve_ports() {
 
 report_port_holders() {
   # Evidence for the next occurrence: who holds 5432x when the start fails.
-  ss -tanp | grep -E ':5432[0-9]\b' || true
+  sudo ss -tanp | grep -E ':5432[0-9]\b' || true
 }
 
 reserve_ports
