@@ -24,7 +24,8 @@
 #
 # The plaintext lives only in the private directory (mode 700, the runner's
 # ephemeral disk) and is deleted before the script exits, on failure too.
-# MANIFEST and the log contain no row data: names of tables, row counts, sizes.
+# SHA256SUMS covers the encrypted dumps and MANIFEST (copy-receipts.sh adds the
+# receipts inventory). MANIFEST and the log contain no row data: names of tables, row counts, sizes.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -109,7 +110,7 @@ for name in "${DUMP_NAMES[@]}"; do
 done
 (
   cd "$OUT_DIR"
-  sha256sum -- *"$ENCRYPTED_SUFFIX" >SHA256SUMS
+  sha256sum -- *"$ENCRYPTED_SUFFIX" MANIFEST >SHA256SUMS
 )
 rm -rf -- "$PLAIN_DIR"
 

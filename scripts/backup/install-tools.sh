@@ -72,6 +72,9 @@ download_and_verify() {
 }
 
 install_rclone() {
+  # The shortcut trusts the version string only, not the binary's hash. Do not
+  # combine it with actions/cache (a poisoned cache would be accepted); on a
+  # fresh runner it never applies.
   if [ -x "$BIN_DIR/rclone" ]; then
     local installed
     installed="$("$BIN_DIR/rclone" version 2>/dev/null | head -n 1 || true)"

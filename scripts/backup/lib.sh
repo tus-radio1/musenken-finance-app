@@ -51,6 +51,12 @@ backup_init_private_dir() {
   export BACKUP_PRIVATE_DIR
 }
 
+# Log file name: script name, process id and sequence number, so scripts that
+# share one BACKUP_PRIVATE_DIR never overwrite each other's logs.
+_backup_log_path() {
+  printf '%s/%s-%s-%03d.log' "$BACKUP_PRIVATE_DIR" "$(basename "${0:-script}" .sh)" "$$" "$BACKUP_LOG_SEQ"
+}
+
 # run_quiet <label> <command> [args...]
 #
 # Runs the command with stdin closed and stdout/stderr redirected to a private
@@ -62,7 +68,7 @@ run_quiet() {
   backup_init_private_dir
   BACKUP_LOG_SEQ=$((BACKUP_LOG_SEQ + 1))
   local log_file
-  log_file="$BACKUP_PRIVATE_DIR/$(printf '%03d' "$BACKUP_LOG_SEQ").log"
+  log_file="$(_backup_log_path)"
   _backup_run_into "$label" "$log_file" "$log_file" "$@"
 }
 
@@ -77,7 +83,7 @@ run_quiet_to() {
   backup_init_private_dir
   BACKUP_LOG_SEQ=$((BACKUP_LOG_SEQ + 1))
   local log_file
-  log_file="$BACKUP_PRIVATE_DIR/$(printf '%03d' "$BACKUP_LOG_SEQ").log"
+  log_file="$(_backup_log_path)"
   _backup_run_into "$label" "$stdout_file" "$log_file" "$@"
 }
 

@@ -41,6 +41,8 @@ backup_init_private_dir
 NAMES_DIR="$BACKUP_PRIVATE_DIR/receipt-names"
 mkdir -p "$NAMES_DIR"
 chmod 700 "$NAMES_DIR"
+# Plaintext object names: remove them even when the caller owns the private dir.
+backup_register_cleanup "$NAMES_DIR"
 
 count_lines() {
   wc -l <"$1" | tr -d '[:space:]'
@@ -66,6 +68,9 @@ list_names() {
 SOURCE="SUPA:$BACKUP_S3_BUCKET"
 DESTINATION="RECEIPTS:"
 
+# Known limitation: a receipt uploaded between the copy and the source listing
+# below shows up as a false "missing=1". Rare at the scheduled time (Mon 03:17
+# JST); re-run the workflow.
 list_names "list destination before copy" "$DESTINATION" "$NAMES_DIR/before.txt" yes
 run_quiet "copy receipts (additive)" rclone copy "$SOURCE" "$DESTINATION" --ignore-existing
 list_names "list source" "$SOURCE" "$NAMES_DIR/source.txt" no

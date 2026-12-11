@@ -69,6 +69,10 @@ backup_configure_rclone() {
 
   export RCLONE_CONFIG_RECEIPTS_TYPE="crypt"
   export RCLONE_CONFIG_RECEIPTS_REMOTE="$receipts_base"
+  # A name that cannot be decrypted (rotated or wrong passphrase, a placeholder
+  # made in the B2 web UI) must fail the run. Without this rclone skips such
+  # names, re-uploads everything under the new key and still reports missing=0.
+  export RCLONE_CONFIG_RECEIPTS_STRICT_NAMES="true"
   export RCLONE_CONFIG_RECEIPTS_FILENAME_ENCRYPTION="standard"
   export RCLONE_CONFIG_RECEIPTS_DIRECTORY_NAME_ENCRYPTION="true"
   export RCLONE_CONFIG_RECEIPTS_PASSWORD="$BACKUP_RCLONE_CRYPT_PASSWORD"

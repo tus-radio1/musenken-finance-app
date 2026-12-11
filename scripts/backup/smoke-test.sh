@@ -27,6 +27,9 @@ source "$SCRIPT_DIR/lib.sh"
 
 FIXTURE_COUNT=25
 LIST_PAGE_SIZE=10
+# More files under ONE prefix than the page size, so a per-directory listing
+# (`rclone copy` lists directory by directory) crosses a page boundary too.
+PAGED_PREFIX_COUNT=13
 NAME_MARKER="smoke-fixture"
 
 WORK="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/backup-smoke.XXXXXX")"
@@ -107,6 +110,7 @@ check "dump files exist" test -s "$RUN_DIR/SHA256SUMS" -a -s "$RUN_DIR/MANIFEST"
   -a -s "$RUN_DIR/data.sql.gz.age" -a -s "$RUN_DIR/migrations.sql.gz.age"
 check "no plaintext SQL left in the output directory" \
   test -z "$(find "$RUN_DIR" -name '*.sql' -o -name '*.sql.gz')"
+check "SHA256SUMS covers MANIFEST" grep -qF "  MANIFEST" "$RUN_DIR/SHA256SUMS"
 check "SHA256SUMS verifies the encrypted dumps" bash -c "cd '$RUN_DIR' && sha256sum -c --status SHA256SUMS"
 
 ROUND_TRIP="$WORK/roundtrip"
@@ -135,7 +139,11 @@ done
 # Receipt object names are limited to [a-zA-Z0-9._/-] (Storage rejects others).
 mkdir -p "$FIXTURES/member-d"
 printf 'smoke-fixture-dots\n' >"$FIXTURES/member-d/$NAME_MARKER.with_dots-and_underscores.v2.png"
-EXPECTED_COUNT=$((FIXTURE_COUNT + 1))
+mkdir -p "$FIXTURES/member-e/2026/05"
+for i in $(seq 1 "$PAGED_PREFIX_COUNT"); do
+  printf 'smoke-fixture-paged-%s\n' "$i" >"$FIXTURES/member-e/2026/05/$NAME_MARKER-paged-$i.png"
+done
+EXPECTED_COUNT=$((FIXTURE_COUNT + 1 + PAGED_PREFIX_COUNT))
 
 # The expected counts below assume an empty bucket, which is the case after
 # `supabase db reset --local` (the CI job does that first).
@@ -206,6 +214,14 @@ assert_fails_quietly() {
 FAILURE_RUN_DIR="$WORK/run-failure"
 mkdir -p "$FAILURE_RUN_DIR"
 cp "$RUN_DIR/SHA256SUMS" "$FAILURE_RUN_DIR/SHA256SUMS"
+
+# A name under receipts/ that is not valid crypt output (wrong passphrase, or a
+# placeholder made in the B2 web UI) must fail the run (strict_names).
+JUNK_FILE="$BACKUP_DEST_LOCAL_DIR/receipts/$NAME_MARKER-junk-undecryptable"
+printf 'junk\n' >"$JUNK_FILE"
+assert_fails_quietly "undecryptable name at the destination" "$WORK/private-strict-names" \
+  BACKUP_S3_BUCKET="$BACKUP_S3_BUCKET"
+rm -f -- "$JUNK_FILE"
 
 assert_fails_quietly "missing source bucket" "$WORK/private-missing-bucket" \
   BACKUP_S3_BUCKET="smoke-bucket-that-does-not-exist"
