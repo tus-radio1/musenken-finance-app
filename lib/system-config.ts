@@ -7,11 +7,10 @@ import { createAdminClient } from "@/utils/supabase/server";
 export { ACCOUNTING_USER_ID_FALLBACK } from "@/lib/system-config.shared";
 
 /**
- * Get accounting system user ID from environment variable.
- * Falls back to hardcoded value for backward compatibility.
- * Use in server components and server actions.
+ * Env/fallback accounting user ID. Only the last resort inside
+ * getAccountingUserId; every screen must use that DB-backed getter instead.
  */
-export function getAccountingUserIdSync(): string {
+function getAccountingUserIdSync(): string {
   return process.env.ACCOUNTING_SYSTEM_USER_ID ?? ACCOUNTING_USER_ID_FALLBACK;
 }
 

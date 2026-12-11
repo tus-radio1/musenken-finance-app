@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { isSubsidyPurchaseEnabled } from "@/lib/system-config";
+import { getAccountingUserId, isSubsidyPurchaseEnabled } from "@/lib/system-config";
 import { canAccessSubsidyConversion, canLinkExistingPurchase, canManageSubsidies } from "@/lib/roles/permissions";
 import { LinkExistingPurchaseDialog } from "@/components/subsidy/link-existing-purchase-dialog";
 import { SubsidyPurchaseEntry } from "@/components/subsidy/purchase-entry";
@@ -33,10 +33,11 @@ export default async function SubsidiesManagePage({
   const params = await searchParams;
 
   // Fetch fiscal years for year selector
-  const [{ data: fiscalYears }, profilesResult, groupsResult] = await Promise.all([
+  const [{ data: fiscalYears }, profilesResult, groupsResult, accountingUserId] = await Promise.all([
     supabase.from("fiscal_years").select("year, is_current").order("year", { ascending: false }),
     readProfilesList(auth),
     supabase.from("accounting_groups").select("id, name").order("name"),
+    getAccountingUserId(),
   ]);
 
   // Determine selected year
@@ -124,6 +125,7 @@ export default async function SubsidiesManagePage({
           key={selectedYear}
           initialData={result.data || []}
           profiles={profilesResult.data || []}
+          accountingUserId={accountingUserId}
           accountingGroups={groupsResult.data || []}
           isAdmin={isAdmin}
           isReadOnly={isReadOnly}

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { getAccountingUserId } from "@/lib/system-config";
 import {
   createSupabaseMock,
   eqValue,
@@ -168,9 +169,7 @@ vi.mock("next/cache", () => ({
   unstable_cache: (fn: unknown) => fn,
 }));
 vi.mock("@/lib/system-config", () => ({
-  ACCOUNTING_USER_ID_FALLBACK: "00000000-0000-4000-8000-000000000000",
   getAccountingUserId: vi.fn(async () => "00000000-0000-4000-8000-000000000000"),
-  getAccountingUserIdSync: vi.fn(() => "00000000-0000-4000-8000-000000000000"),
 }));
 vi.mock("@/lib/receipt-storage", () => ({
   removeUnreferencedReceipt: vi.fn(async () => false),
@@ -577,6 +576,20 @@ describe("updateTransaction", () => {
 
     expect(result).toEqual({ error: "更新に失敗しました。しばらくしてから再試行してください。" });
     expect(txWrites("update")).toHaveLength(1);
+  });
+
+  it("keeps the fixed legacy accounting ID as submitted when system_config differs", async () => {
+    const dbAccountingId = "99999999-9999-4999-8999-999999999999";
+    const legacyFixedId = "00000000-0000-4000-8000-000000000000";
+    vi.mocked(getAccountingUserId).mockResolvedValueOnce(dbAccountingId);
+
+    const result = await updateTransaction(
+      TX_ID,
+      formValues({ created_by: legacyFixedId, approval_status: "pending" }),
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(txWrites("update")[0].payload).toMatchObject({ created_by: legacyFixedId });
   });
 
   it("lets an admin edit another member's row", async () => {

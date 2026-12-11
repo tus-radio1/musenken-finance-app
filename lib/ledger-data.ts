@@ -3,7 +3,7 @@ import "server-only";
 import type { AuthContext } from "@/lib/auth/types";
 import type { RoleAccessContext } from "@/lib/roles/types";
 import { canViewClubLedger, canViewGroup, isClubGroup } from "@/lib/roles/permissions";
-import { getAccountingUserIdSync } from "@/lib/system-config";
+import { getAccountingUserId } from "@/lib/system-config";
 import { getReceiptViewUrl } from "@/lib/receipt-url";
 import {
   type TransactionRow,
@@ -305,7 +305,7 @@ export async function readLedgerTransactions(
     if (row.approved_by) profileIds.add(row.approved_by);
   }
   // 会計ユーザーIDは静的に名前を設定するので取得対象から除外可
-  const accountingId = getAccountingUserIdSync();
+  const accountingId = await getAccountingUserId();
   profileIds.delete(accountingId);
 
   let profileNameMap: Record<string, string> = {};

@@ -202,13 +202,13 @@
 
 - **目的**: 部員の名前・学籍番号・学年・役職を確認する。
 - **入れる役職**: 全員（閲覧のみ）。
-- **表示内容**: 氏名・学籍番号での検索、学年・役職（複数選択）・「現役部員のみ」での絞り込み、並べ替え、「N件 / M件中」の件数表示（`components/members-table.tsx`）。絞り込みは入力するとすぐ反映され、条件は URL に残る（再読み込みや URL の共有でも同じ表示になる）。「条件をクリア」で全条件を外せる。部員管理と同じ共通部品（`components/members/`、`components/filters/`）を使う。役職がない人は「一般部員」、学年 0 は「OB・OG」と表示（`app/(authenticated)/members/page.tsx:64`、`components/members-table.tsx:216`）。論理削除された部員は出ない（`lib/profiles.ts:39`）。
+- **表示内容**: 氏名・学籍番号での検索、学年・役職（複数選択）・「現役部員のみ」での絞り込み、並べ替え、「N件 / M件中」の件数表示（`components/members-table.tsx`）。絞り込みは入力するとすぐ反映され、条件は URL に残る（再読み込みや URL の共有でも同じ表示になる）。「条件をクリア」で全条件を外せる。部員管理と同じ共通部品（`components/members/`、`components/filters/`）を使う。役職がない人は「一般部員」、学年 0 は「OB・OG」と表示（`app/(authenticated)/members/page.tsx:65`、`components/members-table.tsx:216`）。論理削除された部員は出ない（`lib/profiles.ts:39`）。
 - **操作**: なし。
 - **状態の変化**: なし。
 - **画面遷移**: サイドバー・スマートフォン下部ナビから入る。管理は[部員管理](#部員管理membersmanage)で行う。
 
 > **気づき（自動調査）:**
-> - 役職が「会計」だけの人は一覧から除外されます（`app/(authenticated)/members/page.tsx:52-56`）。システム用アカウントを隠す目的と思われますが、会計の役職だけを持つ実在の部員も表示されなくなります。**要確認**。
+> - 共有の会計システムアカウント（`getAccountingUserId()` の ID）だけを ID で除外します（`app/(authenticated)/members/page.tsx:57`）。会計の役職だけを持つ実在の部員は表示されます（Issue #88）。
 
 > **UI/UX メモ:** （未記入）
 
