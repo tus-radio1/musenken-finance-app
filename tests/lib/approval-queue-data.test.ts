@@ -9,7 +9,7 @@ import type { SupabaseServerClient } from "@/lib/auth/types";
 import { createSupabaseMock, hasFilter, type QueryCall } from "../helpers/supabase-mock";
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/system-config", () => ({ getAccountingUserIdSync: () => "accounting-system" }));
+vi.mock("@/lib/system-config", () => ({ getAccountingUserId: async () => "accounting-system" }));
 
 const ME = "me";
 const FY = 2026;

@@ -22,7 +22,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=<local-anon-key-from-supabase-status>
 SUPABASE_SERVICE_ROLE_KEY=<local-service-role-key-from-supabase-status>
 ```
 
-`NEXT_PUBLIC_ACCOUNTING_SYSTEM_USER_ID` と `ACCOUNTING_SYSTEM_USER_ID` は通常不要です。必要な場合だけ、ローカルの会計ユーザー UUID を設定します。
+`ACCOUNTING_SYSTEM_USER_ID` は通常不要です。必要な場合だけ、ローカルの会計ユーザー UUID を設定します。
 
 次の URL もローカル専用です。
 

@@ -48,7 +48,7 @@ Vercel では次を設定します。
 - 同じ変数名で Production 用と Preview 用を別々に作成します（All Environments にしません）。
 - Development にはチェックを入れません。`vercel env pull` で `.env.local` が本番の値に上書きされるのを防ぐためです。
 - `SUPABASE_SERVICE_ROLE_KEY` は RLS を無視できるため、必ず Sensitive にします。
-- `NEXT_PUBLIC_ACCOUNTING_SYSTEM_USER_ID` / `ACCOUNTING_SYSTEM_USER_ID` は Preview に設定しません（staging の会計ユーザーは seed の `9701edd2-…` を使います）。
+- `ACCOUNTING_SYSTEM_USER_ID` は Preview に設定しません（staging の会計ユーザーは seed の `9701edd2-…` を使います）。
 - 環境変数の変更は既存のデプロイに反映されないため、変更後に Redeploy します。
 
 staging Supabase の Auth 設定で Vercel preview 用の Site URL と Redirect URLs を登録します。チーム名に合わせて `https://*-<team>.vercel.app/**` のようなワイルドカードを使用します。

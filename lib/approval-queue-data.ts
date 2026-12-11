@@ -3,7 +3,7 @@ import "server-only";
 import type { SupabaseServerClient } from "@/lib/auth/types";
 import { isAdmin } from "@/lib/roles/permissions";
 import type { RoleAccessContext } from "@/lib/roles/types";
-import { getAccountingUserIdSync } from "@/lib/system-config";
+import { getAccountingUserId } from "@/lib/system-config";
 import {
   QUEUE_LIMIT,
   getQueueRowMode,
@@ -83,7 +83,7 @@ export async function readApprovalQueue(ctx: Context): Promise<ApprovalQueueResu
   if (txRows.length === 0) return { ...EMPTY_APPROVAL_QUEUE, totalCount: count ?? 0 };
 
   const ids = txRows.map((row) => row.id);
-  const accountingId = getAccountingUserIdSync();
+  const accountingId = await getAccountingUserId();
   const creatorIds = [
     ...new Set(
       txRows

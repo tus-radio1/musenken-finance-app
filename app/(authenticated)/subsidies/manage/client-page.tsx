@@ -26,7 +26,6 @@ import { useReceiptUpload } from "@/components/receipt/use-receipt-upload";
 import { toast } from "sonner";
 import { dateInputValueToJstTimestamp, toDateInputValue } from "@/lib/date";
 import { buildMemberOptions } from "@/lib/member-options";
-import { ACCOUNTING_USER_ID_FALLBACK } from "@/lib/system-config.shared";
 
 import { ManageFilterBar } from "./_components/manage-filter-bar";
 import { ManageMobileCardList } from "./_components/manage-mobile-card-list";
@@ -68,6 +67,7 @@ type GrantDialogState =
 export function SubsidiesManageClientPage({
   initialData,
   profiles,
+  accountingUserId,
   accountingGroups = [],
   isAdmin = false,
   isReadOnly = false,
@@ -84,6 +84,8 @@ export function SubsidiesManageClientPage({
 }: {
   initialData: SubsidyItem[];
   profiles: { id: string; name: string }[];
+  /** The shared 会計 account, resolved server-side from system_config. */
+  accountingUserId: string;
   accountingGroups?: { id: string; name: string }[];
   isAdmin?: boolean;
   isReadOnly?: boolean;
@@ -101,9 +103,6 @@ export function SubsidiesManageClientPage({
   canManageGrants?: boolean;
   today?: string;
 }) {
-  const accountingUserId =
-    process.env.NEXT_PUBLIC_ACCOUNTING_SYSTEM_USER_ID ??
-    ACCOUNTING_USER_ID_FALLBACK;
   // 申請者の候補は会計を先頭にそろえる
   const memberOptions = useMemo(
     () => buildMemberOptions(profiles, accountingUserId),

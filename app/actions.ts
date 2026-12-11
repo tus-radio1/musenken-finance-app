@@ -31,7 +31,6 @@ import type { TablesInsert, TablesUpdate } from "@/lib/database.types";
 import { formatDateForDatabase } from "@/lib/date";
 import { NOT_PENDING_ERROR, STALE_TRANSACTION_ERROR } from "@/lib/transaction-errors";
 import {
-  ACCOUNTING_USER_ID_FALLBACK,
   getAccountingUserId,
 } from "@/lib/system-config";
 import {
@@ -101,10 +100,7 @@ function normalizeAccountingUserId(
     return null;
   }
 
-  if (
-    userId === accountingUserId ||
-    userId === ACCOUNTING_USER_ID_FALLBACK
-  ) {
+  if (userId === accountingUserId) {
     return accountingUserId;
   }
 

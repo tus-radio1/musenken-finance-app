@@ -12,7 +12,7 @@ const rpc = vi.fn();
 
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("@/lib/system-config", () => ({ getAccountingUserIdSync: () => ACTOR }));
+vi.mock("@/lib/system-config", () => ({ getAccountingUserId: async () => ACTOR }));
 vi.mock("@/lib/auth/context", () => ({
   resolveAuthWithRoles: async () => ({
     ok: true,

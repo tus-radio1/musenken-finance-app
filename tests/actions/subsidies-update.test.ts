@@ -104,9 +104,7 @@ vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
   unstable_cache: (fn: unknown) => fn,
 }));
-vi.mock("@/lib/system-config", () => ({
-  getAccountingUserIdSync: vi.fn(() => null),
-}));
+vi.mock("@/lib/system-config", () => ({}));
 vi.mock("@/utils/supabase/server", () => ({
   createClient: vi.fn(async () => userDb.client),
   createAdminClient: vi.fn(() => adminDb.client),

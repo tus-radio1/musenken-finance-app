@@ -77,9 +77,7 @@ vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
   unstable_cache: (fn: unknown) => fn,
 }));
-vi.mock("@/lib/system-config", () => ({
-  getAccountingUserIdSync: vi.fn(() => null),
-}));
+vi.mock("@/lib/system-config", () => ({}));
 vi.mock("@/lib/receipt-storage", () => ({
   removeUnreferencedReceipt: vi.fn(async () => true),
   removeReplacedReceipt: vi.fn(async ({ oldPath }: { oldPath: string }) => {

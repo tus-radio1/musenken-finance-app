@@ -5,8 +5,8 @@ import {
   CardContent,
 } from "@/components/ui/card";
 import { MembersTable, type MemberRow } from "@/components/members-table";
-import { ROLE_NAMES_JA } from "@/lib/roles/constants";
 import { normalizeJoined } from "@/lib/roles/parse";
+import { getAccountingUserId } from "@/lib/system-config";
 import { fetchMemberProfiles, type MemberProfileRow } from "@/lib/profiles";
 import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
@@ -28,9 +28,10 @@ export default async function MembersManagementPage() {
   const access = await getCurrentRoles();
   if (access.isTier7) redirect("/");
 
-  const [profiles, { data: allUserRoles }] = await Promise.all([
+  const [profiles, { data: allUserRoles }, accountingUserId] = await Promise.all([
     fetchMemberProfiles(supabase),
     supabase.from("user_roles").select("user_id, roles(name, accounting_group_id)"),
+    getAccountingUserId(),
   ]);
 
   const roleNamesByUser: Record<string, string[]> = {};
@@ -51,11 +52,9 @@ export default async function MembersManagementPage() {
   });
 
   const members: MemberRow[] = profiles
-    .filter((profile: MemberProfileRow) => {
-      // 「会計」ロールのみを持つアカウントを除外
-      const names = roleNamesByUser[profile.id] || [];
-      return !(names.length === 1 && names[0] === ROLE_NAMES_JA.ACCOUNTING);
-    })
+    // 共有の「会計」アカウントは ID で除外する。ロールで除外すると、
+    // 「会計」ロールだけを持つ実在の部員まで隠れてしまう。
+    .filter((profile: MemberProfileRow) => profile.id !== accountingUserId)
     .map((profile: MemberProfileRow) => {
       const names = roleNamesByUser[profile.id] || [];
       return {
