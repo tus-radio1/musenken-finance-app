@@ -10,7 +10,9 @@ import { authPath, groups, localAdmin, setupMetadata, uniqueDescription } from "
 const MD_BREAKPOINT_PX = 768;
 const RECEIPT_FILES = ["receipt.png", "receipt.pdf"] as const;
 
-test.use({ storageState: authPath("memberA") });
+// memberB uploads no receipts in other specs; memberA already uses part of its
+// per-user upload limit (10/hour) in expenses, receipt-direct-upload and subsidy-purchase.
+test.use({ storageState: authPath("memberB") });
 
 // Descriptions submitted through the UI; their rows are soft-deleted after every test.
 const submittedDescriptions: string[] = [];
@@ -22,7 +24,7 @@ test.afterEach(async () => {
   const { error } = await localAdmin().from("transactions")
     .update({ deleted_at: new Date().toISOString() })
     .in("description", descriptions)
-    .eq("created_by", metadata.userIds.memberA)
+    .eq("created_by", metadata.userIds.memberB)
     .is("deleted_at", null);
   if (error) throw error;
 });

@@ -18,9 +18,9 @@ async function gotoApplicationsFor(page: Page, description: string): Promise<voi
 }
 
 // Open the team ledger filtered to this test's unique description (the same ?q= search
-// the filter specs use). The ledger is not paginated, so this is not about position: it keeps
-// the rendered table to the one row under test, so approving it does not re-render every
-// row the shared database has accumulated (the 承認済 check timed out once in 25 local runs before).
+// the filter specs use). The ledger is not paginated, so this is not about position: the
+// filter only renders the row under test instead of every row the shared database has
+// accumulated, which makes the page lighter. It does not by itself rule out slow approvals.
 async function openTeamLedgerFor(page: Page, description: string): Promise<void> {
   await page.goto(`/ledger?group=${groups.team.id}&q=${encodeURIComponent(description)}`);
   await expect(page.getByRole("heading", { level: 1 })).toContainText(groups.team.name);

@@ -20,6 +20,9 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   );
   if (groupError) throw groupError;
 
+  // Note: the global 会計 and OG fixture roles below still duplicate seeded roles of the same
+  // name. Nothing needs them to be unique today; if an RPC starts to, reuse the seeded role
+  // as done for 仮部員 right after this list (same trap).
   const roles = [
     { id: "e2e00000-0000-4000-8000-000000000011", name: "E2E Member", type: "general", accounting_group_id: groups.team.id },
     { id: "e2e00000-0000-4000-8000-000000000012", name: "会計", type: "accounting", accounting_group_id: null },
