@@ -436,9 +436,13 @@ function expectNoBudgetWrites(): void {
 
 describe.each(BUDGET_ACTIONS)("$name guards", (action) => {
   it("rejects invalid input before resolving the session", async () => {
+    const { resolveAuthWithRoles } = await import("@/lib/auth/context");
+    vi.mocked(resolveAuthWithRoles).mockClear();
+
     const result = await action.callWithInvalidInput();
 
     expect(result).toEqual({ error: INVALID_INPUT_ERROR });
+    expect(resolveAuthWithRoles).not.toHaveBeenCalled();
     expectNoBudgetWrites();
   });
 
