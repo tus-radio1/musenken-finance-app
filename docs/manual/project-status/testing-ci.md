@@ -84,7 +84,7 @@ GitHub Actions の直近の実行は `gh run list --limit 12` と `gh run view 3
 ### DB デプロイ（`ci.yml` の `db-changes`・`deploy-gate`・`deploy-db`。Issue #73 で `deploy-db.yml` から移行）
 
 - 以前は `deploy-db.yml` が `ci.yml` の成功を待たずに起動していました。実際に、初回の CI が失敗した develop のコミットで staging へのデプロイが成功した例が 3 件あります（`28aff04`、`1c2469d`、`47230df`。いずれも CI の失敗はインフラ起因で、再実行で通った）。
-- 現在は `develop` / `main` への push の CI で、`app`・`db`・`e2e` がすべて成功し、`db-changes` が「前回成功したデプロイからマイグレーションに差分あり」と判定した場合だけ、`deploy-gate`（先頭のコミットか確認）→ `deploy-db`（`supabase link` → `db push --dry-run` → `db push --yes`）の順に進みます。`develop` は `staging`、`main` は `production` の Environment です。
+- 現在は `develop` / `main` への push の CI で、`app`・`db`・`e2e` がすべて成功し、`db-changes` が「前回成功したデプロイからマイグレーションに差分あり」と判定した場合だけ、`deploy-gate`（先頭のコミットか、先頭までの差にマイグレーションの変更が無いかを確認）→ `deploy-db`（`supabase link` → `db push --dry-run` → `db push --yes`）の順に進みます。`develop` は `staging`、`main` は `production` の Environment です。
 - `workflow_dispatch` は廃止しました。再試行は CI の実行で `deploy-db` ジョブを再実行します（30 日以内）。本番の承認依頼も、この CI の実行の `deploy-db` ジョブに出ます。
 - `supabase/config.toml` は対象から外しました（`db push` はマイグレーションだけを適用するため）。
 - PR の `db` ジョブは `scripts/ci/check-migrations.sh` で、マイグレーションの順序と既存ファイルの不変性も検査します。
