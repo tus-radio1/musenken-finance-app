@@ -49,11 +49,17 @@ function accessFor(actor: Actor) {
 }
 
 let actor: Actor;
+// Error returned by resolveAuthWithRoles (null = signed in with `actor`'s roles).
+let authFailure: string | null;
 let existingBudget: { id: string } | null;
 let budgetWriteRows: Array<{ id: string }>;
 let groupWriteRows: Array<{ id: string }>;
 let upsertBudgetError: { code: string; message: string } | null;
 let deleteGroupYearError: { code: string; message: string } | null;
+let fiscalYearReadError: { message: string } | null;
+let createFiscalYearError: { code: string; message: string } | null;
+let createGroupError: { code: string; message: string } | null;
+let toggleGroupError: { code: string; message: string } | null;
 
 function resolveQuery(call: QueryCall): QueryResult {
   if (call.op === "rpc") {
@@ -63,9 +69,11 @@ function resolveQuery(call: QueryCall): QueryResult {
         : { data: BUDGET_ID };
     }
     if (call.table === "create_fiscal_year_budgets") {
+      if (createFiscalYearError) return { data: null, error: createFiscalYearError };
       return { data: (call.payload as { p_year: number }).p_year };
     }
     if (call.table === "toggle_accounting_group_active") {
+      if (toggleGroupError) return { data: null, error: toggleGroupError };
       return groupWriteRows.length === 0
         ? { data: null, error: { code: "P0002", message: "group missing" } }
         : { data: GROUP_ID };
@@ -73,9 +81,14 @@ function resolveQuery(call: QueryCall): QueryResult {
     if (call.table === "delete_group_year_data") {
       return { data: null, error: deleteGroupYearError };
     }
-    if (call.table === "create_accounting_group") return { data: GROUP_ID };
+    if (call.table === "create_accounting_group") {
+      return createGroupError
+        ? { data: null, error: createGroupError }
+        : { data: GROUP_ID };
+    }
   }
   if (call.table === "fiscal_years" && call.op === "select") {
+    if (fiscalYearReadError) return { data: null, error: fiscalYearReadError };
     const year = eqValue(call, "year");
     if (typeof year === "number") {
       return KNOWN_YEARS.includes(year)
@@ -119,11 +132,10 @@ vi.mock("@/lib/auth/context", () => {
   });
   return {
     resolveAuthContext: vi.fn(async () => ({ ok: true, context: context() })),
-    resolveAuthWithRoles: vi.fn(async () => ({
-      ok: true,
-      context: context(),
-      access: accessFor(actor),
-    })),
+    resolveAuthWithRoles: vi.fn(async () => {
+      if (authFailure !== null) return { ok: false, error: authFailure };
+      return { ok: true, context: context(), access: accessFor(actor) };
+    }),
   };
 });
 
@@ -139,6 +151,11 @@ function budgetRpcCalls() {
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   actor = "admin";
+  authFailure = null;
+  fiscalYearReadError = null;
+  createFiscalYearError = null;
+  createGroupError = null;
+  toggleGroupError = null;
   existingBudget = null;
   budgetWriteRows = [{ id: BUDGET_ID }];
   groupWriteRows = [{ id: GROUP_ID }];
@@ -361,5 +378,151 @@ describe("accounting group management preserves D4", () => {
     expect(await deleteGroupYearData(GROUP_ID, CURRENT_FY)).toHaveProperty("error");
     expect(await toggleAccountingGroupActive(GROUP_ID, false)).toHaveProperty("error");
     expect(adminDb.calls).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Guards: invalid input, unauthenticated session, denied role (Issue #74)
+// ---------------------------------------------------------------------------
+
+const INVALID_INPUT_ERROR = "入力データが不正です";
+const AUTH_REQUIRED_ERROR = "認証が必要です";
+
+type BudgetAction = {
+  name: string;
+  call: () => Promise<unknown>;
+  callWithInvalidInput: () => Promise<unknown>;
+  // Error for a signed-in user whose role does not allow the action.
+  deniedError: string;
+};
+
+const BUDGET_ACTIONS: BudgetAction[] = [
+  {
+    name: "upsertBudget",
+    call: () => upsertBudget(GROUP_ID, 5000, CURRENT_FY),
+    callWithInvalidInput: () => upsertBudget("not-a-uuid", 5000, CURRENT_FY),
+    deniedError: "予算の編集権限がありません",
+  },
+  {
+    name: "createFiscalYearBudgets",
+    call: () => createFiscalYearBudgets(2027, [{ groupId: GROUP_ID, amount: 1000 }]),
+    callWithInvalidInput: () => createFiscalYearBudgets(1999, []),
+    deniedError: "新規年度を作成する権限がありません",
+  },
+  {
+    name: "toggleAccountingGroupActive",
+    call: () => toggleAccountingGroupActive(GROUP_ID, false),
+    callWithInvalidInput: () => toggleAccountingGroupActive("not-a-uuid", false),
+    deniedError: "グループの有効/無効を切り替える権限がありません",
+  },
+  {
+    name: "deleteGroupYearData",
+    call: () => deleteGroupYearData(GROUP_ID, CURRENT_FY),
+    callWithInvalidInput: () => deleteGroupYearData("not-a-uuid", CURRENT_FY),
+    deniedError: "データを削除する権限がありません",
+  },
+  {
+    name: "createAccountingGroup",
+    call: () => createAccountingGroup("New group", "general"),
+    callWithInvalidInput: () => createAccountingGroup("", "general"),
+    deniedError: "会計グループを作成する権限がありません",
+  },
+];
+
+function expectNoBudgetWrites(): void {
+  expect(userDb.calls.filter((call) => call.op === "rpc")).toHaveLength(0);
+  expect(adminDb.calls).toHaveLength(0);
+}
+
+describe.each(BUDGET_ACTIONS)("$name guards", (action) => {
+  it("rejects invalid input before resolving the session", async () => {
+    const { resolveAuthWithRoles } = await import("@/lib/auth/context");
+    vi.mocked(resolveAuthWithRoles).mockClear();
+
+    const result = await action.callWithInvalidInput();
+
+    expect(result).toEqual({ error: INVALID_INPUT_ERROR });
+    expect(resolveAuthWithRoles).not.toHaveBeenCalled();
+    expectNoBudgetWrites();
+  });
+
+  it("rejects an unauthenticated session without reading or writing", async () => {
+    authFailure = AUTH_REQUIRED_ERROR;
+
+    const result = await action.call();
+
+    expect(result).toEqual({ error: AUTH_REQUIRED_ERROR });
+    expect(userDb.calls).toHaveLength(0);
+    expect(adminDb.calls).toHaveLength(0);
+  });
+
+  it("denies a group leader with the action-specific message", async () => {
+    actor = "leader";
+
+    const result = await action.call();
+
+    expect(result).toEqual({ error: action.deniedError });
+    expectNoBudgetWrites();
+  });
+});
+
+describe("budget RPC error mapping", () => {
+  it.each([
+    ["P0002", "会計年度が未設定です"],
+    ["42501", "予算の編集権限がありません"],
+    ["XX000", "予算の保存に失敗しました"],
+  ])("upsertBudget maps RPC error %s", async (code, message) => {
+    upsertBudgetError = { code, message: "rpc failed" };
+
+    expect(await upsertBudget(GROUP_ID, 5000, CURRENT_FY)).toEqual({ error: message });
+  });
+
+  it("upsertBudget fails closed when the fiscal year cannot be read", async () => {
+    fiscalYearReadError = { message: "db down" };
+
+    const result = await upsertBudget(GROUP_ID, 5000, CURRENT_FY);
+
+    expect(result).toEqual({ error: "会計年度の取得に失敗しました" });
+    expectNoBudgetWrites();
+  });
+
+  it.each([
+    ["23505", "2027年度は既に存在します"],
+    ["42501", "新規年度を作成する権限がありません"],
+    ["XX000", "年度または予算の作成に失敗しました"],
+  ])("createFiscalYearBudgets maps RPC error %s", async (code, message) => {
+    actor = "accounting";
+    createFiscalYearError = { code, message: "rpc failed" };
+
+    expect(await createFiscalYearBudgets(2027, [{ groupId: GROUP_ID, amount: 1000 }]))
+      .toEqual({ error: message });
+  });
+
+  it("createFiscalYearBudgets rejects an RPC that returns a different year", async () => {
+    userDb.client.rpc.mockResolvedValueOnce({ data: 2028, error: null });
+
+    const result = await createFiscalYearBudgets(2027, [{ groupId: GROUP_ID, amount: 1000 }]);
+
+    expect(result).toEqual({ error: "年度または予算の作成に失敗しました" });
+  });
+
+  it.each([
+    ["P0002", "対象の会計グループが見つかりません"],
+    ["XX000", "グループの状態更新に失敗しました"],
+  ])("toggleAccountingGroupActive maps RPC error %s", async (code, message) => {
+    toggleGroupError = { code, message: "rpc failed" };
+
+    expect(await toggleAccountingGroupActive(GROUP_ID, false)).toEqual({ error: message });
+  });
+
+  it.each([
+    ["23505", "「New group」は既に存在します"],
+    ["P0002", "会計年度が未設定です"],
+    ["42501", "会計グループを作成する権限がありません"],
+    ["XX000", "会計グループの作成に失敗しました"],
+  ])("createAccountingGroup maps RPC error %s", async (code, message) => {
+    createGroupError = { code, message: "rpc failed" };
+
+    expect(await createAccountingGroup("New group", "general")).toEqual({ error: message });
   });
 });

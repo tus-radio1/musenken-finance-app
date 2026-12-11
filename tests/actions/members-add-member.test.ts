@@ -249,4 +249,65 @@ describe("addMember", () => {
       expect.objectContaining({ userId: NEW_USER_ID }),
     );
   });
+
+  it("returns the profile error and logs a marker when the rollback itself throws", async () => {
+    initializeError = { code: "23505", message: "profile write failed" };
+    adminDb.authAdmin.deleteUser.mockRejectedValue(new Error("network down"));
+
+    const result = await addMember(VALID_MEMBER);
+
+    expect(result).toEqual({ error: PROFILE_ERROR });
+    expect(adminDb.authAdmin.deleteUser).toHaveBeenCalledWith(NEW_USER_ID);
+    expect(console.error).toHaveBeenCalledWith(
+      "[addMember] rollback failed",
+      expect.objectContaining({ userId: NEW_USER_ID }),
+    );
+  });
+
+  it("rolls back when the RPC returns a different user id without an error", async () => {
+    userDb.client.rpc.mockResolvedValueOnce({
+      data: "99999999-9999-4999-8999-999999999999",
+      error: null,
+    });
+
+    const result = await addMember(VALID_MEMBER);
+
+    expect(result).toEqual({ error: PROFILE_ERROR });
+    expect(adminDb.authAdmin.deleteUser).toHaveBeenCalledWith(NEW_USER_ID);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("returns a generic error without calling the RPC when Auth user creation fails", async () => {
+    adminDb.authAdmin.createUser.mockResolvedValue({
+      data: { user: null },
+      error: { code: "unexpected_failure", message: "auth down" },
+    } as never);
+
+    const result = await addMember(VALID_MEMBER);
+
+    expect(result).toEqual({ error: "ユーザー作成に失敗しました" });
+    expect(userDb.calls).toHaveLength(0);
+    expect(adminDb.authAdmin.deleteUser).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("treats a missing user in the Auth response as a creation failure", async () => {
+    adminDb.authAdmin.createUser.mockResolvedValue({
+      data: { user: null },
+      error: null,
+    } as never);
+
+    const result = await addMember(VALID_MEMBER);
+
+    expect(result).toEqual({ error: "ユーザー作成に失敗しました" });
+    expect(userDb.calls).toHaveLength(0);
+    expect(adminDb.authAdmin.deleteUser).not.toHaveBeenCalled();
+  });
+
+  it("does not create an Auth user for a student number of the wrong length", async () => {
+    const result = await addMember({ ...VALID_MEMBER, student_number: "462500" });
+
+    expect(result).toEqual({ error: "入力データが不正です" });
+    expect(adminDb.authAdmin.createUser).not.toHaveBeenCalled();
+  });
 });
