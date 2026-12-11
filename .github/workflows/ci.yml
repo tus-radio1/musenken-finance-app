@@ -42,6 +42,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The migration guard diffs the PR against the full base history.
+          fetch-depth: 0
+      # `supabase db push` rejects a migration that sorts before the last one
+      # applied and silently skips an already-applied version, so new migrations
+      # must sort after the base and existing ones must stay untouched.
+      - name: Check migration order and immutability
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: scripts/ci/check-migrations.sh "origin/$BASE_REF"
       - uses: supabase/setup-cli@v3
         with:
           version: 2.120.0
