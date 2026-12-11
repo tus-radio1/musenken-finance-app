@@ -44,7 +44,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           # The migration guard (PR only) diffs against the full base history.
-          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+          # Not `event == 'pull_request' && 0 || 1`: 0 is falsy in expressions,
+          # so that always evaluates to 1 (a shallow clone without the base ref).
+          fetch-depth: 0
       # `supabase db push` rejects a migration that sorts before the last one
       # applied and silently skips an already-applied version, so new migrations
       # must sort after the base and existing ones must stay untouched.
