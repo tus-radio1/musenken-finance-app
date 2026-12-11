@@ -42,10 +42,8 @@ jobs:
       - uses: supabase/setup-cli@v3
         with:
           version: 2.120.0
-      # Keep auth, storage-api, PostgREST, and postgres-meta: migrations need
-      # auth/storage schemas and type generation needs the metadata API.
       - name: Start Supabase
-        run: supabase start -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor
+        run: scripts/ci/supabase-start.sh
       - name: Apply all migrations and seed from scratch
         run: supabase db reset --local
       - name: Lint database schema
@@ -74,7 +72,7 @@ jobs:
         with:
           version: 2.120.0
       - name: Start local Supabase
-        run: supabase start -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor
+        run: scripts/ci/supabase-start.sh
       - name: Apply all migrations and seed from scratch
         run: supabase db reset --local
       - name: Export local Supabase environment
@@ -91,9 +89,25 @@ jobs:
             echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
           } >> "$GITHUB_ENV"
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      # apt mirrors fail transiently on the runner image; retry once.
+      - name: Install Playwright browser
+        run: |
+          npx playwright install --with-deps chromium || {
+            echo "::warning::playwright install failed; retrying once in 15s"
+            sleep 15
+            npx playwright install --with-deps chromium
+          }
       - run: npm run build
-      - run: npm run e2e
+      # The json reporter feeds the flaky count below; list and html keep the
+      # console output and the uploaded report as before.
+      - name: Run Playwright
+        run: npm run e2e -- --reporter=list,html,json
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-results.json
+      # With retries: 1 a flaky test is green, so surface the count here.
+      - name: Summarize flaky tests
+        if: ${{ !cancelled() }}
+        run: scripts/ci/playwright-flaky-summary.sh playwright-results.json
       # The HTML report embeds the per-device screenshots from responsive.spec.ts,
       # so it is kept for human review whether or not the run passed.
       - name: Upload Playwright report

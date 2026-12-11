@@ -226,7 +226,7 @@ global setup が `9900001`〜`9900006`（メールは `<学籍番号>@ed.tus.ac.
 
 パスワードは実行ごとに生成します（必要なら `E2E_PASSWORD` で指定）。各ロールは実フォームで 1 回ログインし、`e2e/.auth/` の保存済みセッションを各 spec が再利用します。6 ロールで IP 単位の上限（5 回）を超えないよう、setup の各ブラウザには異なるローカル IP の `x-forwarded-for` を設定します。ログイン失敗テストは別のコンテキストで 1 回だけ実行し、アプリのレート制限は変更しません。
 
-結果は `playwright-report/`（`npx playwright show-report` で表示）、失敗時のスクリーンショットや CI の初回リトライの trace は `test-results/` に保存します。認証状態と両ディレクトリは Git 管理外です。CI の `e2e` ジョブはローカルキーでビルドし、失敗時だけ HTML report と trace を 7 日間保存します。認証情報を含み得るため、artifact の扱いには注意します。Ruleset の必須チェックへの追加は安定性を確認してから行います。
+結果は `playwright-report/`（`npx playwright show-report` で表示）、失敗時のスクリーンショットや CI の初回リトライの trace は `test-results/` に保存します。認証状態と両ディレクトリは Git 管理外です。CI の `e2e` ジョブはローカルキーでビルドし、HTML report は成否にかかわらず、`test-results/`（trace を含む）は失敗時だけ、それぞれ 7 日間保存します。認証情報を含み得るため、artifact の扱いには注意します。`e2e` は 2026-12-04 から必須チェックです。インフラ起因の失敗（`supabase start` のポート 54322 の競合、Playwright ブラウザ導入時の apt 失敗）は、`scripts/ci/supabase-start.sh` によるポート予約と再試行、ブラウザ導入の 1 回再試行で吸収します。再試行で通った flaky テストの件数は、ジョブのサマリーに表示します。詳細は `docs/manual/dev-environment/ci-cd.md` を参照してください。
 
 段階 0 のリポジトリ内の未対応分も追加しました。`npm run test:coverage` は `lib/**`（生成 DB 型を除く）の lines 40% を下限とし、既存の `app` ジョブで実行します。Node は `.nvmrc` を参照します。型ドリフトの必須検査と pgTAP は既存の `db` ジョブを継続します。GitHub Environments のブランチ制限・main の PR 承認設定はリポジトリ外の設定なので、管理側で別途確認します。
 
