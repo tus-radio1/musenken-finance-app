@@ -32,6 +32,8 @@ export type SetupMetadata = {
   date: string;
   financialAccountId: string;
   clubGroupId: string;
+  // The seeded global 仮部員 role (Tier 7 fixtures hold it; initialize_member needs it unique).
+  provisionalRoleId: string;
 };
 
 // Refuse remote credentials before making any admin API call. Public build-time
