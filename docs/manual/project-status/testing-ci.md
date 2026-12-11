@@ -81,12 +81,15 @@ GitHub Actions の直近の実行は `gh run list --limit 12` と `gh run view 3
 - `db` ジョブ: `supabase/setup-cli@v1`（2.120.0）を使い、`supabase start -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor` で起動します。auth、storage、PostgREST、postgres-meta は残します。続けて `supabase db reset --local`（全マイグレーションと `seed.sql`）、`supabase db lint --fail-on error` を実行し、最後に型のドリフトを検査します（`continue-on-error: true`）。
 - `app` と `db` は独立したジョブです。アプリを実際の DB につないで動かす検証はありません。
 
-### `.github/workflows/deploy-db.yml`
+### DB デプロイ（`ci.yml` の `db-changes`・`deploy-gate`・`deploy-db`。Issue #73 で `deploy-db.yml` から移行）
 
-- 実行契機: `develop` / `main` への push のうち `supabase/migrations/**` または `supabase/config.toml` が変わったとき、または `workflow_dispatch`。
-- `develop` は `staging`、`main` は `production` の Environment に対応します。`supabase link` → `db push --dry-run` → `db push --yes` の順に実行します。
+- 以前は `deploy-db.yml` が `ci.yml` の成功を待たずに起動していました。実際に、初回の CI が失敗した develop のコミットで staging へのデプロイが成功した例が 3 件あります（`28aff04`、`1c2469d`、`47230df`。いずれも CI の失敗はインフラ起因で、再実行で通った）。
+- 現在は `develop` / `main` への push の CI で、`app`・`db`・`e2e` がすべて成功し、`db-changes` が「前回成功したデプロイからマイグレーションに差分あり」と判定した場合だけ、`deploy-gate`（先頭のコミットか、先頭までの差にマイグレーションの変更が無いかを確認）→ `deploy-db`（`supabase link` → `db push --dry-run` → `db push --yes`）の順に進みます。`develop` は `staging`、`main` は `production` の Environment です。
+- `workflow_dispatch` は廃止しました。再試行は CI の実行で `deploy-db` ジョブを再実行します（30 日以内）。本番の承認依頼も、この CI の実行の `deploy-db` ジョブに出ます。
+- `supabase/config.toml` は対象から外しました（`db push` はマイグレーションだけを適用するため）。
+- PR の `db` ジョブは `scripts/ci/check-migrations.sh` で、マイグレーションの順序と既存ファイルの不変性も検査します。
 - デプロイ後のスモークテスト（staging に対する疎通確認など）はありません。
-- **`ci.yml` の成功を待たずに起動します**（`workflow_run` や `needs` が無い）。マイグレーションを含むコミットを push すると、CI の結果に関係なく staging へ適用されます。PR 段階では `db` が必須チェックなので、直接 push しない限りは実害がありません。
+- 詳細は `docs/manual/dev-environment/ci-cd.md` を参照してください。
 
 ### ブランチ保護と Environment（`gh api` で確認）
 
@@ -99,7 +102,7 @@ GitHub Actions の直近の実行は `gh run list --limit 12` と `gh run view 3
 | Environment `staging` | 保護ルールなし。`deployment_branch_policy: null` | 「`develop` のみ」に制限するとあるが、**未設定** |
 | `Preview`、`Preview – musenken-finance-app`、`Production – musenken-finance-app` | Vercel の Git 連携が作成した Environment（ルールなし） | — |
 
-Environment にブランチ制限が無いため、`workflow_dispatch` を任意のブランチで実行すると、staging のシークレットを使ってそのブランチの内容をデプロイできてしまいます。production は required reviewers の承認が必要なので、承認者が止めることはできます。
+Environment にブランチ制限が無いため、任意のブランチ上のワークフローから staging のシークレットを使えます（`workflow_dispatch` は廃止したが、制限自体は未設定）。production は required reviewers の承認が必要なので、承認者が止めることはできます。ブランチ制限の設定は GitHub 側の作業で、Issue #73 の残りの手順です。
 
 ### Vercel
 
@@ -126,7 +129,7 @@ Environment にブランチ制限が無いため、`workflow_dispatch` を任意
 5. **ログインのレート制限が E2E の妨げになる。** `app/login/actions.ts` は IP ごとに 15 分で 5 回までに制限しています（インメモリ）。CI では IP がすべて `unknown` などの同じ値になるため、テストごとに UI からログインすると 6 回目以降が失敗します。
 6. **カバレッジを CI で計測していない。** 閾値も無いので、テストが減っても検知できません。
 7. **型ドリフト検査が `continue-on-error`。** `lib/database.types.ts` がマイグレーションとずれていても CI は通ります。
-8. **ガバナンスの穴。** PR レビュー必須になっていない（`main` も同様）、Environment のブランチ制限が未設定、`deploy-db.yml` が CI 成功を待たない。
+8. **ガバナンスの穴。** PR レビュー必須になっていない（`main` も同様）、Environment のブランチ制限が未設定。（`deploy-db.yml` が CI 成功を待たない問題は、Issue #73 で `ci.yml` に統合して解消した。）
 9. **年度切替の境界式は DB の pgTAP で確認する。** 型検査対象の Edge Function はありません。
 10. **補助的な不足。** フォーマッタの検査が無い。Node バージョンを固定していない（`.nvmrc` も `engines` も無く、ローカル v24 と CI v22 が食い違う）。`dependabot.yml` や `npm audit` が無い。`data-testid` が無い。
 
@@ -181,8 +184,8 @@ Environment にブランチ制限が無いため、`workflow_dispatch` を任意
 
 ### 段階 3（P2、随時）: デプロイ後の検証と保守
 
-- `deploy-db.yml` の staging デプロイ後に、読み取りだけのスモークテスト（staging の Vercel Preview に対して `/login` が表示されるか）を追加します。production には書き込みを伴う E2E を流しません。
-- `deploy-db.yml` を `workflow_run`（CI が成功したとき）で起動するようにするか、`ci.yml` の中で `needs: [app, db]` を付けたデプロイジョブにまとめます。
+- `ci.yml` の `deploy-db` の staging デプロイ後に、読み取りだけのスモークテスト（staging の Vercel Preview に対して `/login` が表示されるか）を追加します。production には書き込みを伴う E2E を流しません。
+- ~~`deploy-db.yml` を CI の成功後に動かす。~~ **対応済み**：`ci.yml` の中に `needs: [app, db, e2e, db-changes]` を付けたデプロイジョブ（`deploy-gate` → `deploy-db`）としてまとめ、`deploy-db.yml` は削除した（Issue #73）。
 - 年度切替 cron: pgTAP で境界条件、権限、ジョブ定義を検証します。
 - `.github/dependabot.yml`（npm と GitHub Actions）を追加し、カバレッジの閾値を少しずつ引き上げます。
 
@@ -226,9 +229,35 @@ global setup が `9900001`〜`9900006`（メールは `<学籍番号>@ed.tus.ac.
 
 パスワードは実行ごとに生成します（必要なら `E2E_PASSWORD` で指定）。各ロールは実フォームで 1 回ログインし、`e2e/.auth/` の保存済みセッションを各 spec が再利用します。6 ロールで IP 単位の上限（5 回）を超えないよう、setup の各ブラウザには異なるローカル IP の `x-forwarded-for` を設定します。ログイン失敗テストは別のコンテキストで 1 回だけ実行し、アプリのレート制限は変更しません。
 
-結果は `playwright-report/`（`npx playwright show-report` で表示）、失敗時のスクリーンショットや CI の初回リトライの trace は `test-results/` に保存します。認証状態と両ディレクトリは Git 管理外です。CI の `e2e` ジョブはローカルキーでビルドし、失敗時だけ HTML report と trace を 7 日間保存します。認証情報を含み得るため、artifact の扱いには注意します。Ruleset の必須チェックへの追加は安定性を確認してから行います。
+結果は `playwright-report/`（`npx playwright show-report` で表示）、失敗時のスクリーンショットや CI の初回リトライの trace は `test-results/` に保存します。認証状態と両ディレクトリは Git 管理外です。CI の `e2e` ジョブはローカルキーでビルドし、HTML report は成否にかかわらず、`test-results/`（trace を含む）は失敗時だけ、それぞれ 7 日間保存します。認証情報を含み得るため、artifact の扱いには注意します。`e2e` は 2026-12-04 から必須チェックです。インフラ起因の失敗（`supabase start` のポート 54322 の競合、Playwright ブラウザ導入時の apt 失敗）は、`scripts/ci/supabase-start.sh` によるポート予約と再試行、ブラウザ導入の 1 回再試行で吸収します。再試行で通った flaky テストの件数は、ジョブのサマリーに表示します。詳細は `docs/manual/dev-environment/ci-cd.md` を参照してください。
 
 段階 0 のリポジトリ内の未対応分も追加しました。`npm run test:coverage` は `lib/**`（生成 DB 型を除く）の lines 40% を下限とし、既存の `app` ジョブで実行します。Node は `.nvmrc` を参照します。型ドリフトの必須検査と pgTAP は既存の `db` ジョブを継続します。GitHub Environments のブランチ制限・main の PR 承認設定はリポジトリ外の設定なので、管理側で別途確認します。
+
+### E2E の project と spec の対応（Issue #74）
+
+`playwright.config.ts` には 3 つの project があります。機能テストは `desktop`（1440x1000）だけで動かし、CI の実行時間を増やさないようにしています。
+
+| project | 画面幅 | 動かす spec |
+|---------|--------|-------------|
+| `desktop` | 1440px | `mobile-expenses.spec.ts` を除くすべて |
+| `tablet` | 810px（iPad gen 7 を Chromium で実行） | `responsive.spec.ts` のみ |
+| `mobile` | 412px（Pixel 7） | `responsive.spec.ts` と `mobile-expenses.spec.ts` |
+
+Issue #74 で次の 3 つの spec を追加しました。いずれも専用のデータだけを使い、各テストの後に後始末をします。
+
+- `e2e/member-add.spec.ts`（desktop）: 会計が `/members/manage` から部員を追加し、初期パスワードの表示、一覧への反映、仮部員ロールと初回変更フラグ、表示されたパスワードでのログイン（`/settings` に限定されること）を確認します。登録済みの学籍番号が拒否されることも確認します。Server Action、Auth 管理 API、操作者の権限で動く RPC（`initialize_member`）をまとめて通す唯一のテストです。
+- `e2e/budget.spec.ts`（desktop）: 会計が `/budget` で現在年度の予算額と繰入金を更新し、再読み込み後の表示と DB の値を確認します。負の金額が弾かれることも確認します。他の spec が読む `E2E Team` と `E2E Open` の予算には触れず、専用の会計グループと予算を作ります。グループは後始末で無効にします。
+- `e2e/mobile-expenses.spec.ts`（mobile のみ）: スマートフォン幅で領収書（PNG・PDF）付きの経費を申請し、カード表示から署名付き領収書を開けることを確認します。
+
+新しい E2E を追加するときの約束事です。
+
+- 学籍番号は用途ごとの予約範囲から取ります。`password-change` は 9600000〜9699999、`member-soft-delete` は 9700000〜9799999、`member-add` は 9800000〜9899999、固定のテストユーザーは 9900001 以降です。
+- 申請や取引は固有の文字列を持たせ、`?q=` の検索 URL で探します。一覧の何番目かには頼りません。
+- 後始末は `test.afterEach` で行い、失敗したら例外を投げます。取引は `deleted_at` で論理削除し、部員は Auth ユーザーを BAN して論理削除し（削除はしません）、会計グループは `is_active = false` にします。
+- 新しいアカウントでのログインは、ランダムな `x-forwarded-for` を付けた新しいコンテキストで行います。ログインの回数制限が IP ごとにかかるためです。
+- 新しい spec は、`--repeat-each=5 --retries=0` で 5 回続けて通ることを確認してから入れます。CI は `retries: 1` なので、flaky が見逃されないようにするためです。
+
+`initialize_member`（部員追加の RPC）は、`仮部員` という名前の全体ロールがちょうど 1 件であることを要求します。このロールは migration が作るので、global setup は同名の E2E 用ロールを作らず、既存のロールを使います。以前の実行で作られた E2E 用の複製（id が `e2e00000-0000-4000-8000-000000000016`）は、global setup が削除します。
 
 ---
 

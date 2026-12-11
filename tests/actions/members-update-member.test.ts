@@ -103,6 +103,11 @@ let profileSelectError: { message: string } | null;
 // Error for the second profiles query (student number holder lookup) only.
 let holderLookupError: { message: string } | null;
 let getUserById: ReturnType<typeof vi.fn>;
+// Read failures / overrides for the role lookups (null = behave normally).
+let userRolesReadError: { message: string } | null;
+let rolesReadError: { message: string } | null;
+// Result of the OB・OG role lookup by name (retireMember only); undefined = use ROLES.
+let alumniLookup: QueryResult | undefined;
 
 function resolveQuery(call: QueryCall): QueryResult {
   if (call.op === "rpc" && call.table === "soft_delete_member") return { data: TARGET_ID };
@@ -113,12 +118,15 @@ function resolveQuery(call: QueryCall): QueryResult {
     return { data: retireRpcError ? null : TARGET_ID, error: retireRpcError };
   }
   if (call.table === "user_roles" && call.op === "select") {
+    if (userRolesReadError) return { data: null, error: userRolesReadError };
     const userId = eqValue(call, "user_id") as string;
     return { data: roleRowsFor(assignments[userId] ?? []) };
   }
   if (call.table === "roles" && call.op === "select") {
+    if (rolesReadError) return { data: null, error: rolesReadError };
     const name = eqValue(call, "name");
     if (typeof name === "string") {
+      if (alumniLookup !== undefined) return alumniLookup;
       return { data: ROLES.find((r) => r.name === name) ?? null };
     }
     return { data: ROLES };
@@ -200,6 +208,9 @@ beforeEach(() => {
   takenBy = false;
   profileSelectError = null;
   holderLookupError = null;
+  userRolesReadError = null;
+  rolesReadError = null;
+  alumniLookup = undefined;
   userDb = createSupabaseMock(resolveQuery);
   adminDb = createSupabaseMock(resolveQuery);
   getUserById = vi.fn(async () => ({
@@ -929,5 +940,161 @@ describe("updateMember login email sync (Issue #68)", () => {
     expect(rpcCalls()).toHaveLength(1);
     expect(adminDb.authAdmin.updateUserById).toHaveBeenCalledTimes(2);
     expect(updatePayload(1)).not.toHaveProperty("email");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Fail-closed lookups and RPC error mapping (Issue #74)
+// ---------------------------------------------------------------------------
+
+const ROLE_UPDATE_ERROR = "ロールの更新に失敗しました";
+const PROFILE_UPDATE_ERROR = "プロフィール更新に失敗しました";
+const SOFT_DELETE_ERROR = "部員の論理削除に失敗しました。再読み込みして確認してください";
+
+function expectNothingWritten(): void {
+  expect(userDb.client.rpc).not.toHaveBeenCalled();
+  expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  expect(adminDb.authAdmin.deleteUser).not.toHaveBeenCalled();
+  expect(writesTo(adminDb.calls, "user_roles")).toHaveLength(0);
+  expect(writesTo(adminDb.calls, "profiles")).toHaveLength(0);
+}
+
+describe("updateMember fails closed when roles cannot be read", () => {
+  const request = { ...BASE_DATA, role_ids: [PROVISIONAL_ROLE_ID] };
+
+  it("stops before any write when the current role assignments cannot be read", async () => {
+    userRolesReadError = { message: "user_roles unavailable" };
+
+    const result = await updateMember(TARGET_ID, request);
+
+    expect(result).toEqual({ error: ROLE_UPDATE_ERROR });
+    expectNothingWritten();
+  });
+
+  it("stops before any write when the role definitions cannot be read", async () => {
+    rolesReadError = { message: "roles unavailable" };
+
+    const result = await updateMember(TARGET_ID, request);
+
+    expect(result).toEqual({ error: ROLE_UPDATE_ERROR });
+    expectNothingWritten();
+  });
+});
+
+describe("retireMember fails closed and maps RPC errors", () => {
+  it("stops with the lookup error when the target's role assignments cannot be read", async () => {
+    userRolesReadError = { message: "user_roles unavailable" };
+
+    const result = await retireMember(TARGET_ID);
+
+    expect(result).toEqual({ error: ROLE_LOOKUP_ERROR });
+    expectNothingWritten();
+  });
+
+  it("stops with the lookup error when the target's role definitions cannot be read", async () => {
+    rolesReadError = { message: "roles unavailable" };
+
+    const result = await retireMember(TARGET_ID);
+
+    expect(result).toEqual({ error: ROLE_LOOKUP_ERROR });
+    expectNothingWritten();
+  });
+
+  it("stops with the lookup error when the OB・OG role cannot be read", async () => {
+    alumniLookup = { data: null, error: { message: "roles unavailable" } };
+
+    const result = await retireMember(TARGET_ID);
+
+    expect(result).toEqual({ error: ROLE_LOOKUP_ERROR });
+    expectNothingWritten();
+  });
+
+  it("stops with the lookup error when the OB・OG role does not exist", async () => {
+    alumniLookup = { data: null };
+
+    const result = await retireMember(TARGET_ID);
+
+    expect(result).toEqual({ error: ROLE_LOOKUP_ERROR });
+    expectNothingWritten();
+  });
+
+  it("refuses a non-admin manager when the OB・OG role is no longer delegable", async () => {
+    alumniLookup = {
+      data: { ...roleById(ALUMNI_ROLE_ID)!, accounting_group_id: GROUP_ID },
+    };
+
+    const result = await retireMember(TARGET_ID);
+
+    expect(result).toEqual({ error: PROTECTED_ROLE_ERROR });
+    expectNothingWritten();
+  });
+
+  it("lets a global admin retire even when the OB・OG role is not delegable", async () => {
+    actor = "admin";
+    alumniLookup = {
+      data: { ...roleById(ALUMNI_ROLE_ID)!, accounting_group_id: GROUP_ID },
+    };
+
+    const result = await retireMember(TARGET_ID);
+
+    expect(result).toEqual({ success: true });
+    expect(userDb.client.rpc).toHaveBeenCalledWith("retire_member", { p_user_id: TARGET_ID });
+  });
+
+  it("maps an unknown RPC error to the generic profile error without touching Auth", async () => {
+    retireRpcError = { code: "XX000", message: "unexpected" };
+
+    const result = await retireMember(TARGET_ID);
+
+    expect(result).toEqual({ error: PROFILE_UPDATE_ERROR });
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  });
+
+  it("maps an RPC that returns a different user id to the generic profile error", async () => {
+    userDb.client.rpc.mockResolvedValueOnce({ data: OTHER_ID, error: null });
+
+    const result = await retireMember(TARGET_ID);
+
+    expect(result).toEqual({ error: PROFILE_UPDATE_ERROR });
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
+  });
+});
+
+describe("deleteMember fails closed when the target's roles cannot be read", () => {
+  it("stops with the lookup error for a non-admin manager", async () => {
+    userRolesReadError = { message: "user_roles unavailable" };
+
+    const result = await deleteMember(TARGET_ID);
+
+    expect(result).toEqual({ error: ROLE_LOOKUP_ERROR });
+    expectNothingWritten();
+  });
+
+  it("stops with the lookup error when the role definitions cannot be read", async () => {
+    rolesReadError = { message: "roles unavailable" };
+
+    const result = await deleteMember(TARGET_ID);
+
+    expect(result).toEqual({ error: ROLE_LOOKUP_ERROR });
+    expectNothingWritten();
+  });
+
+  it("does not need the role lookup for a global admin", async () => {
+    actor = "admin";
+    userRolesReadError = { message: "user_roles unavailable" };
+
+    const result = await deleteMember(TARGET_ID);
+
+    expect(result).toEqual({ success: true });
+    expect(userDb.client.rpc).toHaveBeenCalledWith("soft_delete_member", { p_user_id: TARGET_ID });
+  });
+
+  it("reports a failed soft delete without banning when the RPC returns a different id", async () => {
+    userDb.client.rpc.mockResolvedValueOnce({ data: OTHER_ID, error: null });
+
+    const result = await deleteMember(TARGET_ID);
+
+    expect(result).toEqual({ error: SOFT_DELETE_ERROR });
+    expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
   });
 });

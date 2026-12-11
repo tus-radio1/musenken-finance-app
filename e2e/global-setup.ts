@@ -7,6 +7,9 @@ import {
   type SetupMetadata, type UserRole,
 } from "./support";
 
+const PROVISIONAL_ROLE_NAME = "仮部員";
+const LEGACY_PROVISIONAL_ROLE_ID = "e2e00000-0000-4000-8000-000000000016";
+
 export default async function globalSetup(config: FullConfig): Promise<void> {
   const admin = localAdmin();
   const password = process.env.E2E_PASSWORD || randomBytes(32).toString("base64url");
@@ -17,17 +20,34 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   );
   if (groupError) throw groupError;
 
+  // Note: the global 会計 and OG fixture roles below still duplicate seeded roles of the same
+  // name. Nothing needs them to be unique today; if an RPC starts to, reuse the seeded role
+  // as done for 仮部員 right after this list (same trap).
   const roles = [
     { id: "e2e00000-0000-4000-8000-000000000011", name: "E2E Member", type: "general", accounting_group_id: groups.team.id },
     { id: "e2e00000-0000-4000-8000-000000000012", name: "会計", type: "accounting", accounting_group_id: null },
     { id: "e2e00000-0000-4000-8000-000000000013", name: "E2E Admin", type: "admin", accounting_group_id: null },
     { id: "e2e00000-0000-4000-8000-000000000014", name: "部長", type: "general", accounting_group_id: null },
     { id: "e2e00000-0000-4000-8000-000000000015", name: "E2E Leader", type: "leader", accounting_group_id: groups.team.id },
-    { id: "e2e00000-0000-4000-8000-000000000016", name: "仮部員", type: "general", accounting_group_id: null },
     { id: "e2e00000-0000-4000-8000-000000000017", name: "OG", type: "general", accounting_group_id: null },
   ];
   const { error: roleError } = await admin.from("roles").upsert(roles);
   if (roleError) throw roleError;
+
+  // initialize_member (the addMember RPC) needs exactly one global role named 仮部員, and the
+  // seed migration already creates it. Reuse that role: a second fixture role with the same
+  // name makes every member add fail with "missing or ambiguous". Older runs created a fixture
+  // copy (id ...16); remove it so a reused local database is unambiguous again. Its
+  // user_roles rows cascade and are rebuilt for the fixture users below.
+  const { error: staleProvisionalError } = await admin.from("roles").delete().eq("id", LEGACY_PROVISIONAL_ROLE_ID);
+  if (staleProvisionalError) throw staleProvisionalError;
+  const { data: provisionalRoles, error: provisionalError } = await admin.from("roles")
+    .select("id").eq("name", PROVISIONAL_ROLE_NAME).is("accounting_group_id", null);
+  if (provisionalError) throw provisionalError;
+  if (provisionalRoles.length !== 1) {
+    throw new Error(`Expected exactly one seeded ${PROVISIONAL_ROLE_NAME} role, found ${provisionalRoles.length}`);
+  }
+  const provisionalRoleId = provisionalRoles[0].id;
   const assignments: Record<UserRole, string[]> = {
     memberA: [roles[0].id], memberB: [roles[0].id],
     // The current non-club INSERT policy also requires a group assignment for
@@ -35,8 +55,8 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
     accounting: [roles[1].id, roles[0].id], admin: [roles[2].id],
     president: [roles[3].id], leader: [roles[4].id],
     general: [],
-    tier7: [roles[5].id],
-    tier7Admin: [roles[6].id, roles[2].id],
+    tier7: [provisionalRoleId],
+    tier7Admin: [roles[5].id, roles[2].id],
     former: [],
   };
 
@@ -211,7 +231,7 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
   if (visibilityError) throw visibilityError;
   const metadata: SetupMetadata = {
     userIds, fiscalYear: fy.year, date: fy.start_date,
-    financialAccountId: wallet.id, clubGroupId: club.id,
+    financialAccountId: wallet.id, clubGroupId: club.id, provisionalRoleId,
   };
   await writeFile(metadataPath, JSON.stringify(metadata), { mode: 0o600 });
 

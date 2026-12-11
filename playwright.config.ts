@@ -4,6 +4,8 @@ import { defineConfig, devices } from "@playwright/test";
 const PORT = process.env.E2E_PORT ?? "3000";
 
 const RESPONSIVE_SPEC = /responsive\.spec\.ts$/;
+// Phone-only functional spec: the mobile project runs it, desktop skips it.
+const MOBILE_SPEC = /mobile-expenses\.spec\.ts$/;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -19,12 +21,14 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   // Functional specs run on desktop only to keep CI time flat; the responsive
-  // spec is the only one that runs on every device class. Only Chromium is
-  // installed in CI, so the iPad descriptor is forced onto Chromium.
+  // spec runs on every device class, and the mobile-only spec runs on the phone
+  // project alone. Only Chromium is installed in CI, so the iPad descriptor is
+  // forced onto Chromium.
   // Keep "desktop" first: global-setup reads config.projects[0].use.baseURL.
   projects: [
     {
       name: "desktop",
+      testIgnore: MOBILE_SPEC,
       use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 1000 } },
     },
     {
@@ -36,7 +40,7 @@ export default defineConfig({
     {
       // 412px wide: below md, so the hamburger menu and bottom navigation.
       name: "mobile",
-      testMatch: RESPONSIVE_SPEC,
+      testMatch: [RESPONSIVE_SPEC, MOBILE_SPEC],
       use: { ...devices["Pixel 7"] },
     },
   ],

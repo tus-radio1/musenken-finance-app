@@ -7,8 +7,11 @@ on:
     branches: [develop, main]
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # PRs: the newest run wins. Pushes to develop/main: one group per run (run_id,
+  # not sha: two pushes can share a sha), so a push run that may carry a DB
+  # deploy is never cancelled or dropped as pending.
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -39,13 +42,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The migration guard (PR only) diffs against the full base history.
+          # Not `event == 'pull_request' && 0 || 1`: 0 is falsy in expressions,
+          # so that always evaluates to 1 (a shallow clone without the base ref).
+          fetch-depth: 0
+      # `supabase db push` rejects a migration that sorts before the last one
+      # applied and silently skips an already-applied version, so new migrations
+      # must sort after the base and existing ones must stay untouched.
+      - name: Check migration order and immutability
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: scripts/ci/check-migrations.sh "origin/$BASE_REF"
       - uses: supabase/setup-cli@v3
         with:
           version: 2.120.0
-      # Keep auth, storage-api, PostgREST, and postgres-meta: migrations need
-      # auth/storage schemas and type generation needs the metadata API.
       - name: Start Supabase
-        run: supabase start -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor
+        run: scripts/ci/supabase-start.sh
       - name: Apply all migrations and seed from scratch
         run: supabase db reset --local
       - name: Lint database schema
@@ -74,7 +88,7 @@ jobs:
         with:
           version: 2.120.0
       - name: Start local Supabase
-        run: supabase start -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor
+        run: scripts/ci/supabase-start.sh
       - name: Apply all migrations and seed from scratch
         run: supabase db reset --local
       - name: Export local Supabase environment
@@ -91,9 +105,25 @@ jobs:
             echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
           } >> "$GITHUB_ENV"
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      # apt mirrors fail transiently on the runner image; retry once.
+      - name: Install Playwright browser
+        run: |
+          npx playwright install --with-deps chromium || {
+            echo "::warning::playwright install failed; retrying once in 15s"
+            sleep 15
+            npx playwright install --with-deps chromium
+          }
       - run: npm run build
-      - run: npm run e2e
+      # The json reporter feeds the flaky count below; list and html keep the
+      # console output and the uploaded report as before.
+      - name: Run Playwright
+        run: npm run e2e -- --reporter=list,html,json
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-results.json
+      # With retries: 1 a flaky test is green, so surface the count here.
+      - name: Summarize flaky tests
+        if: ${{ !cancelled() }}
+        run: scripts/ci/playwright-flaky-summary.sh playwright-results.json
       # The HTML report embeds the per-device screenshots from responsive.spec.ts,
       # so it is kept for human review whether or not the run passed.
       - name: Upload Playwright report
@@ -112,3 +142,87 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  # Decides whether this push carries migrations that the environment has not
+  # received yet. Runs in parallel with app/db/e2e; deploy-gate waits for all.
+  db-changes:
+    name: db-changes
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      deployments: read
+    outputs:
+      deploy: ${{ steps.decide.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_ENVIRONMENT: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+        run: scripts/ci/db-deploy-needed.sh
+
+  # Runs only after app, db and e2e are green. Rejects a run whose commit was
+  # superseded by a newer one that changes migrations BEFORE it enters the deploy
+  # concurrency group, so a slow, older run can never replace a newer pending
+  # deploy (queue order follows CI completion, not commit order). A commit that
+  # is only behind commits without migration changes may still deploy: those
+  # commits can have no push CI run (Dependabot auto-merge, [skip ci]), so
+  # waiting for "the newer run" could mean waiting forever.
+  deploy-gate:
+    name: deploy-gate
+    needs: [app, db, e2e, db-changes]
+    if: github.event_name == 'push' && needs.db-changes.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      deployable: ${{ steps.tip.outputs.deployable }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/deploy-tip-check.sh
+
+  # Production still waits for the required reviewers of the `production`
+  # environment. The approval request now appears on this job of the CI run.
+  # To retry a failed deploy, re-run this job (same green commit).
+  #
+  # INVARIANT: no other job or workflow may use `environment: staging` or
+  # `production`. db-deploy-needed.sh answers deploy=false from the newest
+  # github-actions success record of that environment and branch, which is only
+  # sound if every such record was written by this job.
+  deploy-db:
+    name: deploy-db
+    needs: [deploy-gate]
+    if: needs.deploy-gate.outputs.deployable == 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ github.ref_name == 'main' && 'production' || 'staging' }}
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy-db-${{ github.ref_name == 'main' && 'production' || 'staging' }}
+      cancel-in-progress: false
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      # Re-check at execution time (an approval can arrive much later), with the
+      # same rule as deploy-gate. Fail, never succeed silently: a success would
+      # record a deployment for a sha whose migrations were not pushed and cause
+      # a false skip later.
+      - name: Still the branch tip, or only non-migration commits behind it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/deploy-tip-check.sh --require
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 2.120.0
+      - run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
+      - run: supabase db push --dry-run
+      - run: supabase db push --yes
