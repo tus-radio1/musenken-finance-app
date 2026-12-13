@@ -22,6 +22,10 @@ describe("purchase RPC audit labels", () => {
     }, "id");
     for (const text of ["支援金の紐付けをすべて外す", "理由: 取り下げ", "承認は保持", "購入内訳の変更"]) expect(summary).toContain(text);
   });
+  it("marks an unlink of the actor's own expense", () => {
+    expect(auditRecordSummary("transactions", {}, { _rpc: { name: "unlink_subsidy_purchase", self_involved: true } }, "id")).toContain("本人の経費申請");
+    expect(auditRecordSummary("transactions", {}, { _rpc: { name: "unlink_subsidy_purchase", self_involved: false } }, "id")).not.toContain("本人の経費申請");
+  });
   it("does not claim a kept approval for a pending unlink or for other operations", () => {
     const pending = auditRecordSummary("transactions", {}, { _rpc: { name: "unlink_subsidy_purchase", approval_preserved: false } }, "id");
     expect(pending).not.toContain("承認は保持");

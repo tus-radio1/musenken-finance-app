@@ -191,6 +191,29 @@ FROM (VALUES
   (13, 18, 1000), (1, 19, 1000), (1, 20, 1000), (1, 21, 1000), (1, 22, 1000)
 ) AS v(item, tx, amount);
 
+-- Legacy confirmed purchases (accepted, as the sibling RPCs treat them):
+-- 23 accepted + approver (会計 unlinks), 24 accepted without approver (not
+-- confirmed), 25 accepted + approver (applicant denied), 26 accepted + approver
+-- created by 会計 itself (self-involved).
+INSERT INTO public.transactions (
+  id, date, amount, description, accounting_group_id, fiscal_year_id,
+  financial_account_id, transaction_kind, approval_status, created_by,
+  approved_by, approved_at, receipt_url
+)
+SELECT pg_temp.tx('0000000d00', v.n), '2097-05-01', -3000, 'I215U ' || v.label, 'e2173000-0000-4000-8000-000000000001', 2097,
+  'e2177000-0000-4000-8000-000000000001', 'expense', 'accepted', v.creator::uuid,
+  CASE WHEN v.approved THEN 'e2170000-0000-4000-8000-000000000002'::uuid END,
+  CASE WHEN v.approved THEN now() END, v.creator || '/p.jpg'
+FROM (VALUES
+  (23, 'accepted with approver', 'e2170000-0000-4000-8000-000000000001', true),
+  (24, 'accepted without approver', 'e2170000-0000-4000-8000-000000000001', false),
+  (25, 'accepted with approver (applicant denied)', 'e2170000-0000-4000-8000-000000000001', true),
+  (26, 'accepted with approver, created by 会計', 'e2170000-0000-4000-8000-000000000002', true)
+) AS v(n, label, creator, approved);
+INSERT INTO public.subsidy_item_links (subsidy_item_id, transaction_id, role, allocated_amount, created_by)
+SELECT pg_temp.item(1), pg_temp.tx('0000000d00', n), 'purchase', 1000, 'e2170000-0000-4000-8000-000000000002'
+FROM generate_series(23, 26) AS n;
+
 UPDATE public.system_config SET value = 'true' WHERE key = 'subsidy_linked_ledger_enabled';
 SET CONSTRAINTS ALL IMMEDIATE;
 
@@ -345,6 +368,8 @@ SELECT is(pg_temp.audit_rows(pg_temp.tx('0000000d00', 1)), 1::bigint, 'applicant
 SELECT is(
   (SELECT ROW(r ->> 'actor_scope', r ->> 'approval_preserved', r ->> 'reason')::text FROM pg_temp.audit_rpc(pg_temp.tx('0000000d00', 1)) AS r),
   ROW('owner', 'false', NULL)::text, 'applicant: audit scope is owner, approval not preserved, no reason');
+SELECT is((SELECT r ->> 'self_involved' FROM pg_temp.audit_rpc(pg_temp.tx('0000000d00', 1)) AS r), 'true',
+  'applicant: unlinking their own expense is flagged self_involved');
 SELECT is(
   (SELECT jsonb_array_length(r -> 'removed_allocations') || '/' || jsonb_array_length(r -> 'items_before') || '/' || jsonb_array_length(r -> 'items_after')
    FROM pg_temp.audit_rpc(pg_temp.tx('0000000d00', 1)) AS r),
@@ -468,6 +493,35 @@ RESET ROLE;
 SELECT is(
   (SELECT ROW(r ->> 'actor_scope', r ->> 'approval_preserved', r ->> 'reason')::text FROM pg_temp.audit_rpc(pg_temp.tx('0000000d00', 20)) AS r),
   ROW('manager', 'false', '誤って紐付けた')::text, '会計 pending: the optional reason is recorded, nothing was preserved');
+
+-- A legacy accepted purchase with a recorded approver is confirmed, as in the
+-- sibling RPCs: reason required, approval and status preserved.
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.act('e2170000-0000-4000-8000-000000000001');
+SELECT throws_ok($$SELECT pg_temp.unl(pg_temp.tx('0000000d00', 25), '訂正')$$,
+  '42501', 'subsidy_purchase_permission_denied', 'applicant: an accepted expense is refused');
+SELECT pg_temp.act('e2170000-0000-4000-8000-000000000002');
+SELECT throws_ok($$SELECT pg_temp.unl(pg_temp.tx('0000000d00', 23))$$,
+  '22023', 'subsidy_reason_required', '会計: an accepted expense with an approver needs a reason');
+SELECT throws_ok($$SELECT pg_temp.unl(pg_temp.tx('0000000d00', 24), '訂正')$$,
+  '22023', 'subsidy_purchase_state_invalid', '会計: an accepted expense without an approver is not confirmed and is refused');
+SELECT is((pg_temp.unl(pg_temp.tx('0000000d00', 23), '旧状態の訂正') ->> 'approval_status'), 'accepted',
+  '会計: the accepted expense unlinks and keeps its status');
+SELECT is((pg_temp.unl(pg_temp.tx('0000000d00', 26), '自分の申請の訂正') ->> 'approval_status'), 'accepted',
+  '会計: unlinking an accepted expense they created themselves works');
+RESET ROLE;
+SELECT is(pg_temp.nlinks(pg_temp.tx('0000000d00', 23)), 0::bigint, 'accepted: no link remains');
+SELECT is(
+  (SELECT t.approved_by IS NOT NULL AND t.approved_at IS NOT NULL AND t.approval_status::text = 'accepted'
+   FROM public.transactions AS t WHERE t.id = pg_temp.tx('0000000d00', 23)),
+  true, 'accepted: approver, approval time and status are kept');
+SELECT is(
+  (SELECT ROW(r ->> 'actor_scope', r ->> 'approval_preserved', r ->> 'reason', r ->> 'self_involved')::text
+   FROM pg_temp.audit_rpc(pg_temp.tx('0000000d00', 23)) AS r),
+  ROW('manager', 'true', '旧状態の訂正', 'false')::text, 'accepted: audit records approval_preserved, the reason and not self-involved');
+SELECT is((SELECT r ->> 'self_involved' FROM pg_temp.audit_rpc(pg_temp.tx('0000000d00', 26)) AS r), 'true',
+  'audit: unlinking an expense the actor created is flagged self_involved');
+SELECT is(pg_temp.nlinks(pg_temp.tx('0000000d00', 24)), 1::bigint, 'accepted without approver: the link is untouched');
 
 -- The flag is not required: removal keeps working with the flag off.
 UPDATE public.system_config SET value = 'false' WHERE key = 'subsidy_linked_ledger_enabled';

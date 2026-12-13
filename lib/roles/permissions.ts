@@ -14,6 +14,7 @@
 
 import { GROUP_TYPES, ROLE_NAMES_JA } from "./constants";
 import type { RoleAccessContext } from "./types";
+import { isConfirmedPurchase } from "@/lib/subsidy-purchase";
 
 /** Minimal shape of an accounting group needed for permission checks. */
 export type GroupRef = { id: string; type: string | null };
@@ -433,13 +434,20 @@ export function canLinkOwnExpenseToSubsidy(
   if (tx.subsidy_link || tx.subsidy_item_id) return false;
   return tx.isCurrentFiscalYear === true;
 }
-/** What 「支援金の紐付けを外す」 needs to know about an expense: its purchase link and the items on it. */
-export type UnlinkSubsidyRef = TransactionRef & { subsidy_link?: { role: string; items: readonly unknown[] } | null };
+/** What 「支援金の紐付けを外す」 needs to know about an expense: its purchase link, the items on it and its approval evidence. */
+export type UnlinkSubsidyRef = TransactionRef & {
+  subsidy_link?: { role: string; items: readonly unknown[] } | null;
+  approved_by?: string | null;
+  approved_at?: string | null;
+  /** Only an explicit `false` hides the action from non-admins; unknown is left to the RPC. */
+  isCurrentFiscalYear?: boolean;
+};
 
 /**
  * Whether the actor may remove every subsidy link of a 経費申請 so that it stays as an ordinary
  * expense (issue #215 B2). The creator may do it while the expense is still pending; 会計 / admin
- * also while it is approved (the approval is kept; the dialog asks for a reason). Refunded,
+ * also while it is confirmed (approved, or legacy accepted with a recorded approver, as in the
+ * sibling purchase RPCs; the approval is kept and the dialog asks for a reason). Refunded,
  * rejected and every other state are refused. A mirror of `unlink_subsidy_purchase`: SQL stays
  * authoritative and also checks the items (own items for the creator, 未執行 / 領収書受領済 /
  * filed items refused), the past-year rule and the expected versions. The linked-ledger flag is
@@ -449,7 +457,10 @@ export function canUnlinkSubsidyPurchase(access: RoleAccessContext, tx: UnlinkSu
   if (isTier7(access) || !actorId) return false;
   if (tx.subsidy_link?.role !== "purchase" || tx.subsidy_link.items.length === 0) return false;
   if (tx.transaction_kind === "transfer") return false;
-  if (isAdminOrAccounting(access)) return tx.approval_status === PENDING || tx.approval_status === "approved";
+  if (tx.isCurrentFiscalYear === false && !isAdmin(access)) return false;
+  if (isAdminOrAccounting(access)) {
+    return tx.approval_status === PENDING || (tx.approval_status !== "refunded" && isConfirmedPurchase(tx));
+  }
   return tx.created_by === actorId && tx.approval_status === PENDING;
 }
 /**

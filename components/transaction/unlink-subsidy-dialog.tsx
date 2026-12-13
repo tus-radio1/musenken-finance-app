@@ -11,16 +11,19 @@ import { Input } from "@/components/ui/input";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
 import { formatCurrency } from "@/lib/format";
 import type { TransactionSubsidyLink } from "@/lib/ledger";
-import { purchaseExpectations } from "@/lib/subsidy-purchase";
+import { isConfirmedPurchase, purchaseExpectations } from "@/lib/subsidy-purchase";
 
 /** The expense changed or the links are already gone: close and reload instead of retrying. */
-const RELOAD_KEYS = ["subsidy_purchase_conflict", "subsidy_status_conflict", "subsidy_purchase_not_found"];
+const RELOAD_KEYS = ["subsidy_purchase_conflict", "subsidy_status_conflict", "subsidy_purchase_not_found", "subsidy_item_not_found"];
 
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** A snapshot taken when the menu item was chosen; its version and item versions are the expectations sent. */
-  transaction: { id: string; version?: number; approval_status: string | null; subsidy_link?: TransactionSubsidyLink | null };
+  transaction: {
+    id: string; version?: number; approval_status: string | null; approved_by?: string | null; approved_at?: string | null;
+    subsidy_link?: TransactionSubsidyLink | null;
+  };
 };
 
 /**
@@ -35,7 +38,8 @@ export function UnlinkSubsidyDialog({ open, onOpenChange, transaction }: Props) 
   const [pending, setPending] = useState(false);
   const link = transaction.subsidy_link?.role === "purchase" ? transaction.subsidy_link : null;
   const expected = link ? purchaseExpectations(link) : null;
-  const approved = transaction.approval_status === "approved";
+  // Any confirmed expense (approved, or legacy accepted with an approver) keeps its approval: reason + confirmation.
+  const approved = transaction.approval_status !== "pending" && isConfirmedPurchase(transaction);
   const ready = !!link && !!expected && !!transaction.version && (!approved || (reason.trim() !== "" && confirmed));
 
   const close = (): void => {

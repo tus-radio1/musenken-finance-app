@@ -12,9 +12,10 @@
 -- Who may unlink what:
 --   * the applicant (creator): their own PENDING 経費申請, and only when every
 --     linked item is their own; no reason needed;
---   * 会計 / admin: a pending one, or an APPROVED one with a reason. The
---     approval is KEPT (audit approval_preserved = true): removing links
---     changes no amount, wallet or ledger row;
+--   * 会計 / admin: a pending one, or a confirmed one (approved, or legacy
+--     accepted / receipt_received with a recorded approver, as in the sibling
+--     RPCs) with a reason. The approval is KEPT (audit approval_preserved =
+--     true): removing links changes no amount, wallet or ledger row;
 --   * refunded (精算済): refused (consult; admins use the existing
 --     correct_linked_purchase_allocation); rejected: refused.
 -- Item side (strictest item wins):
@@ -112,10 +113,15 @@ BEGIN
     IF v_tx.approval_status = 'refunded' THEN
       RAISE EXCEPTION 'subsidy_transition_consult_required' USING ERRCODE = '42501';
     END IF;
-    IF v_tx.approval_status NOT IN ('pending', 'approved') THEN
+    -- Same notion of "confirmed" as link_existing / update / delete: approved,
+    -- and legacy accepted / receipt_received with a recorded approver.
+    IF NOT (
+      v_tx.approval_status = 'pending'
+      OR private.subsidy_purchase_is_confirmed(v_tx.approval_status, v_tx.approved_by, v_tx.approved_at)
+    ) THEN
       RAISE EXCEPTION 'subsidy_purchase_state_invalid' USING ERRCODE = '22023';
     END IF;
-    IF v_tx.approval_status = 'approved' AND v_reason IS NULL THEN
+    IF v_tx.approval_status <> 'pending' AND v_reason IS NULL THEN
       RAISE EXCEPTION 'subsidy_reason_required' USING ERRCODE = '22023';
     END IF;
 
@@ -184,7 +190,8 @@ BEGIN
       ),
       pg_catalog.jsonb_build_object(
         'reason', v_reason,
-        'approval_preserved', v_tx.approval_status = 'approved',
+        'approval_preserved', v_tx.approval_status <> 'pending',
+        'self_involved', v_tx.created_by IS NOT DISTINCT FROM v_actor,
         'actor_scope', CASE WHEN v_privileged THEN 'manager' ELSE 'owner' END,
         'removed_allocations', v_current,
         'affected_item_ids', pg_catalog.to_jsonb(v_ids),

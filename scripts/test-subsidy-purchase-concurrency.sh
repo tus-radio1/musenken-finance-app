@@ -59,7 +59,7 @@ acct_x="$(new_uuid)"
 acct_y="$(new_uuid)"
 group_id="$(new_uuid)"
 declare -a items
-for n in $(seq 1 25); do items[$n]="$(new_uuid)"; done
+for n in $(seq 1 27); do items[$n]="$(new_uuid)"; done
 
 pg -q -v applicant="$applicant" -v acct_x="$acct_x" -v acct_y="$acct_y" \
   -v group_id="$group_id" -v fiscal_year="$fiscal_year" \
@@ -84,8 +84,8 @@ INSERT INTO public.subsidy_items (
 )
 SELECT item.id::uuid, 'activity', 1, 'equipment', :'group_id'::uuid, :'applicant'::uuid,
   :fiscal_year, 'PR5 concurrency item ' || item.ordinality, 10000, 8000, 'concurrency check',
-  -- Items 1-14 start at 審査通過; 15-25 (issue #215 cases) start at 受付済.
-  CASE WHEN item.ordinality >= 15 THEN 'accounting_received' ELSE 'approved' END::public.subsidy_status,
+  -- Items 1-14 and 26-27 start at 審査通過; 15-25 (issue #215 cases) start at 受付済.
+  CASE WHEN item.ordinality BETWEEN 15 AND 25 THEN 'accounting_received' ELSE 'approved' END::public.subsidy_status,
   'linked'
 FROM unnest(string_to_array(:'items', ',')) WITH ORDINALITY AS item(id, ordinality);
 SQL
@@ -539,5 +539,35 @@ assert_sql "case 18b: the item is 却下 and the link remains" \
   "SELECT (SELECT status = 'rejected' FROM public.subsidy_items WHERE id = '${items[19]}')
       AND (SELECT count(*) = 1 FROM public.subsidy_item_links WHERE transaction_id = '$tx18b')"
 
-echo "Subsidy purchase concurrency: PASS (22 two-session cases; the audit failure and retry case is covered by pgTAP)"
+# 18c. 審査通過 -> 領収書受領済 counts the confirmed purchase as evidence, so it
+# must never commit on top of an unlink that removed that purchase (and vice versa).
+# Unlink first: the status change finds the link set changed.
+tx18c="$(new_uuid)"
+call_as "$acct_x" "$(sql_create "$tx18c" 10000 "$(sql_alloc "${items[26]}" 10000)" "$(sql_exp "${items[26]}")")"
+call_as "$acct_y" "$(sql_approve_linked "$tx18c" 1 "$(sql_exp "${items[26]}")")"
+ver18c="$(item_version "${items[26]}")"
+race unlink-vs-receipt-confirm "$acct_x" \
+  "$(sql_unlink "$tx18c" 2 "$(sql_exp "${items[26]}")" "'重複のため'")" \
+  "$acct_y" \
+  "SELECT public.set_subsidy_status('${items[26]}', 'approved', $ver18c, 'receipt_received', NULL, NULL, false)" \
+  subsidy_status_conflict
+assert_sql "case 18c: unlinked, approval kept, the item did not reach 領収書受領済" \
+  "SELECT (SELECT status = 'approved' FROM public.subsidy_items WHERE id = '${items[26]}')
+      AND (SELECT approval_status = 'approved' FROM public.transactions WHERE id = '$tx18c')
+      AND (SELECT count(*) = 0 FROM public.subsidy_item_links WHERE transaction_id = '$tx18c')"
+
+# 18d. Status change first: the unlink prepared against the old item state loses.
+tx18d="$(new_uuid)"
+call_as "$acct_x" "$(sql_create "$tx18d" 10000 "$(sql_alloc "${items[27]}" 10000)" "$(sql_exp "${items[27]}")")"
+call_as "$acct_y" "$(sql_approve_linked "$tx18d" 1 "$(sql_exp "${items[27]}")")"
+ver18d="$(item_version "${items[27]}")"
+race receipt-confirm-vs-unlink "$acct_y" \
+  "SELECT public.set_subsidy_status('${items[27]}', 'approved', $ver18d, 'receipt_received', NULL, NULL, false)" \
+  "$acct_x" "$(sql_unlink "$tx18d" 2 "$(sql_exp "${items[27]}")" "'重複のため'")" \
+  subsidy_status_conflict
+assert_sql "case 18d: the item is 領収書受領済 and the confirmed purchase is still linked" \
+  "SELECT (SELECT status = 'receipt_received' FROM public.subsidy_items WHERE id = '${items[27]}')
+      AND (SELECT count(*) = 1 FROM public.subsidy_item_links WHERE transaction_id = '$tx18d')"
+
+echo "Subsidy purchase concurrency: PASS (24 two-session cases; the audit failure and retry case is covered by pgTAP)"
 echo "Logs: $log_dir/concurrency-*-$stamp.log"

@@ -80,6 +80,15 @@ describe("UnlinkSubsidyDialog", () => {
     expect(unlink).toHaveBeenCalledWith(expect.objectContaining({ expected_tx_version: 4, reason: "申請を取り下げた" }));
   });
 
+  it("treats a legacy accepted purchase with an approver like an approved one: reason and confirmation required", () => {
+    renderDialog({ ...pending, approval_status: "accepted", approved_by: "boss", approved_at: "2026-12-01T00:00:00Z" });
+    expect(screen.getByLabelText("理由")).toBeTruthy();
+    expect(submitButton().disabled).toBe(true);
+    cleanup();
+    renderDialog({ ...pending, approval_status: "accepted" });
+    expect(screen.queryByLabelText("理由")).toBeNull();
+  });
+
   it("cannot submit without a transaction version or item expectations, and says to reload", () => {
     renderDialog({ ...pending, version: undefined });
     expect(screen.getByRole("alert").textContent).toBe("購入情報を再読み込みしてください");
@@ -91,7 +100,7 @@ describe("UnlinkSubsidyDialog", () => {
     expect(unlink).not.toHaveBeenCalled();
   });
 
-  it.each(["subsidy_purchase_conflict", "subsidy_status_conflict", "subsidy_purchase_not_found"])("closes and reloads on %s", async (errorKey) => {
+  it.each(["subsidy_purchase_conflict", "subsidy_status_conflict", "subsidy_purchase_not_found", "subsidy_item_not_found"])("closes and reloads on %s", async (errorKey) => {
     unlink.mockResolvedValue({ error: "更新されています", errorKey });
     renderDialog();
     fireEvent.click(submitButton());

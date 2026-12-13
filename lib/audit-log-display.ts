@@ -207,6 +207,7 @@ export function auditRecordSummary(table: string, oldData: Json, newData: Json, 
       if (typeof rpc.reason === "string" && rpc.reason) details.push(`理由: ${rpc.reason}`);
       if (typeof rpc.decision === "string") details.push(rpc.decision === "approve" ? "承認" : rpc.decision === "reject" ? "却下" : "返金済み");
       if (rpc.name === "unlink_subsidy_purchase" && rpc.approval_preserved === true) details.push("承認は保持");
+      if (rpc.name === "unlink_subsidy_purchase" && rpc.self_involved === true) details.push("本人の経費申請");
       if (rpc.reapproval_required === true || rpc.approval_reset === true) details.push("受付中へ戻し、再承認が必要");
       if (JSON.stringify(asRecord(oldData).allocations) !== JSON.stringify(after.allocations)) details.push("購入内訳の変更");
       if (Array.isArray(rpc.receipt_confirmations) && rpc.receipt_confirmations.length) details.push("領収書の同時確認");

@@ -83,6 +83,19 @@ describe("canUnlinkSubsidyPurchase (issue #215 B2 row action)", () => {
     expect(canUnlinkSubsidyPurchase(access, { ...linked, approval_status: "approved" }, "other")).toBe(true);
     expect(canUnlinkSubsidyPurchase(access, linked, "owner")).toBe(true);
   });
+  it("treats a legacy accepted purchase with a recorded approver as confirmed, as the sibling RPCs do", () => {
+    const accepted = { ...linked, approval_status: "accepted", approved_by: "boss", approved_at: "2026-12-01T00:00:00Z" };
+    for (const access of [accounting, admin]) expect(canUnlinkSubsidyPurchase(access, accepted, "other")).toBe(true);
+    expect(canUnlinkSubsidyPurchase(member, accepted, "owner")).toBe(false);
+    for (const access of [accounting, admin]) expect(canUnlinkSubsidyPurchase(access, { ...accepted, approved_by: null }, "other")).toBe(false);
+  });
+  it("hides it from a non-admin for an expense known to be of a past fiscal year", () => {
+    expect(canUnlinkSubsidyPurchase(member, { ...linked, isCurrentFiscalYear: false }, "owner")).toBe(false);
+    expect(canUnlinkSubsidyPurchase(accounting, { ...linked, isCurrentFiscalYear: false }, "other")).toBe(false);
+    expect(canUnlinkSubsidyPurchase(admin, { ...linked, isCurrentFiscalYear: false }, "other")).toBe(true);
+    expect(canUnlinkSubsidyPurchase(member, { ...linked, isCurrentFiscalYear: true }, "owner")).toBe(true);
+    expect(canUnlinkSubsidyPurchase(member, linked, "owner")).toBe(true);
+  });
   it.each(["refunded", "rejected", "received", "accepted", null])("never offers it for a %s purchase", (status) => {
     for (const access of [member, accounting, admin]) {
       expect(canUnlinkSubsidyPurchase(access, { ...linked, approval_status: status }, "owner")).toBe(false);
