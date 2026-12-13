@@ -47,7 +47,6 @@ describe("SubsidyLinkChecklist", () => {
   it("disables non-linkable items with the reason", () => {
     render(createElement(Harness));
     for (const [name, reason] of [
-      ["審査待ちの品", "審査通過後に紐付けできます"],
       ["旧方式の品", "会計が移行処理を行う品目です"],
       ["受領済の品", "領収書受領済のため会計に相談してください"],
       ["提出済の品", "支援課へ提出済みのため紐付けできません"],
@@ -57,12 +56,19 @@ describe("SubsidyLinkChecklist", () => {
     }
   });
 
+  it("lists a pre-approval item as linkable with the notice", () => {
+    render(createElement(Harness));
+    expect((box("審査待ちの品") as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText("審査前の品目です。支援金が出なかった場合、この購入は部費で負担します")).toBeTruthy();
+    expect(screen.getAllByText(/審査前の品目です/)).toHaveLength(1);
+  });
+
   it("sets the group from the first checked item and disables other-group items", () => {
     render(createElement(Harness));
     fireEvent.click(box("他班の品"));
     expect(screen.getByTestId("group").textContent).toBe(otherId);
     expect((box("測定器") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getAllByText("会計グループが違うため別の経費申請に分けてください").length).toBe(2);
+    expect(screen.getAllByText("会計グループが違うため別の経費申請に分けてください").length).toBe(3);
     expect((box("他班の品") as HTMLButtonElement).disabled).toBe(false);
   });
 

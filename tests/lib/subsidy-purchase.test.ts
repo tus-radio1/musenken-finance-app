@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Constants } from "@/lib/database.types";
-import { allocationTotal, purchaseRemainder, isConfirmedPurchase, purchaseAllocationSchema, purchaseSchema, purchaseAllocationsSchema, recordSubsidyPurchaseSchema, updateLinkedPurchaseSchema, decideLinkedPurchaseSchema, purchaseErrorKey, purchaseErrorMessage, PURCHASE_ERROR_MESSAGES, purchaseResultSchema, purchaseExpectations, isPurchaseSubmission, purchaseAllocationsSubmittable } from "@/lib/subsidy-purchase";
+import { allocationTotal, purchaseRemainder, isConfirmedPurchase, purchaseAllocationSchema, purchaseSchema, purchaseAllocationsSchema, recordSubsidyPurchaseSchema, updateLinkedPurchaseSchema, decideLinkedPurchaseSchema, purchaseErrorKey, purchaseErrorMessage, PURCHASE_ERROR_MESSAGES, purchaseResultSchema, purchaseExpectations, isPurchaseSubmission, purchaseAllocationsSubmittable, linkHasPreApprovalItem, PRE_APPROVAL_LINK_NOTICE } from "@/lib/subsidy-purchase";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const other = "22222222-2222-4222-8222-222222222222";
@@ -117,5 +117,22 @@ describe("submit-time helpers used by the 経費申請 form", () => {
 
   it("blocks an empty list (the form never submits it as a purchase without a linked edit)", () => {
     expect(purchaseAllocationsSubmittable([], 15000)).toBe(false);
+  });
+});
+
+describe("pre-approval links (issue #215)", () => {
+  it("detects a linked item before the review", () => {
+    expect(linkHasPreApprovalItem({ items: [{ id, name: "A", status: "approved" }] })).toBe(false);
+    expect(linkHasPreApprovalItem({ items: [{ id, name: "A", status: "approved" }, { id: other, name: "B", status: "application_in_progress" }] })).toBe(true);
+    expect(linkHasPreApprovalItem({ items: [{ id, name: "A", status: "pending" }] })).toBe(true);
+    expect(linkHasPreApprovalItem({ items: [{ id, name: null, status: null }] })).toBe(false);
+    expect(linkHasPreApprovalItem({ items: [{ id, name: "A", status: "rejected" }] })).toBe(false);
+  });
+  it("words the notice for the person deciding the purchase", () => {
+    expect(PRE_APPROVAL_LINK_NOTICE).toBe("審査前の支援金品目を含みます。支援金が出なかった場合、この購入は部費で負担します");
+  });
+  it("maps the linked-content lock for purchase actions", () => {
+    expect(purchaseErrorKey({ code: "42501", message: "subsidy_item_linked_content_locked" })).toBe("subsidy_item_linked_content_locked");
+    expect(purchaseErrorMessage("subsidy_item_linked_content_locked")).toContain("申請額は審査通過前のみ変更できます");
   });
 });

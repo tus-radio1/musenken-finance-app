@@ -2,6 +2,8 @@ import { z } from "zod";
 import { Constants } from "@/lib/database.types";
 import { isValidReceiptPath } from "@/lib/receipt-upload";
 import type { TransactionSubsidyLink } from "@/lib/ledger";
+import { isPreApprovalSubsidyStatus } from "@/lib/status-display";
+import { LINKED_CONTENT_LOCKED_MESSAGE } from "@/lib/subsidy-status";
 
 export const purchaseYenSchema = z.number().int().min(1).max(2147483647);
 const uuid = z.string().uuid();
@@ -123,6 +125,11 @@ export function isConfirmedPurchase(tx: { approval_status?: string | null; appro
     default: return false;
   }
 }
+/** Shown to 会計 deciding a purchase that is linked to an item the 支援課 has not decided yet (issue #215). */
+export const PRE_APPROVAL_LINK_NOTICE = "審査前の支援金品目を含みます。支援金が出なかった場合、この購入は部費で負担します";
+export function linkHasPreApprovalItem(link: Pick<TransactionSubsidyLink, "items">): boolean {
+  return link.items.some((i) => i.status != null && isPreApprovalSubsidyStatus(i.status));
+}
 /** Never fabricate an expectation for an RLS-hidden endpoint. */
 export function purchaseExpectations(link: TransactionSubsidyLink): ExpectedPurchaseItem[] | null {
   const parsed = expectedPurchaseItemsSchema.safeParse(link.items.map((i) => ({ id: i.id, status: i.status, version: i.version })));
@@ -162,7 +169,7 @@ export const PURCHASE_ERROR_MESSAGES = {
   subsidy_wallet_invalid: "有効な財布を選択してください",
   subsidy_purchase_fiscal_year_invalid: "購入日に対応する会計年度を確認してください",
   subsidy_item_filing_locked: "支援課へ提出済みの申請内容は変更・削除できません（備考を除く）",
-  subsidy_item_linked_content_locked: "購入が紐付いている申請の会計グループ・申請額・申請者・年度は変更できません",
+  subsidy_item_linked_content_locked: LINKED_CONTENT_LOCKED_MESSAGE,
   subsidy_filing_immutable: "提出記録は変更・削除できません",
 } as const;
 export type PurchaseErrorKey = keyof typeof PURCHASE_ERROR_MESSAGES | "invariant" | "unknown";

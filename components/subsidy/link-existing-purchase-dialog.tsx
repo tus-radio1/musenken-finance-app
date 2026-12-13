@@ -8,6 +8,8 @@ import { linkExistingSubsidyPurchase } from "@/app/(authenticated)/subsidies/pur
 import { SubsidyAllocationFields } from "@/components/transaction/subsidy-allocation-fields";
 import { isConfirmedPurchase, linkAllocations, purchaseExpectations, type PurchaseAllocation, type EligiblePurchaseItem } from "@/lib/subsidy-purchase";
 import { StatusBadge } from "@/components/status-badge";
+import { EXPENSE_SUBSIDY_NOTICE_MESSAGES } from "@/lib/expense-subsidy-items";
+import { SUBSIDY_STATUS_DISPLAY, isPreApprovalSubsidyStatus } from "@/lib/status-display";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog";
@@ -52,6 +54,8 @@ export function LinkExistingPurchaseDialog({ item }: { item: EligiblePurchaseIte
   return <Dialog open={open} onOpenChange={(value) => { if (!pending) { setOpen(value); setSelected(null); setCandidates([]); } }}>
     <DialogTrigger asChild><Button variant="outline">既存の経費申請を紐付け（{item.name}）</Button></DialogTrigger>
     <DialogContent className="max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>既存の経費申請を紐付け</DialogTitle><DialogDescription>同じ会計グループの領収書付き経費を検索します。</DialogDescription></DialogHeader>
+      <p className="text-sm">{item.name}（{SUBSIDY_STATUS_DISPLAY[item.status].label}）</p>
+      {isPreApprovalSubsidyStatus(item.status) && <p role="note" className="rounded-md border border-warning/50 bg-warning px-3 py-2 text-sm text-warning-foreground">{EXPENSE_SUBSIDY_NOTICE_MESSAGES.pre_approval}</p>}
       <label>概要で検索<Input value={search} onChange={(e) => setSearch(e.target.value)} /></label><Button onClick={searchExpenses} disabled={pending}>検索する</Button>
       <div className="space-y-2">{candidates.map((tx) => <div key={tx.id} className="rounded border p-2 text-sm">
         <p>{tx.date} / {tx.profiles?.name ?? "未登録"} / {tx.description} / ¥{Math.abs(tx.amount).toLocaleString()} / <StatusBadge status={tx.approval_status} /></p>

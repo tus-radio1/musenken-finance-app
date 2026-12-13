@@ -31,7 +31,12 @@ import {
   deleteSubsidyItemSchema,
   validateInput,
 } from "@/lib/validations";
-import { getSubsidyItemGuardMessage } from "@/lib/subsidy-status";
+import { getSubsidyItemGuardMessage, getSubsidyStatusErrorKey } from "@/lib/subsidy-status";
+import {
+  APPLICANT_ITEM_GROUP_LOCKED_MESSAGE,
+  ITEM_DELETE_BLOCKED_BY_LINKS_MESSAGE,
+  isItemLinksForeignKeyViolation,
+} from "@/lib/subsidy-item-links";
 import { captureError, reportError } from "@/lib/report-error";
 
 const SUBSIDY_STALE_ERROR =
@@ -159,7 +164,7 @@ export async function updateMySubsidyItem(
   // Ensure the user actually owns this subsidy item and it is currently 'pending'
   const { data: item, error: fetchError } = await auth.supabase
     .from("subsidy_items")
-    .select("status, applicant_id, receipt_url, evidence_url, ledger_mode")
+    .select("status, applicant_id, receipt_url, evidence_url, ledger_mode, accounting_group_id")
     .eq("id", id)
     .is("deleted_at", null)
     .single();
@@ -180,6 +185,19 @@ export async function updateMySubsidyItem(
 
   if (item.ledger_mode === "linked" && Object.hasOwn(values, "receipt_url")) {
     return { error: "領収書は品目ではなく経費申請に登録してください" };
+  }
+
+  // Purchases linked to the item pin its group (issue #215); the RPC refuses it
+  // too, this only gives the answer before any write. 申請額 stays editable.
+  if (
+    item.ledger_mode === "linked" &&
+    validatedValues.accounting_group_id !== undefined &&
+    validatedValues.accounting_group_id !== item.accounting_group_id
+  ) {
+    const { data: links, error: linksError } = await auth.supabase
+      .from("subsidy_item_links").select("id").eq("subsidy_item_id", id).limit(1);
+    if (linksError) return { error: "申請情報の更新に失敗しました" };
+    if ((links?.length ?? 0) > 0) return { error: APPLICANT_ITEM_GROUP_LOCKED_MESSAGE };
   }
 
   let updateData: TablesUpdate<"subsidy_items">;
@@ -222,6 +240,9 @@ export async function updateMySubsidyItem(
     console.error("updateMySubsidyItem RPC error:", updateError);
     if (updateError.code === "P0002") {
       return { error: "申請の状態が変更されたため更新できませんでした。再読み込みしてください" };
+    }
+    if (getSubsidyStatusErrorKey(updateError) === "subsidy_item_linked_content_locked") {
+      return { error: APPLICANT_ITEM_GROUP_LOCKED_MESSAGE };
     }
     const guardMessage = getSubsidyItemGuardMessage(updateError);
     if (guardMessage) return { error: guardMessage };
@@ -313,6 +334,15 @@ export async function deleteMySubsidyItem(id: string) {
     return { error: "受付中以外の申請は削除できません" };
   }
 
+  // A purchase linked to the item blocks the hard delete (FK RESTRICT). Say so
+  // before deleting; fail closed when the links cannot be read.
+  if (!actorIsAdmin) {
+    const { data: links, error: linksError } = await auth.supabase
+      .from("subsidy_item_links").select("id").eq("subsidy_item_id", id).limit(1);
+    if (linksError) return { error: "申請の削除に失敗しました" };
+    if ((links?.length ?? 0) > 0) return { error: ITEM_DELETE_BLOCKED_BY_LINKS_MESSAGE };
+  }
+
   // Delete behavior:
   // - Admins perform a soft delete by setting deleted_at (not restricted by RLS).
   // - Non-admin users hard-delete their own pending item
@@ -340,6 +370,8 @@ export async function deleteMySubsidyItem(id: string) {
       "deleteMySubsidyItem error:",
       JSON.stringify(dbError, null, 2),
     );
+    // A link created after the pre-check still hits the FK.
+    if (isItemLinksForeignKeyViolation(dbError)) return { error: ITEM_DELETE_BLOCKED_BY_LINKS_MESSAGE };
     const guardMessage = getSubsidyItemGuardMessage(dbError);
     if (!guardMessage) captureError(dbError, "deleteMySubsidyItem error");
     return { error: guardMessage ?? "申請の削除に失敗しました" };

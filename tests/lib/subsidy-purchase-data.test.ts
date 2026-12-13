@@ -21,6 +21,19 @@ it("limits applicant purchase options to the actor and the current fiscal year",
   expect(db.calls[0].filters).toContainEqual({ method: "eq", args: ["applicant_id", actor] });
 });
 
+const LINKABLE_STATUSES = ["pending", "accounting_received", "application_in_progress", "approved"];
+
+it("lists applicant purchase options for the pre-approval statuses as well as approved (#215)", async () => {
+  const { db, auth: context } = auth();
+  await readEligiblePurchaseItems(context);
+  const query = db.calls[0];
+  expect(query.filters).toContainEqual({ method: "in", args: ["status", LINKABLE_STATUSES] });
+  expect(hasFilter(query, "eq", "status")).toBe(false);
+  expect(query.filters).toContainEqual({ method: "eq", args: ["ledger_mode", "linked"] });
+  expect(query.filters).toContainEqual({ method: "eq", args: ["filing_locked", false] });
+  expect(query.filters).toContainEqual({ method: "is", args: ["deleted_at", null] });
+});
+
 it("allows manager-context options across applicants while retaining eligibility filters", async () => {
   const { db, auth: context } = auth();
   await readEligibleManagerPurchaseItems(context);
@@ -29,7 +42,8 @@ it("allows manager-context options across applicants while retaining eligibility
   // 会計/admin may still handle past-year items, so no fiscal-year filter here.
   expect(hasFilter(query, "eq", "fiscal_years.is_current")).toBe(false);
   expect(query.filters).toContainEqual({ method: "eq", args: ["ledger_mode", "linked"] });
-  expect(query.filters).toContainEqual({ method: "eq", args: ["status", "approved"] });
+  expect(query.filters).toContainEqual({ method: "in", args: ["status", LINKABLE_STATUSES] });
+  expect(hasFilter(query, "eq", "status")).toBe(false);
   expect(query.filters).toContainEqual({ method: "eq", args: ["filing_locked", false] });
   expect(query.filters).toContainEqual({ method: "is", args: ["deleted_at", null] });
 });

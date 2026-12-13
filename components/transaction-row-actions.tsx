@@ -6,7 +6,7 @@ import { deleteLinkedPurchase } from "@/app/(authenticated)/subsidies/purchase-a
 import { purchaseExpectations, isConfirmedPurchase, purchaseErrorMessage } from "@/lib/subsidy-purchase";
 import type { TransactionSubsidyLink } from "@/lib/ledger";
 import { useState } from "react";
-import { MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { Link2, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -27,6 +27,8 @@ import { deleteTransaction } from "@/app/actions";
 import { toast } from "sonner";
 import { TransactionForm } from "@/components/transaction-form";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
+import { LinkOwnExpenseDialog } from "@/components/transaction/link-own-expense-dialog";
+import { LINK_OWN_EXPENSE_RECEIPT_REQUIRED_MESSAGE, type ExpenseSubsidyItem } from "@/lib/expense-subsidy-items";
 
 type LedgerTransaction = {
   version?: number;
@@ -72,6 +74,8 @@ type Props = {
   defaultFinancialAccountId?: string;
   canSelectFinancialAccount?: boolean;
   financialAccountLoadError?: boolean;
+  /** Offer 「支援金品目に紐付け」 for the actor's own pending expense (issue #215). */
+  linkSubsidy?: { items: ExpenseSubsidyItem[]; groups: Category[]; itemsLoadError?: boolean };
 };
 
 export function TransactionRowActions({
@@ -87,6 +91,7 @@ export function TransactionRowActions({
   defaultFinancialAccountId,
   canSelectFinancialAccount = false,
   financialAccountLoadError = false,
+  linkSubsidy,
 }: Props) {
   const router = useRouter();
   const linked = transaction.subsidy_link?.role === "purchase" ? transaction.subsidy_link : null;
@@ -94,6 +99,7 @@ export function TransactionRowActions({
   const [reason, setReason] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
+  const [isLinkOpen, setIsLinkOpen] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(transaction);
 
@@ -118,7 +124,8 @@ export function TransactionRowActions({
   };
 
   if (refunded) return <span className="text-xs text-muted-foreground">{purchaseErrorMessage("subsidy_transition_consult_required")}</span>;
-  if (!canEdit && !canDelete) return null;
+  if (!canEdit && !canDelete && !linkSubsidy) return null;
+  const hasReceipt = !!transaction.receipt_url;
   return (
     <>
       <DropdownMenu>
@@ -133,6 +140,15 @@ export function TransactionRowActions({
             <DropdownMenuItem onClick={() => setIsEditOpen(true)}>
               <Pencil className="mr-2 h-4 w-4" aria-hidden="true" />
               編集
+            </DropdownMenuItem>
+          )}
+          {linkSubsidy && (
+            <DropdownMenuItem disabled={!hasReceipt} onClick={() => setIsLinkOpen(true)}>
+              <Link2 className="mr-2 h-4 w-4" aria-hidden="true" />
+              <span>
+                支援金品目に紐付け
+                {!hasReceipt && <span className="block text-xs text-muted-foreground">{LINK_OWN_EXPENSE_RECEIPT_REQUIRED_MESSAGE}</span>}
+              </span>
             </DropdownMenuItem>
           )}
           {canDelete && (
@@ -168,6 +184,17 @@ export function TransactionRowActions({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {linkSubsidy && (
+        <LinkOwnExpenseDialog
+          open={isLinkOpen}
+          onOpenChange={setIsLinkOpen}
+          transaction={transaction}
+          items={linkSubsidy.items}
+          groups={linkSubsidy.groups}
+          itemsLoadError={linkSubsidy.itemsLoadError}
+        />
+      )}
 
       {canEdit && (
         <TransactionForm

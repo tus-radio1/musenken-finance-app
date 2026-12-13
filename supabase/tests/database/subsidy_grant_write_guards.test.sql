@@ -298,7 +298,9 @@ SELECT is((SELECT md5(replace(p.prosrc,E'\r','')) FROM pg_proc p
   'b8670c8010010a929e8af78c25f9443b','the PR5c purchase guard body is unchanged');
 SELECT is((SELECT md5(replace(p.prosrc,E'\r','')) FROM pg_proc p
   WHERE p.oid='private.guard_subsidy_items_linked_content()'::regprocedure),
-  'd3cef4f40a7760936979570964594ba4','the PR6c linked-item guard body is unchanged');
+  -- #215 (20261216100000) frees the requested amount before 審査通過; the pin moved
+  -- from d3cef4f40a7760936979570964594ba4.
+  'd8e112c32d3a4801c76c58917a055b44','the linked-item guard body is the #215 version');
 SELECT is((SELECT md5(replace(p.prosrc,E'\r','')) FROM pg_proc p
   WHERE p.oid='public.guard_transactions_subsidy_links()'::regprocedure),
   '24f00ebd95e4006380c1196e87063f74','the PR4 transaction link guard body is unchanged');

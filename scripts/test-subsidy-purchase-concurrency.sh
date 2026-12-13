@@ -6,7 +6,8 @@
 # its transaction is still open, sleeps and commits. Session B starts after the
 # barrier, so it reads the same (pre-A) state a real client would have, calls
 # an RPC that must wait on A's locks, and must then either succeed or fail with
-# the expected 55000 key. Any class-40 error (deadlock / serialization) makes
+# the expected 55000 key (or, for the Data API race of case 12, the 42501
+# subsidy_purchase_rpc_required key). Any class-40 error (deadlock / serialization) makes
 # psql exit non-zero and fails the run. The linked-ledger flag is enabled only
 # for the run and restored to 'false' on exit.
 set -euo pipefail
@@ -56,7 +57,7 @@ acct_x="$(new_uuid)"
 acct_y="$(new_uuid)"
 group_id="$(new_uuid)"
 declare -a items
-for n in $(seq 1 14); do items[$n]="$(new_uuid)"; done
+for n in $(seq 1 19); do items[$n]="$(new_uuid)"; done
 
 pg -q -v applicant="$applicant" -v acct_x="$acct_x" -v acct_y="$acct_y" \
   -v group_id="$group_id" -v fiscal_year="$fiscal_year" \
@@ -81,7 +82,9 @@ INSERT INTO public.subsidy_items (
 )
 SELECT item.id::uuid, 'activity', 1, 'equipment', :'group_id'::uuid, :'applicant'::uuid,
   :fiscal_year, 'PR5 concurrency item ' || item.ordinality, 10000, 8000, 'concurrency check',
-  'approved', 'linked'
+  -- Items 1-14 start at 審査通過; 15-19 (issue #215 cases) start at 受付済.
+  CASE WHEN item.ordinality >= 15 THEN 'accounting_received' ELSE 'approved' END::public.subsidy_status,
+  'linked'
 FROM unnest(string_to_array(:'items', ',')) WITH ORDINALITY AS item(id, ordinality);
 SQL
 
@@ -100,6 +103,28 @@ sql_create() { # tx_id amount allocs_sql exp_sql
   echo "SELECT public.record_subsidy_purchase('$1', $(sql_purchase "$2" "$1"), jsonb_build_array($3), $4)"
 }
 
+# A plain pending expense (no links) created by the applicant, with a receipt.
+insert_plain_expense() { # tx_id amount
+  pg -q -v tx="$1" -v amount="$2" -v applicant="$applicant" -v group_id="$group_id" \
+    -v fiscal_year="$fiscal_year" -v purchase_date="$purchase_date" <<'SQL'
+INSERT INTO public.transactions (
+  id, date, amount, description, accounting_group_id, fiscal_year_id,
+  financial_account_id, transaction_kind, approval_status, created_by, receipt_url
+)
+SELECT :'tx'::uuid, :'purchase_date'::date, -(:amount)::integer, 'PR B1 concurrency plain expense',
+  :'group_id'::uuid, :fiscal_year,
+  (SELECT fa.id FROM public.financial_accounts AS fa
+   WHERE fa.type = 'cash' AND fa.is_active ORDER BY fa.display_order, fa.id LIMIT 1),
+  'expense', 'pending', :'applicant'::uuid, :'applicant' || '/prb1-' || :'tx' || '.jpg';
+SQL
+}
+sql_link_existing() { # tx_id version allocs_sql exp_sql
+  echo "SELECT public.link_existing_subsidy_purchase('$1', $2, jsonb_build_array($3), $4)"
+}
+sql_approve_direct() { # tx_id approver_id : the 会計 Data API approval of an unlinked expense
+  echo "UPDATE public.transactions SET approval_status = 'approved', approved_by = '$2', approved_at = pg_catalog.now() WHERE id = '$1' RETURNING jsonb_build_object('replayed', false)"
+}
+
 session_preamble() {
   cat <<SQL
 BEGIN;
@@ -116,7 +141,7 @@ call_as() {
 }
 
 # race NAME ACTOR_A CALL_A ACTOR_B CALL_B EXPECT_B
-#   EXPECT_B: ok | replayed | <55000 message key>
+#   EXPECT_B: ok | replayed | <55000 or 42501 message key>
 race() {
   local name="$1" actor_a="$2" call_a="$3" actor_b="$4" call_b="$5" expect_b="$6"
   local log_a="$log_dir/concurrency-$name-a-$stamp.log"
@@ -167,7 +192,7 @@ BEGIN
     ELSE
       RAISE EXCEPTION 'PR5_B_UNEXPECTED_SUCCESS %', v_result;
     END IF;
-  EXCEPTION WHEN SQLSTATE '55000' THEN
+  EXCEPTION WHEN SQLSTATE '55000' OR SQLSTATE '42501' THEN
     v_waited := pg_catalog.clock_timestamp() - v_started;
     IF SQLERRM <> current_setting('pr5.expect') THEN
       RAISE EXCEPTION 'PR5_B_UNEXPECTED_CONFLICT %', SQLERRM;
@@ -366,5 +391,62 @@ race item-metadata "$acct_y" \
 assert_sql "case 11: the stale purchase was not created" \
   "SELECT count(*) = 0 FROM public.transactions WHERE id = '$tx11'"
 
-echo "Subsidy purchase concurrency: PASS (11 two-session cases; case 12, audit failure and retry, is covered by pgTAP)"
+# --- 12-15. Issue #215: the applicant links their own pending expense -------
+# 12. Applicant link first: 会計's Data API approval then sees the link.
+tx12="$(new_uuid)"
+insert_plain_expense "$tx12" 3000
+race applicant-link-vs-approval "$applicant" \
+  "$(sql_link_existing "$tx12" 1 "$(sql_alloc "${items[15]}" 3000)" "$(sql_exp "${items[15]}")")" \
+  "$acct_y" "$(sql_approve_direct "$tx12" "$acct_y")" \
+  subsidy_purchase_rpc_required
+assert_sql "case 12: the expense is linked and still pending" \
+  "SELECT (SELECT approval_status = 'pending' FROM public.transactions WHERE id = '$tx12')
+      AND (SELECT count(*) = 1 FROM public.subsidy_item_links WHERE transaction_id = '$tx12')"
+
+# 13. 会計 approval first: the applicant's call carries the pre-approval version.
+tx13="$(new_uuid)"
+insert_plain_expense "$tx13" 3000
+race approval-vs-applicant-link "$acct_y" "$(sql_approve_direct "$tx13" "$acct_y")" \
+  "$applicant" \
+  "$(sql_link_existing "$tx13" 1 "$(sql_alloc "${items[19]}" 3000)" "$(sql_exp "${items[19]}")")" \
+  subsidy_purchase_conflict
+assert_sql "case 13: approved, no link was created" \
+  "SELECT (SELECT approval_status = 'approved' FROM public.transactions WHERE id = '$tx13')
+      AND (SELECT count(*) = 0 FROM public.subsidy_item_links WHERE transaction_id = '$tx13')"
+
+# 14a. Applicant link first, then 会計 rejects the 受付済 item with a stale view.
+tx14a="$(new_uuid)"
+insert_plain_expense "$tx14a" 3000
+race applicant-link-vs-reject "$applicant" \
+  "$(sql_link_existing "$tx14a" 1 "$(sql_alloc "${items[16]}" 3000)" "$(sql_exp "${items[16]}")")" \
+  "$acct_y" \
+  "SELECT public.set_subsidy_status('${items[16]}', 'accounting_received', 1, 'rejected', '却下', NULL, false)" \
+  subsidy_status_conflict
+assert_sql "case 14a: the item is still 受付済 and linked" \
+  "SELECT (SELECT status = 'accounting_received' FROM public.subsidy_items WHERE id = '${items[16]}')
+      AND (SELECT count(*) = 1 FROM public.subsidy_item_links WHERE transaction_id = '$tx14a')"
+# 14b. 会計 rejects first, then the applicant links with a stale item view.
+tx14b="$(new_uuid)"
+insert_plain_expense "$tx14b" 3000
+race reject-vs-applicant-link "$acct_x" \
+  "SELECT public.set_subsidy_status('${items[17]}', 'accounting_received', 1, 'rejected', '却下', NULL, false)" \
+  "$applicant" \
+  "$(sql_link_existing "$tx14b" 1 "$(sql_alloc "${items[17]}" 3000)" "$(sql_exp "${items[17]}")")" \
+  subsidy_status_conflict
+assert_sql "case 14b: the item is 却下 and nothing was linked" \
+  "SELECT (SELECT status = 'rejected' FROM public.subsidy_items WHERE id = '${items[17]}')
+      AND (SELECT count(*) = 0 FROM public.subsidy_item_links WHERE transaction_id = '$tx14b')"
+
+# 15. Applicant link versus 会計 link on the same expense.
+tx15="$(new_uuid)"
+insert_plain_expense "$tx15" 3000
+race applicant-link-vs-accounting-link "$applicant" \
+  "$(sql_link_existing "$tx15" 1 "$(sql_alloc "${items[18]}" 3000)" "$(sql_exp "${items[18]}")")" \
+  "$acct_y" \
+  "$(sql_link_existing "$tx15" 1 "$(sql_alloc "${items[18]}" 1000)" "$(sql_exp "${items[18]}")")" \
+  subsidy_purchase_conflict
+assert_sql "case 15: the applicant's breakdown stands" \
+  "SELECT (SELECT sum(allocated_amount) = 3000 FROM public.subsidy_item_links WHERE transaction_id = '$tx15')"
+
+echo "Subsidy purchase concurrency: PASS (15 two-session cases; the audit failure and retry case is covered by pgTAP)"
 echo "Logs: $log_dir/concurrency-*-$stamp.log"

@@ -7,7 +7,7 @@ const ITEM_ID = "33333333-3333-4333-8333-333333333333";
 const GROUP_ID = "44444444-4444-4444-8444-444444444444";
 const OTHER_GROUP_ID = "55555555-5555-4555-8555-555555555555";
 
-type ItemFacts = { filing_locked: boolean; ledger_mode: string; accounting_group_id: string; applicant_id: string; requested_amount: number };
+type ItemFacts = { status: string; filing_locked: boolean; ledger_mode: string; accounting_group_id: string; applicant_id: string; requested_amount: number };
 let item: ItemFacts;
 let linkCount: number;
 let statusResult: Record<string, unknown> | null;
@@ -59,6 +59,8 @@ vi.mock("@/lib/auth/context", () => ({
   })),
 }));
 
+const LINKED_CONTENT_LOCKED_MESSAGE = "購入が紐付いている申請は、会計グループ・申請者・年度を変更できません。申請額は審査通過前のみ変更できます";
+
 const { updateSubsidyStatus, updateSubsidyItem, deleteSubsidyItem } = await import(
   "@/app/(authenticated)/subsidies/manage/actions"
 );
@@ -66,7 +68,7 @@ const { updateSubsidyStatus, updateSubsidyItem, deleteSubsidyItem } = await impo
 beforeEach(() => {
   vi.clearAllMocks();
   db = createSupabaseMock(resolveQuery);
-  item = { filing_locked: false, ledger_mode: "linked", accounting_group_id: GROUP_ID, applicant_id: ACTOR_ID, requested_amount: 12000 };
+  item = { status: "approved", filing_locked: false, ledger_mode: "linked", accounting_group_id: GROUP_ID, applicant_id: ACTOR_ID, requested_amount: 12000 };
   linkCount = 1;
   statusResult = null;
   writeError = null;
@@ -116,10 +118,27 @@ describe("manager item edits under the PR6 locks", () => {
     for (const updates of [{ accounting_group_id: OTHER_GROUP_ID }, { requested_amount: 13000 }, { applicant_id: GROUP_ID }]) {
       db.calls.length = 0;
       expect(await updateSubsidyItem(ITEM_ID, { name: "same", ...updates })).toEqual({
-        error: "購入が紐付いている申請の会計グループ・申請額・申請者・年度は変更できません",
+        error: LINKED_CONTENT_LOCKED_MESSAGE,
       });
       expect(writesTo(db.calls, "subsidy_items")).toHaveLength(0);
     }
+  });
+
+  it.each(["pending", "accounting_received", "application_in_progress"])("lets 会計 change the 申請額 of a linked item with purchases while it is %s, but not its group or applicant (#215)", async (status) => {
+    item = { ...item, status };
+    expect(await updateSubsidyItem(ITEM_ID, { name: "same", requested_amount: 13000 })).toMatchObject({ success: true });
+    expect(writesTo(db.calls, "subsidy_items")[0].payload).toEqual({ name: "same", requested_amount: 13000 });
+    for (const updates of [{ accounting_group_id: OTHER_GROUP_ID }, { applicant_id: GROUP_ID }]) {
+      db.calls.length = 0;
+      expect(await updateSubsidyItem(ITEM_ID, { ...updates, requested_amount: 13000 })).toEqual({ error: LINKED_CONTENT_LOCKED_MESSAGE });
+      expect(writesTo(db.calls, "subsidy_items")).toHaveLength(0);
+    }
+  });
+
+  it.each(["approved", "receipt_received", "receipt_submitted", "paid"])("keeps the 申請額 locked once the item is %s", async (status) => {
+    item = { ...item, status };
+    expect(await updateSubsidyItem(ITEM_ID, { requested_amount: 13000 })).toEqual({ error: LINKED_CONTENT_LOCKED_MESSAGE });
+    expect(writesTo(db.calls, "subsidy_items")).toHaveLength(0);
   });
 
   it("lets unchanged values, link-less linked items and legacy items through", async () => {
@@ -135,7 +154,7 @@ describe("manager item edits under the PR6 locks", () => {
     writeError = { code: "42501", message: "subsidy_item_linked_content_locked" };
     item = { ...item, ledger_mode: "legacy_virtual" };
     expect(await updateSubsidyItem(ITEM_ID, { name: "x" })).toEqual({
-      error: "購入が紐付いている申請の会計グループ・申請額・申請者・年度は変更できません",
+      error: LINKED_CONTENT_LOCKED_MESSAGE,
     });
     writeError = { code: "42501", message: "subsidy_item_filing_locked" };
     expect(await deleteSubsidyItem(ITEM_ID)).toEqual({ error: "支援課へ提出済みの申請内容は変更・削除できません（備考を除く）" });

@@ -107,6 +107,7 @@ let tx: TxRow;
 // Rows the UPDATE / DELETE on transactions reports back (RLS can filter to []).
 let writtenRows: Array<{ id: string }>;
 let transactionUpdateError: string | null;
+let transactionUpdateErrorCode: string | undefined;
 
 function resolveQuery(call: QueryCall): QueryResult {
   switch (call.table) {
@@ -114,7 +115,7 @@ function resolveQuery(call: QueryCall): QueryResult {
       if (call.op === "select") return { data: tx };
       if (call.op === "update" || call.op === "delete") {
         if (call.op === "update" && transactionUpdateError) {
-          return { error: { message: transactionUpdateError } };
+          return { error: { message: transactionUpdateError, code: transactionUpdateErrorCode } };
         }
         return { data: writtenRows };
       }
@@ -255,6 +256,7 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   actor = "admin";
   transactionUpdateError = null;
+  transactionUpdateErrorCode = undefined;
   tx = {
     accounting_group_id: G1,
     created_by: OTHER_USER_ID,
@@ -385,6 +387,20 @@ describe("updateTransactionStatus", () => {
       approval_status: "approved",
       financial_account_id: FINANCIAL_ACCOUNT_ID,
     });
+  });
+
+  it("tells the approver to use the purchase screen when the DB guard refuses a write to a just-linked expense (#215)", async () => {
+    transactionUpdateError = "subsidy_purchase_rpc_required";
+    transactionUpdateErrorCode = "42501";
+    expect(await updateTransactionStatus(TX_ID, "approved")).toEqual({
+      error: "画面を再読み込みして購入操作から実行してください",
+    });
+  });
+
+  it("keeps the generic message for any other update failure", async () => {
+    transactionUpdateError = "something else";
+    transactionUpdateErrorCode = "42501";
+    expect(await updateTransactionStatus(TX_ID, "approved")).toEqual({ error: "ステータス更新に失敗しました" });
   });
 
   it("requires replacing an inactive wallet before approval", async () => {

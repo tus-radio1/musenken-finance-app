@@ -73,11 +73,13 @@ export default async function ApplicationsPage({
   const subsidyPurchaseEnabled = await isSubsidyPurchaseEnabled();
   // The checklist is supplementary: if its read fails, the page still renders and
   // the form's own refetch on open reports the problem.
+  let applicantSubsidyItemsLoadError = false;
   const [eligiblePurchaseItems, applicantSubsidyItems] = subsidyPurchaseEnabled && !access.isTier7
     ? await Promise.all([
         readEligiblePurchaseItems(auth),
         readApplicantExpenseSubsidyItems(auth).catch((error: unknown) => {
           reportError(error, "expense subsidy checklist");
+          applicantSubsidyItemsLoadError = true;
           return [];
         }),
       ])
@@ -106,6 +108,8 @@ export default async function ApplicationsPage({
     approved_at: tx.approved_at,
     approved_by: tx.approved_by,
     subsidy_link: links.get(tx.id),
+    subsidy_item_id: tx.subsidy_item_id,
+    isCurrentFiscalYear: tx.fiscal_years?.is_current === true,
     transaction_kind: tx.transaction_kind,
     isReadOnly:
       tx.accounting_groups?.type === "club" && !canCreateClubTransaction(access),
@@ -158,6 +162,9 @@ export default async function ApplicationsPage({
               financialAccounts={canSelectWallet ? walletAccounts : undefined}
               defaultFinancialAccountId={defaultCashWalletId}
               financialAccountLoadError={canSelectWallet && !!walletResult.error}
+              subsidyPurchaseEnabled={subsidyPurchaseEnabled}
+              applicantSubsidyItems={applicantSubsidyItems}
+              applicantSubsidyItemsLoadError={applicantSubsidyItemsLoadError}
             />
           </CardContent>
         </Card>

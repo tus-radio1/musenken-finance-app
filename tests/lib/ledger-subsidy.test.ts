@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  excludedPurchaseBadgeLabel,
   summarizeConfirmedPurchaseAllocations,
   summarizeTransactionSubsidyLinks,
   type ConfirmedPurchaseAllocationRecord,
@@ -91,5 +92,27 @@ describe("summarizeConfirmedPurchaseAllocations", () => {
     expect(summarizeConfirmedPurchaseAllocations(records, ["item-a", "item-b", "item-c"])).toEqual(
       new Map([["item-a", "5000"], ["item-b", "7000"], ["item-c", "0"]]),
     );
+  });
+});
+
+describe("excludedPurchaseBadgeLabel (issue #215)", () => {
+  it.each([
+    [["unexecuted"], "支援金対象外（未執行）"],
+    [["rejected", "rejected"], "支援金対象外（却下）"],
+    [["application_rejected"], "支援金対象外（申請拒否）"],
+    [["rejected", "application_rejected"], "支援金対象外"],
+    [["unexecuted", "rejected"], "支援金対象外"],
+  ])("labels %j as %s", (statuses, label) => {
+    expect(excludedPurchaseBadgeLabel(statuses.map((status) => ({ status })))).toBe(label);
+  });
+
+  it.each([
+    [[]],
+    [["rejected", "approved"]],
+    [["pending"]],
+    [["rejected", null]],
+    [["paid"]],
+  ])("is null for %j", (statuses) => {
+    expect(excludedPurchaseBadgeLabel(statuses.map((status) => ({ status })))).toBeNull();
   });
 });

@@ -101,7 +101,11 @@ FROM (VALUES
   (10, 'approved', 'linked', 0, NULL),
   (11, 'approved', 'linked', 0, NULL),
   (12, 'pending', 'linked', 0, NULL),
-  (13, 'application_in_progress', 'legacy_virtual', 0, NULL)
+  (13, 'application_in_progress', 'legacy_virtual', 0, NULL),
+  -- #215 (Q3): 受付済 / 申請中 items with purchase links may return to 受付中.
+  (14, 'accounting_received', 'linked', 0, NULL),
+  (15, 'application_in_progress', 'linked', 0, NULL),
+  (16, 'accounting_received', 'linked', 0, NULL)
 ) AS v(n, status, mode, actual, receipt);
 
 -- Purchases (expenses in G) and one grant. Created by applicant A, decided by 会計.
@@ -130,7 +134,13 @@ FROM (VALUES
   ('92', -2000, 'expense', 'pending', 'c6000000-0000-4000-8000-000000000001/t92.jpg', false),
   ('93', -3000, 'expense', 'approved', 'c6000000-0000-4000-8000-000000000001/t93.jpg', false),
   ('94', 5000, 'income', 'pending', NULL, false),
-  ('95', -4000, 'expense', 'approved', 'c6000000-0000-4000-8000-000000000001/t95.jpg', false)
+  ('95', -4000, 'expense', 'approved', 'c6000000-0000-4000-8000-000000000001/t95.jpg', false),
+  ('96', -2000, 'expense', 'pending', 'c6000000-0000-4000-8000-000000000001/t96.jpg', false),
+  ('97', -2000, 'expense', 'pending', 'c6000000-0000-4000-8000-000000000001/t97.jpg', false),
+  -- 98: a rejected grant (historical grant link, no live pending grant), so the
+  -- O6 historical-grant branch is reached instead of the pending-grant rule.
+  ('98', 5000, 'income', 'rejected', NULL, false),
+  ('90', -3000, 'expense', 'pending', 'c6000000-0000-4000-8000-000000000001/t90.jpg', false)
 ) AS v(n, amount, kind, status, receipt, deleted);
 
 INSERT INTO public.subsidy_item_links (subsidy_item_id, transaction_id, role, allocated_amount, created_by)
@@ -146,7 +156,10 @@ FROM (VALUES
   ('08', '81', 'purchase', 12000),
   ('09', '91', 'purchase', 10000), ('09', '92', 'purchase', 2000),
   ('10', '93', 'purchase', 3000),
-  ('11', '95', 'purchase', 4000), ('11', '94', 'grant', 5000)
+  ('11', '95', 'purchase', 4000), ('11', '94', 'grant', 5000),
+  ('14', '96', 'purchase', 2000),
+  ('15', '97', 'purchase', 2000),
+  ('16', '90', 'purchase', 3000), ('16', '98', 'grant', 5000)
 ) AS v(item, tx, role, amount);
 
 SET CONSTRAINTS ALL IMMEDIATE;
@@ -336,7 +349,9 @@ SELECT p.*,
     WHEN p.f = 'D' THEN 'consult/subsidy_transition_consult_required'
     WHEN p.locked AND p.t IN ('P', 'A', 'I', 'R', 'X') THEN 'consult/subsidy_transition_consult_required'
     WHEN p.f IN ('P', 'A', 'I', 'R', 'X') AND p.t IN ('C', 'S') THEN 'consult/subsidy_transition_consult_required'
-    WHEN p.t = 'P' AND p.link_count > 0 THEN 'consult/subsidy_transition_consult_required'
+    -- O6 (#215 Q3): a move back to 受付中 is consult once purchases are linked,
+    -- except from 受付済 / 申請中, where purchase links alone are tolerated.
+    WHEN p.t = 'P' AND p.link_count > 0 AND p.f NOT IN ('A', 'I') THEN 'consult/subsidy_transition_consult_required'
     WHEN p.cell IN ('N', 'A') THEN 'allow/'
     WHEN p.cell = 'W' THEN 'warn/'
     WHEN p.cell = 'K' THEN 'consult/subsidy_transition_consult_required'
@@ -422,6 +437,20 @@ SELECT is(pg_temp.verdict(pg_temp.cls('approved', 'pending', p_links => 1)),
   'consult/false/subsidy_transition_consult_required', 'O6: an item with purchase links cannot reopen to 受付中');
 SELECT is(pg_temp.verdict(pg_temp.cls('approved', 'pending', p_links => 0)),
   'warn/true/', 'O6: without purchase links V to P stays warn');
+SELECT is(pg_temp.verdict(pg_temp.cls('accounting_received', 'pending', p_links => 1)),
+  'warn/true/', 'O6 (#215): A to P with purchase links is warn and executable with a reason');
+SELECT is(pg_temp.verdict(pg_temp.cls('application_in_progress', 'pending', p_links => 1)),
+  'warn/true/', 'O6 (#215): I to P with purchase links is warn and executable with a reason');
+SELECT is(pg_temp.verdict(pg_temp.cls('accounting_received', 'pending', p_links => 1, p_reason => NULL)),
+  'warn/false/subsidy_reason_required', 'O6 (#215): A to P with purchase links needs a reason');
+SELECT is(pg_temp.verdict(pg_temp.cls('application_in_progress', 'pending', p_links => 1, p_reason => NULL)),
+  'warn/false/subsidy_reason_required', 'O6 (#215): I to P with purchase links needs a reason');
+SELECT is(
+  (SELECT string_agg(f.status::text || ': ' || pg_temp.verdict(pg_temp.cls(f.status, 'pending', p_links => 1)), '; ' ORDER BY f.status::text)
+   FROM unnest(ARRAY['approved', 'receipt_received', 'unexecuted', 'rejected', 'application_rejected']::public.subsidy_status[]) AS f(status)
+   WHERE pg_temp.verdict(pg_temp.cls(f.status, 'pending', p_links => 1))
+     IS DISTINCT FROM 'consult/false/subsidy_transition_consult_required'),
+  NULL, 'O6 (#215): every source at or after 審査通過, and terminal sources, stay consult with purchase links');
 SELECT is(pg_temp.verdict(pg_temp.cls('approved', 'receipt_received', p_confirmed => 0, p_total => 0)),
   'allow/false/subsidy_purchase_confirmation_incomplete,subsidy_purchase_partial_confirmation_required',
   'V to C without evidence keeps allow-class and reports blockers');
@@ -616,7 +645,51 @@ SELECT throws_ok(
   $$SELECT public.set_subsidy_status('c6500000-0000-4000-8000-000000000012', 'pending', 1,
       'accounting_received', NULL, NULL, false)$$,
   '55000', 'subsidy_status_conflict', 'stale expected status/version on a linked item conflicts');
+
+-- #215 Q3: 受付済 / 申請中 -> 受付中 with a pending linked purchase.
+CREATE TEMP TABLE pr6_o6_before ON COMMIT DROP AS
+SELECT (SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(l) ORDER BY l.id) FROM public.subsidy_item_links AS l
+        WHERE l.subsidy_item_id IN ('c6500000-0000-4000-8000-000000000014', 'c6500000-0000-4000-8000-000000000015')) AS links,
+       (SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(t) ORDER BY t.id) FROM public.transactions AS t
+        WHERE t.id IN ('c6600000-0000-4000-8000-000000000096', 'c6600000-0000-4000-8000-000000000097')) AS txs;
+SELECT is(pg_temp.verdict(pg_temp.st('c6500000-0000-4000-8000-000000000014', 'pending', NULL, true)),
+  'warn/false/subsidy_reason_required', 'A to P with a purchase link: preview needs a reason');
+SELECT is((pg_temp.st('c6500000-0000-4000-8000-000000000014', 'pending', '申請内容の修正', true) -> 'warnings'),
+  '["linked_purchases_preserved","reopen_item"]'::jsonb, 'A to P with a purchase link: preview warns, links are preserved');
+SELECT throws_ok(
+  $$SELECT public.set_subsidy_status('c6500000-0000-4000-8000-000000000014', 'accounting_received',
+      pg_temp.itemv('c6500000-0000-4000-8000-000000000014'), 'pending', NULL, NULL, false)$$,
+  '22023', 'subsidy_reason_required', 'A to P with a purchase link is refused without a reason');
+SELECT is((pg_temp.st('c6500000-0000-4000-8000-000000000014', 'pending', '申請内容の修正', false) ->> 'applied'),
+  'true', 'A to P with a purchase link executes with a reason');
+SELECT is((pg_temp.st('c6500000-0000-4000-8000-000000000015', 'pending', '申請内容の修正', false) ->> 'applied'),
+  'true', 'I to P with a purchase link executes with a reason');
+SELECT is(
+  (SELECT string_agg(si.status::text, ',' ORDER BY si.id) FROM public.subsidy_items AS si
+   WHERE si.id IN ('c6500000-0000-4000-8000-000000000014', 'c6500000-0000-4000-8000-000000000015')),
+  'pending,pending', 'both items are 受付中 again');
+SELECT is(
+  (SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(l) ORDER BY l.id) FROM public.subsidy_item_links AS l
+   WHERE l.subsidy_item_id IN ('c6500000-0000-4000-8000-000000000014', 'c6500000-0000-4000-8000-000000000015')),
+  (SELECT links FROM pr6_o6_before), 'the send-back leaves the purchase links byte-identical');
+SELECT is(
+  (SELECT pg_catalog.jsonb_agg(pg_catalog.to_jsonb(t) ORDER BY t.id) FROM public.transactions AS t
+   WHERE t.id IN ('c6600000-0000-4000-8000-000000000096', 'c6600000-0000-4000-8000-000000000097')),
+  (SELECT txs FROM pr6_o6_before), 'the send-back leaves the linked purchases byte-identical');
+-- Grant history keeps the consult (N2 rule): purchase link plus a rejected
+-- (historical) grant link. No grant is pending, so only O6 can be the cause.
+SELECT is((pg_temp.st('c6500000-0000-4000-8000-000000000016', 'pending', '戻す', true) ->> 'class'),
+  'consult', 'A to P with grant history stays consult');
+SELECT is((pg_temp.st('c6500000-0000-4000-8000-000000000016', 'pending', '戻す', true) ->> 'can_execute'),
+  'false', 'A to P with grant history is not executable');
+SELECT is((pg_temp.st('c6500000-0000-4000-8000-000000000016', 'pending', '戻す', true) -> 'blockers'),
+  '[{"code":"subsidy_transition_consult_required","field":null}]'::jsonb,
+  'A to P with grant history is blocked by the O6 consult, not by a pending grant');
 RESET ROLE;
+SELECT is((private.subsidy_grant_aggregates('c6500000-0000-4000-8000-000000000016') ->> 'pending_grant_count'),
+  '0', 'the grant history of item 16 holds no pending grant');
+SELECT is((private.subsidy_grant_aggregates('c6500000-0000-4000-8000-000000000016') ->> 'historical_grant_link_count'),
+  '1', 'item 16 carries one historical grant link');
 
 -- Permissions and the fiscal-year rule apply to linked items as in PR2.
 UPDATE public.subsidy_items SET fiscal_year_id = 2093 WHERE id = 'c6500000-0000-4000-8000-000000000008';

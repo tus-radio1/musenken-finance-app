@@ -49,7 +49,10 @@ type ManageEditDialogProps = {
   evidenceUploadError?: string | null;
   isAdmin: boolean;
   /** Linked item with links of any role: group, applicant and amount stay fixed (PR6c guard). */
+  /** Group and applicant are fixed because purchases are linked. */
   linkedContentLocked?: boolean;
+  /** 申請額 is fixed too (purchases linked and the 審査 already passed). Defaults to the group lock. */
+  requestedAmountLocked?: boolean;
   isLinked?: boolean;
   /** 申請者の候補 (会計が先頭) */
   memberOptions: MemberOption[];
@@ -72,6 +75,7 @@ export function ManageEditDialog({
   evidenceUploadError,
   isAdmin,
   linkedContentLocked = false,
+  requestedAmountLocked = linkedContentLocked,
   isLinked = false,
   memberOptions,
   accountingGroups,
@@ -207,7 +211,9 @@ export function ManageEditDialog({
 
             {linkedContentLocked && (
               <p className="rounded-md border border-warning/50 bg-warning px-3 py-2 text-sm text-warning-foreground md:col-span-2">
-                購入が紐付いているため、申請者・会計グループ・申請額は変更できません。
+                {requestedAmountLocked
+                  ? "購入が紐付いているため、申請者・会計グループ・申請額は変更できません。"
+                  : "購入が紐付いているため、申請者・会計グループは変更できません。申請額は審査通過前のみ変更できます。"}
               </p>
             )}
 
@@ -299,7 +305,7 @@ export function ManageEditDialog({
                 <Input
                   id="manage-edit-requested-amount"
                   type="number"
-                  disabled={linkedContentLocked}
+                  disabled={requestedAmountLocked}
                   value={editForm.requested_amount}
                   onChange={(e) =>
                     onEditFormChange({

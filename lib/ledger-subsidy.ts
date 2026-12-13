@@ -8,7 +8,7 @@
  */
 
 import { getSortableDateValue } from "@/lib/date";
-import { getStatusDisplay } from "@/lib/status-display";
+import { SUBSIDY_STATUS_DISPLAY, getStatusDisplay } from "@/lib/status-display";
 import type {
   SubsidyItemData,
   TransactionRow,
@@ -31,6 +31,40 @@ export const UNEXECUTED_ROW_DESCRIPTION_PREFIX = "[未執行]";
 export const UNEXECUTED_ROW_REMARKS =
   "支援金の対象外（未執行）。購入額を班の支出として計上";
 export const UNEXECUTED_SUBSIDY_BADGE_LABEL = "支援金対象外（未執行）";
+
+/**
+ * Item statuses after which no subsidy will be paid. A purchase linked only to
+ * such items stays an ordinary club-fee expense and is badged as excluded
+ * (issue #215); the links themselves are kept as history.
+ */
+export const SUBSIDY_EXCLUDED_ITEM_STATUSES = [
+  UNEXECUTED_SUBSIDY_STATUS,
+  "rejected",
+  "application_rejected",
+] as const;
+
+type ExcludedItemStatus = (typeof SUBSIDY_EXCLUDED_ITEM_STATUSES)[number];
+
+function isExcludedItemStatus(status: string | null | undefined): status is ExcludedItemStatus {
+  return (SUBSIDY_EXCLUDED_ITEM_STATUSES as readonly (string | null | undefined)[]).includes(status);
+}
+
+/**
+ * Badge label of a purchase whose linked items are all excluded: the shared
+ * status in parentheses, or the plain label when the statuses differ. Status
+ * labels come from the registry so the wording cannot drift.
+ */
+export function excludedPurchaseBadgeLabel(
+  items: readonly { status?: string | null }[],
+): string | null {
+  if (items.length === 0 || !items.every((item) => isExcludedItemStatus(item.status))) return null;
+  const statuses = new Set(items.map((item) => item.status as ExcludedItemStatus));
+  if (statuses.size !== 1) return "支援金対象外";
+  const [status] = [...statuses];
+  return status === UNEXECUTED_SUBSIDY_STATUS
+    ? UNEXECUTED_SUBSIDY_BADGE_LABEL
+    : `支援金対象外（${SUBSIDY_STATUS_DISPLAY[status].label}）`;
+}
 
 type LegacyLedgerStatus = (typeof LEGACY_LEDGER_SUBSIDY_STATUSES)[number];
 
