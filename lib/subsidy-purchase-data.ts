@@ -1,17 +1,23 @@
 import "server-only";
 import type { AuthContext } from "@/lib/auth/types";
 import type { EligiblePurchaseItem } from "@/lib/subsidy-purchase";
+import type { ExpenseSubsidyItem } from "@/lib/expense-subsidy-items";
+import { SUBSIDY_ACTIVE_STATUSES } from "@/lib/status-display";
 import { summarizeTransactionSubsidyLinks } from "@/lib/ledger-subsidy";
 
 async function readEligibleItems(auth: AuthContext, managerContext: boolean): Promise<EligiblePurchaseItem[]> {
   let query = auth.supabase.from("subsidy_items")
-    .select("id, name, status, version, accounting_group_id, requested_amount, approved_amount")
+    .select("id, name, status, version, accounting_group_id, requested_amount, approved_amount, fiscal_years!inner(is_current)")
     .eq("ledger_mode", "linked").eq("status", "approved")
     .eq("filing_locked", false).is("deleted_at", null);
-  if (!managerContext) query = query.eq("applicant_id", auth.profileId);
+  // The RPC rejects past-year items for non-admins; 会計/admin keep the full list.
+  if (!managerContext) query = query.eq("applicant_id", auth.profileId).eq("fiscal_years.is_current", true);
   const { data, error } = await query;
   if (error) throw new Error("支援金品目の取得に失敗しました");
-  return (data ?? []).filter((i): i is typeof i & { accounting_group_id: string } => i.accounting_group_id !== null);
+  return (data ?? []).flatMap((i) => i.accounting_group_id === null ? [] : [{
+    id: i.id, name: i.name, status: i.status, version: i.version,
+    accounting_group_id: i.accounting_group_id, requested_amount: i.requested_amount, approved_amount: i.approved_amount,
+  }]);
 }
 
 /** Applicant entry point: only the actor's own approved linked items. */
@@ -22,6 +28,24 @@ export async function readEligiblePurchaseItems(auth: AuthContext): Promise<Elig
 /** Manager entry point: RLS-readable approved linked items across applicants. */
 export async function readEligibleManagerPurchaseItems(auth: AuthContext): Promise<EligiblePurchaseItem[]> {
   return readEligibleItems(auth, true);
+}
+
+/**
+ * Checklist source for the 経費申請 form: the actor's own, non-deleted,
+ * current-year items that are still in progress, linkable or not.
+ */
+export async function readApplicantExpenseSubsidyItems(auth: AuthContext): Promise<ExpenseSubsidyItem[]> {
+  const { data, error } = await auth.supabase.from("subsidy_items")
+    .select("id, name, status, version, accounting_group_id, requested_amount, approved_amount, ledger_mode, filing_locked, fiscal_years!inner(is_current)")
+    .eq("applicant_id", auth.profileId).is("deleted_at", null)
+    .in("status", [...SUBSIDY_ACTIVE_STATUSES]).eq("fiscal_years.is_current", true)
+    .order("created_at").order("id");
+  if (error) throw new Error("支援金品目の取得に失敗しました");
+  return (data ?? []).flatMap((i) => i.accounting_group_id === null ? [] : [{
+    id: i.id, name: i.name, status: i.status, version: i.version,
+    accounting_group_id: i.accounting_group_id, requested_amount: i.requested_amount, approved_amount: i.approved_amount,
+    ledger_mode: i.ledger_mode, filing_locked: i.filing_locked,
+  }]);
 }
 
 /** Page all links for these readable transactions; hidden item embeds remain null. */

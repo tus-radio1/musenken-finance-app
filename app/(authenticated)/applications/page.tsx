@@ -1,5 +1,5 @@
 import { isSubsidyPurchaseEnabled } from "@/lib/system-config";
-import { readEligiblePurchaseItems, readPurchaseLinks } from "@/lib/subsidy-purchase-data";
+import { readApplicantExpenseSubsidyItems, readEligiblePurchaseItems, readPurchaseLinks } from "@/lib/subsidy-purchase-data";
 import { getCurrentUser, getCurrentRoles } from "@/lib/auth/context";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -70,7 +70,9 @@ export default async function ApplicationsPage({
     redirect(buildPageHref(APPLICATIONS_PATH, currentParams, 0));
   }
   const subsidyPurchaseEnabled = await isSubsidyPurchaseEnabled();
-  const eligiblePurchaseItems = subsidyPurchaseEnabled ? await readEligiblePurchaseItems(auth) : [];
+  const [eligiblePurchaseItems, applicantSubsidyItems] = subsidyPurchaseEnabled
+    ? await Promise.all([readEligiblePurchaseItems(auth), readApplicantExpenseSubsidyItems(auth)])
+    : [[], []];
   const links = await readPurchaseLinks(auth, (transactions ?? []).map((t) => t.id));
   const walletAccounts = walletResult.data ?? [];
   const canSelectWallet = canSelectTransactionWallet(access);
@@ -123,6 +125,7 @@ export default async function ApplicationsPage({
           categories={writableGroups}
           subsidyPurchaseEnabled={subsidyPurchaseEnabled}
           eligiblePurchaseItems={eligiblePurchaseItems}
+          applicantSubsidyItems={applicantSubsidyItems}
           financialAccounts={canSelectWallet ? walletAccounts : undefined}
           defaultFinancialAccountId={defaultCashWalletId}
           canSelectFinancialAccount={canSelectWallet}
@@ -186,6 +189,7 @@ export default async function ApplicationsPage({
           categories={writableGroups}
           subsidyPurchaseEnabled={subsidyPurchaseEnabled}
           eligiblePurchaseItems={eligiblePurchaseItems}
+          applicantSubsidyItems={applicantSubsidyItems}
           financialAccounts={canSelectWallet ? walletAccounts : undefined}
           defaultFinancialAccountId={defaultCashWalletId}
           canSelectFinancialAccount={canSelectWallet}

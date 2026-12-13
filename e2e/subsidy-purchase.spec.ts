@@ -17,13 +17,14 @@ async function actor(role: UserRole) {
     cookies: { getAll: () => state.cookies, setAll: () => {} },
   });
 }
-async function seedItem(name: string, requestedAmount = 15000): Promise<string> {
+type SeedOverrides = Partial<Database["public"]["Tables"]["subsidy_items"]["Insert"]>;
+async function seedItem(name: string, requestedAmount = 15000, overrides: SeedOverrides = {}): Promise<string> {
   const metadata = await setupMetadata();
   const id = randomUUID();
   const { error } = await localAdmin().from("subsidy_items").insert({
     id, category: "activity", term: 1, expense_type: "equipment", name, requested_amount: requestedAmount, approved_amount: 10000,
     applicant_id: metadata.userIds.memberA, accounting_group_id: groups.team.id, fiscal_year_id: metadata.fiscalYear,
-    status: "approved", ledger_mode: "linked", filing_locked: false, justification: "PR5 local E2E",
+    status: "approved", ledger_mode: "linked", filing_locked: false, justification: "PR5 local E2E", ...overrides,
   });
   if (error) throw error;
   return id;
@@ -101,6 +102,58 @@ test.describe("subsidy purchase application path", () => {
     const { data: links } = await (await actor("memberA")).from("subsidy_item_links").select("allocated_amount").eq("transaction_id", data!.id);
     expect(links?.map((i) => i.allocated_amount)).toEqual([12000]);
     await context.close();
+  });
+
+  test("applicant ticks own items in the 経費申請 checklist and files a mixed receipt", async ({ browser }) => {
+    const first = uniqueDescription("checklist first");
+    const second = uniqueDescription("checklist second");
+    const inProgress = uniqueDescription("checklist in progress");
+    const otherGroup = uniqueDescription("checklist other group");
+    const description = uniqueDescription("checklist receipt");
+    const firstId = await seedItem(first);
+    const secondId = await seedItem(second);
+    await seedItem(inProgress, 15000, { status: "application_in_progress" });
+    await seedItem(otherGroup, 15000, { accounting_group_id: groups.open.id });
+    const context = await browser.newContext({ storageState: authPath("memberA") });
+    const page = await context.newPage();
+    try {
+      await page.goto("/applications");
+      await page.getByRole("button", { name: "＋ 新規申請", exact: true }).filter({ visible: true }).click();
+      const dialog = page.getByRole("dialog", { name: "新規取引の登録" });
+      const panel = dialog.getByRole("group", { name: "あなたの支援金申請（この領収書に含まれる品目を選択）" });
+      const entry = (name: string) => panel.getByRole("listitem").filter({ hasText: name });
+      const groupSelect = dialog.getByRole("combobox", { name: "会計グループ", exact: true });
+
+      // Listed before any group is chosen; the 申請中 item is greyed out with the reason.
+      await expect(groupSelect).toContainText("グループを選択してください");
+      await expect(entry(first).getByRole("checkbox")).toBeEnabled();
+      await expect(entry(inProgress).getByRole("checkbox")).toBeDisabled();
+      await expect(entry(inProgress)).toContainText("審査通過後に紐付けできます");
+
+      // Ticking an item picks its group; items of the other group become unavailable.
+      await entry(first).getByRole("checkbox").check();
+      await expect(groupSelect).toContainText(groups.team.name);
+      await expect(entry(otherGroup).getByRole("checkbox")).toBeDisabled();
+      await expect(entry(otherGroup)).toContainText("会計グループが違うため別の経費申請に分けてください");
+      await entry(second).getByRole("checkbox").check();
+
+      // The actual price is never prefilled.
+      await expect(panel.getByLabel(`内訳金額（${first}）`)).toHaveValue("");
+      await expect(panel.getByLabel(`内訳金額（${second}）`)).toHaveValue("");
+      await dialog.getByLabel("金額 (円)", { exact: true }).fill("15000");
+      await dialog.getByLabel("概要", { exact: true }).fill(description);
+      await panel.getByLabel(`内訳金額（${first}）`).fill("8000");
+      await panel.getByLabel(`内訳金額（${second}）`).fill("4000");
+      await expect(panel.getByText("支援金対象外の経費:", { exact: false })).toContainText("3,000");
+      await dialog.locator('input[type="file"]').setInputFiles("e2e/fixtures/receipt.pdf");
+      await dialog.getByRole("button", { name: "登録する", exact: true }).click();
+      await expect(dialog).not.toBeVisible();
+
+      const { data: tx } = await localAdmin().from("transactions").select("id, amount, approval_status, accounting_group_id").eq("description", description).single();
+      expect(tx).toMatchObject({ amount: -15000, approval_status: "pending", accounting_group_id: groups.team.id });
+      const { data: links } = await (await actor("memberA")).from("subsidy_item_links").select("subsidy_item_id, allocated_amount, role").eq("transaction_id", tx!.id);
+      expect(links?.map((l) => [l.subsidy_item_id, l.allocated_amount, l.role]).sort()).toEqual([[firstId, 8000, "purchase"], [secondId, 4000, "purchase"]].sort());
+    } finally { await context.close(); }
   });
 
   test("manager attaches an existing expense and preserves its approval", async ({ page }) => {

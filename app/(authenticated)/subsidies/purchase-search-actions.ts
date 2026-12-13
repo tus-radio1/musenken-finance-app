@@ -30,11 +30,15 @@ export async function searchExistingSubsidyPurchases(groupId: string, search: st
 export async function fetchSubsidyPurchaseFormOptions(managerContext = false) {
   const auth = await resolveAuthWithRoles();
   if (!auth.ok) return { error: auth.error };
-  if (auth.access.isTier7) return { enabled: false, items: [] };
+  if (auth.access.isTier7) return { enabled: false, items: [], expenseItems: [] };
   if (managerContext && !canLinkExistingPurchase(auth.access)) return { error: "この購入を操作する権限がありません" };
   const enabled = await isSubsidyPurchaseEnabled();
-  if (!enabled) return { enabled, items: [] };
-  const { readEligibleManagerPurchaseItems, readEligiblePurchaseItems } = await import("@/lib/subsidy-purchase-data");
-  try { return { enabled, items: managerContext ? await readEligibleManagerPurchaseItems(auth.context) : await readEligiblePurchaseItems(auth.context) }; }
+  if (!enabled) return { enabled, items: [], expenseItems: [] };
+  const { readApplicantExpenseSubsidyItems, readEligibleManagerPurchaseItems, readEligiblePurchaseItems } = await import("@/lib/subsidy-purchase-data");
+  try {
+    if (managerContext) return { enabled, items: await readEligibleManagerPurchaseItems(auth.context), expenseItems: [] };
+    const [items, expenseItems] = await Promise.all([readEligiblePurchaseItems(auth.context), readApplicantExpenseSubsidyItems(auth.context)]);
+    return { enabled, items, expenseItems };
+  }
   catch (error) { reportError(error, "purchase form"); return { error: "支援金品目の取得に失敗しました" }; }
 }

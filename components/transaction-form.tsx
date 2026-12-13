@@ -72,6 +72,8 @@ import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
 import { fetchSubsidyPurchaseFormOptions } from "@/app/(authenticated)/subsidies/purchase-search-actions";
 import { recordSubsidyPurchase, updateLinkedPurchase } from "@/app/(authenticated)/subsidies/purchase-actions";
 import { SubsidyAllocationFields } from "@/components/transaction/subsidy-allocation-fields";
+import { SubsidyLinkChecklist } from "@/components/transaction/subsidy-link-checklist";
+import type { ExpenseSubsidyItem } from "@/lib/expense-subsidy-items";
 import { isConfirmedPurchase, purchaseExpectations, linkAllocations, purchaseErrorMessage, purchaseAllocationsSchema, type PurchaseAllocation, type EligiblePurchaseItem } from "@/lib/subsidy-purchase";
 import type { TransactionSubsidyLink } from "@/lib/ledger";
 
@@ -113,6 +115,8 @@ type FinancialAccount = {
 type PurchaseFormProps = {
   subsidyPurchaseEnabled?: boolean;
   eligiblePurchaseItems?: EligiblePurchaseItem[];
+  /** The applicant's own active subsidy items for the new-expense checklist; refetched on open. */
+  applicantSubsidyItems?: ExpenseSubsidyItem[];
   purchasePreset?: EligiblePurchaseItem;
   purchaseManagerContext?: boolean;
 };
@@ -158,7 +162,7 @@ function TransactionFormInner({
   canSelectFinancialAccount = false,
   financialAccountLoadError = false,
   canChangeApprovalStatus,
-  subsidyPurchaseEnabled = false, eligiblePurchaseItems = [], purchasePreset: purchasePresetProp, purchaseManagerContext = false,
+  subsidyPurchaseEnabled = false, eligiblePurchaseItems = [], applicantSubsidyItems = [], purchasePreset: purchasePresetProp, purchaseManagerContext = false,
 }: PurchaseFormProps & {
   categories: Category[];
   initialData?: TransactionData;
@@ -188,16 +192,17 @@ function TransactionFormInner({
   const [uploadedReceipt, setUploadedReceipt] = useState<string | null>(null);
   const [allocations, setAllocations] = useState<PurchaseAllocation[]>(() => linked ? linkAllocations(linked) : purchasePreset ? [{ subsidy_item_id: purchasePreset.id, allocated_amount: 0 }] : []);
   const [reason, setReason] = useState("");
-  const [options, setOptions] = useState<{ enabled: boolean; items: EligiblePurchaseItem[] }>({ enabled: subsidyPurchaseEnabled, items: eligiblePurchaseItems });
+  const [options, setOptions] = useState<{ enabled: boolean; items: EligiblePurchaseItem[]; expenseItems: ExpenseSubsidyItem[] }>({ enabled: subsidyPurchaseEnabled, items: eligiblePurchaseItems, expenseItems: applicantSubsidyItems });
   useEffect(() => {
     let active = true;
     void fetchSubsidyPurchaseFormOptions(purchaseManagerContext).then((result) => {
-      if (active && "enabled" in result && result.enabled !== undefined) setOptions({ enabled: result.enabled, items: result.items ?? [] });
+      if (active && "enabled" in result && result.enabled !== undefined) setOptions({ enabled: result.enabled, items: result.items ?? [], expenseItems: result.expenseItems ?? [] });
       else if (active && result.error) toast.error(result.error);
     }).catch(() => { if (active) toast.error("支援金品目の取得に失敗しました"); });
     return () => { active = false; };
   }, [purchaseManagerContext]);
   const availableItems = options.items;
+  const showSubsidyChecklist = !initialData && !purchasePreset && options.enabled && options.expenseItems.length > 0;
 
   const confirmed = !!initialData && isConfirmedPurchase(initialData);
   const refunded = initialData?.approval_status === "refunded";
@@ -439,7 +444,7 @@ function TransactionFormInner({
                       if (allocations.length && next !== field.value) { toast.error("先に内訳を削除してください"); return; }
                       field.onChange(next);
                     }}
-                  defaultValue={field.value}
+                  value={field.value}
                   disabled={preventCoreEdits}
                 >
                   <FormControl>
@@ -632,7 +637,11 @@ function TransactionFormInner({
             )}
           />
 
-          {(linked || (!initialData && options.enabled && watchedType === "expense" && (purchasePreset || availableItems.some((i) => i.accounting_group_id === watchedGroup)))) && <SubsidyAllocationFields
+          {showSubsidyChecklist && watchedType === "expense" && <SubsidyLinkChecklist
+            items={options.expenseItems} allocations={allocations} onChange={setAllocations}
+            selectedGroupId={watchedGroup} groups={categories} receiptAmount={Number(watchedAmount)}
+            onSelectGroup={(groupId) => form.setValue("accounting_group_id", groupId, { shouldValidate: true, shouldDirty: true })} />}
+          {(linked || (!initialData && !showSubsidyChecklist && options.enabled && watchedType === "expense" && (purchasePreset || availableItems.some((i) => i.accounting_group_id === watchedGroup)))) && <SubsidyAllocationFields
             items={[
               ...(linked?.items.map((i) => ({ id: i.id, name: i.name ?? "閲覧できない項目", requested_amount: i.requested_amount ?? 0, approved_amount: null })) ?? []),
               ...availableItems.filter((i) => i.accounting_group_id === watchedGroup && !linked?.items.some((old) => old.id === i.id)),
@@ -693,7 +702,7 @@ export function TransactionForm({
   canSelectFinancialAccount,
   financialAccountLoadError,
   canChangeApprovalStatus,
-  subsidyPurchaseEnabled, eligiblePurchaseItems, purchasePreset, purchaseManagerContext,
+  subsidyPurchaseEnabled, eligiblePurchaseItems, applicantSubsidyItems, purchasePreset, purchaseManagerContext,
 }: Props) {
   const [internalOpen, setInternalOpen] = useState(false);
   const isControlled = controlledOpen !== undefined;
@@ -738,6 +747,7 @@ export function TransactionForm({
             key={formKey}
             subsidyPurchaseEnabled={subsidyPurchaseEnabled}
             eligiblePurchaseItems={eligiblePurchaseItems}
+            applicantSubsidyItems={applicantSubsidyItems}
             purchasePreset={purchasePreset}
             purchaseManagerContext={purchaseManagerContext}
             categories={categories}
