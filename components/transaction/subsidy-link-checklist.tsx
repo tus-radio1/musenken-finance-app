@@ -3,6 +3,7 @@
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
+  EXPENSE_SUBSIDY_NOTICE_MESSAGES,
   classifyExpenseSubsidyItem,
   toggleExpenseSubsidyAllocation,
   type ExpenseSubsidyItem,
@@ -51,7 +52,7 @@ export function SubsidyLinkChecklist({ items, allocations, onChange, selectedGro
         return <li key={item.id} className={`space-y-2 border-b pb-3 ${disabled ? "text-muted-foreground" : ""}`}>
           <div className="flex items-start gap-2">
             <Checkbox id={checkboxId} className="mt-1" checked={checked} disabled={disabled}
-              aria-describedby={disabled && !result.linkable ? reasonId : undefined}
+              aria-describedby={(!result.linkable && disabled) || (result.linkable && result.notice) ? reasonId : undefined}
               onCheckedChange={(next) => toggle(item, next === true)} />
             <label htmlFor={checkboxId} className="min-w-0 flex-1 cursor-pointer">
               <span className="font-medium">{item.name}</span>
@@ -60,6 +61,7 @@ export function SubsidyLinkChecklist({ items, allocations, onChange, selectedGro
             </label>
           </div>
           {disabled && !result.linkable && <p id={reasonId} className="pl-6 text-xs">{result.message}</p>}
+          {result.linkable && result.notice && <p id={reasonId} className="pl-6 text-xs text-warning-foreground">{EXPENSE_SUBSIDY_NOTICE_MESSAGES[result.notice]}</p>}
           {row && <div className="space-y-2 pl-6">
             <label className="block text-sm">内訳金額 (円)
               <Input aria-label={`内訳金額（${item.name}）`} type="number" min="1" step="1" value={row.allocated_amount || ""}

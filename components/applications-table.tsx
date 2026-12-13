@@ -5,8 +5,10 @@ import {
   canEditLinkedPurchase,
   canDeleteLinkedPurchase,
   canDeleteTransaction,
+  canLinkOwnExpenseToSubsidy,
   canSelectTransactionWallet,
 } from "@/lib/roles/permissions";
+import type { ExpenseSubsidyItem } from "@/lib/expense-subsidy-items";
 import type { RoleAccessContext } from "@/lib/roles/types";
 
 import type { TransactionSubsidyLink } from "@/lib/ledger";
@@ -60,6 +62,9 @@ type Transaction = {
   approved_at?: string | null;
   approved_by?: string | null;
   subsidy_link?: TransactionSubsidyLink | null;
+  /** Legacy single-item FK; such an expense cannot take purchase links. */
+  subsidy_item_id?: string | null;
+  isCurrentFiscalYear?: boolean;
   isReadOnly?: boolean;
   id: string;
   date: string | null;
@@ -88,6 +93,8 @@ export function ApplicationsTable({
   financialAccounts,
   defaultFinancialAccountId,
   financialAccountLoadError = false,
+  subsidyPurchaseEnabled = false,
+  applicantSubsidyItems = [],
 }: {
   /** 条件に合う申請のうち、いま開いているページの行 */
   transactions: Transaction[];
@@ -99,6 +106,10 @@ export function ApplicationsTable({
   financialAccounts?: { id: string; name: string; type: string; is_active: boolean | null; display_order: number | null }[];
   defaultFinancialAccountId?: string;
   financialAccountLoadError?: boolean;
+  /** 「支援金品目に紐付け」 is offered only while the purchase feature is on. */
+  subsidyPurchaseEnabled?: boolean;
+  /** The actor's own active subsidy items, for the link dialog. */
+  applicantSubsidyItems?: ExpenseSubsidyItem[];
 }) {
   const { values: urlFilters, isPending, setParams, clearParams } =
     useFilterParams(applicationFilterSchema, { mode: "router" });
@@ -124,6 +135,11 @@ export function ApplicationsTable({
       })),
     [],
   );
+
+  const canLinkSubsidy = (tx: Transaction): boolean =>
+    !tx.isReadOnly && canLinkOwnExpenseToSubsidy(access, tx, actorId, { enabled: subsidyPurchaseEnabled });
+  const linkSubsidyFor = (tx: Transaction) =>
+    canLinkSubsidy(tx) ? { items: applicantSubsidyItems, groups: accountingGroups } : undefined;
 
   const toggleSort = (key: "date" | "amount") =>
     setParams(nextApplicationSortPatch(filters, key));
@@ -308,9 +324,10 @@ export function ApplicationsTable({
                             )}
                           </TableCell>
                           <TableCell>
-                            {(canEdit || canDelete || (tx.subsidy_link?.role === "purchase" && tx.approval_status === "refunded")) && (
+                            {(canEdit || canDelete || canLinkSubsidy(tx) || (tx.subsidy_link?.role === "purchase" && tx.approval_status === "refunded")) && (
                               <TransactionRowActions
                                 transaction={tx}
+                                linkSubsidy={linkSubsidyFor(tx)}
                                 categories={accountingGroups}
                                 canEdit={canEdit}
                                 canDelete={canDelete}
@@ -446,10 +463,11 @@ export function ApplicationsTable({
                         </div>
 
                         {/* Action buttons (edit/delete) */}
-                        {(canEdit || canDelete || (tx.subsidy_link?.role === "purchase" && tx.approval_status === "refunded")) && (
+                        {(canEdit || canDelete || canLinkSubsidy(tx) || (tx.subsidy_link?.role === "purchase" && tx.approval_status === "refunded")) && (
                           <div className="flex items-center gap-1 pt-1">
                             <TransactionRowActions
                               transaction={tx}
+                              linkSubsidy={linkSubsidyFor(tx)}
                               categories={accountingGroups}
                               canEdit={canEdit}
                               canDelete={canDelete}

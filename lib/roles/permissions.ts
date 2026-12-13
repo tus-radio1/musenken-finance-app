@@ -405,6 +405,34 @@ export function canDeleteLinkedPurchase(access: RoleAccessContext, tx: Transacti
 export function canLinkExistingPurchase(access: RoleAccessContext): boolean {
   return isAdminOrAccounting(access);
 }
+/** What the 「支援金品目に紐付け」 row action needs to know about an expense (issue #215). */
+export type OwnExpenseLinkRef = TransactionRef & {
+  amount: number;
+  /** Legacy single-item FK: such an expense cannot be linked (the RPC refuses it). */
+  subsidy_item_id?: string | null;
+  /** Unknown (undefined) fails closed: the RPC refuses past-year changes for non-admins. */
+  isCurrentFiscalYear?: boolean;
+};
+
+/**
+ * Whether the actor may link their own pending expense to subsidy items after
+ * filing (issue #215): the creator's still-pending, plain expense with no
+ * purchase link, current year only. A mirror of the applicant branch of
+ * `link_existing_subsidy_purchase`; SQL stays authoritative and also checks the
+ * items (own, linkable, same group), the receipt and the expected versions.
+ */
+export function canLinkOwnExpenseToSubsidy(
+  access: RoleAccessContext,
+  tx: OwnExpenseLinkRef,
+  actorId: string,
+  context: { enabled: boolean },
+): boolean {
+  if (isTier7(access) || !context.enabled || !actorId) return false;
+  if (tx.created_by !== actorId || tx.approval_status !== PENDING) return false;
+  if (tx.amount >= 0 || (tx.transaction_kind ?? "expense") !== "expense") return false;
+  if (tx.subsidy_link || tx.subsidy_item_id) return false;
+  return tx.isCurrentFiscalYear === true;
+}
 /**
  * Admin-only correction of a refunded linked purchase (PR6). Self-involvement
  * is allowed (PR6 Q2 = B); the RPC flags it in the audit and the dry-run.

@@ -2,7 +2,7 @@ import "server-only";
 import type { AuthContext } from "@/lib/auth/types";
 import type { EligiblePurchaseItem } from "@/lib/subsidy-purchase";
 import type { ExpenseSubsidyItem } from "@/lib/expense-subsidy-items";
-import { SUBSIDY_ACTIVE_STATUSES } from "@/lib/status-display";
+import { SUBSIDY_ACTIVE_STATUSES, SUBSIDY_PURCHASE_LINKABLE_STATUSES } from "@/lib/status-display";
 import { summarizeTransactionSubsidyLinks } from "@/lib/ledger-subsidy";
 
 type EligibleRow = Omit<EligiblePurchaseItem, "accounting_group_id"> & { accounting_group_id: string | null };
@@ -20,21 +20,21 @@ async function readEligibleItems(auth: AuthContext, managerContext: boolean): Pr
   const { data, error } = managerContext
     ? await auth.supabase.from("subsidy_items")
       .select("id, name, status, version, accounting_group_id, requested_amount, approved_amount")
-      .eq("ledger_mode", "linked").eq("status", "approved").eq("filing_locked", false).is("deleted_at", null)
+      .eq("ledger_mode", "linked").in("status", [...SUBSIDY_PURCHASE_LINKABLE_STATUSES]).eq("filing_locked", false).is("deleted_at", null)
     : await auth.supabase.from("subsidy_items")
       .select("id, name, status, version, accounting_group_id, requested_amount, approved_amount, fiscal_years!inner(is_current)")
-      .eq("ledger_mode", "linked").eq("status", "approved").eq("filing_locked", false).is("deleted_at", null)
+      .eq("ledger_mode", "linked").in("status", [...SUBSIDY_PURCHASE_LINKABLE_STATUSES]).eq("filing_locked", false).is("deleted_at", null)
       .eq("applicant_id", auth.profileId).eq("fiscal_years.is_current", true);
   if (error) throw new Error("支援金品目の取得に失敗しました");
   return toEligibleItems(data);
 }
 
-/** Applicant entry point: only the actor's own approved linked items. */
+/** Applicant entry point: only the actor's own linked items that can take a purchase (before or after 審査). */
 export async function readEligiblePurchaseItems(auth: AuthContext): Promise<EligiblePurchaseItem[]> {
   return readEligibleItems(auth, false);
 }
 
-/** Manager entry point: RLS-readable approved linked items across applicants. */
+/** Manager entry point: RLS-readable linked items across applicants that can take a purchase. */
 export async function readEligibleManagerPurchaseItems(auth: AuthContext): Promise<EligiblePurchaseItem[]> {
   return readEligibleItems(auth, true);
 }

@@ -177,6 +177,13 @@ export function decodeSubsidyStatusResult(value: unknown): SubsidyStatusResult |
   return parsed.success ? parsed.data : null;
 }
 
+/**
+ * `subsidy_item_linked_content_locked`: with purchase links the group, applicant
+ * and year never change; 申請額 stays editable until the 審査 passed (issue #215).
+ */
+export const LINKED_CONTENT_LOCKED_MESSAGE =
+  "購入が紐付いている申請は、会計グループ・申請者・年度を変更できません。申請額は審査通過前のみ変更できます";
+
 const STATUS_ERROR_MESSAGES = {
   subsidy_auth_required: "ログインし直してください",
   subsidy_status_permission_denied: "ステータスを変更する権限がありません",
@@ -196,7 +203,7 @@ const STATUS_ERROR_MESSAGES = {
   subsidy_purchase_confirmation_incomplete: "未承認の購入または購入内容を確認してください",
   subsidy_purchase_partial_confirmation_required: "一部購入であることを確認してください",
   subsidy_item_filing_locked: "支援課へ提出済みの申請内容は変更・削除できません（備考を除く）",
-  subsidy_item_linked_content_locked: "購入が紐付いている申請の会計グループ・申請額・申請者・年度は変更できません",
+  subsidy_item_linked_content_locked: LINKED_CONTENT_LOCKED_MESSAGE,
   subsidy_item_linked_delete_locked: `購入や入金が紐付いている申請は削除できません。実際に支出した購入は「${getStatusDisplay("subsidy", "unexecuted").label}」にしてください。誤って紐付けた購入の場合だけ、購入を削除するか、管理者に紐付けの訂正を依頼してください`,
   subsidy_filing_immutable: "提出記録は変更・削除できません",
   subsidy_status_rpc_required: "画面を再読み込みして、状況変更から操作してください",
@@ -271,6 +278,22 @@ const WARNING_MESSAGES: Record<SubsidyStatusWarning, string> = {
   linked_purchases_counted_as_group_expense: "購入は班の支出として残り、支援金の対象外になります。",
   linked_pending_purchases_remain: "未承認の購入は、通常の経費申請として承認待ちのまま残ります。",
 };
+
+/**
+ * Extra explanation for a status change of an item that purchases are linked to
+ * (issue #215), shown with the preview. The classifier and the reason rule come
+ * from the RPC; this only says what the change means for the linked purchases.
+ */
+export function linkedStatusChangeNote(from: SubsidyStatus, to: SubsidyStatus, purchaseLinkCount: number): string | null {
+  if (purchaseLinkCount <= 0) return null;
+  if (to === "pending" && (from === "accounting_received" || from === "application_in_progress")) {
+    return `紐付いた購入はそのまま残ります。${getStatusDisplay("subsidy", "pending").label}の間、申請者は申請額などを編集できます（会計グループは変更できません）`;
+  }
+  if (to === "rejected" || to === "application_rejected") {
+    return "紐付いた購入は残り、部費の負担になります";
+  }
+  return null;
+}
 
 export function mapSubsidyStatusWarning(warning: SubsidyStatusWarning): string {
   return WARNING_MESSAGES[warning];

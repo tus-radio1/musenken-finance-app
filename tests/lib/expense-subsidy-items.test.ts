@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   EXPENSE_SUBSIDY_BLOCK_MESSAGES,
+  LINK_OWN_EXPENSE_RECEIPT_REQUIRED_MESSAGE,
+  buildLinkOwnExpenseInput,
+  EXPENSE_SUBSIDY_NOTICE_MESSAGES,
   classifyExpenseSubsidyItem,
   shouldShowSubsidyChecklist,
   toggleExpenseSubsidyAllocation,
@@ -28,8 +31,21 @@ describe("classifyExpenseSubsidyItem", () => {
     });
   });
 
-  it.each(["pending", "accounting_received", "application_in_progress"] as const)("blocks %s as not yet approved", (status) => {
-    expect(classifyExpenseSubsidyItem(item({ status }), groupA)).toMatchObject({ linkable: false, reason: "not_yet_approved", message: "審査通過後に紐付けできます" });
+  it.each(["pending", "accounting_received", "application_in_progress"] as const)("links %s with the pre-approval notice (#215)", (status) => {
+    const result = classifyExpenseSubsidyItem(item({ status }), groupA);
+    expect(result).toEqual({ linkable: true, notice: "pre_approval" });
+    expect(EXPENSE_SUBSIDY_NOTICE_MESSAGES.pre_approval).toBe("審査前の品目です。支援金が出なかった場合、この購入は部費で負担します");
+  });
+
+  it("gives no notice for a linkable item that passed the review", () => {
+    expect(classifyExpenseSubsidyItem(item({ status: "approved" }), groupA)).not.toHaveProperty("notice");
+  });
+
+  it.each(["pending", "accounting_received", "application_in_progress"] as const)("still blocks a pre-approval item (%s) of another group, a locked one and a legacy one", (status) => {
+    expect(classifyExpenseSubsidyItem(item({ status }), groupB)).toMatchObject({ linkable: false, reason: "other_group" });
+    expect(classifyExpenseSubsidyItem(item({ status, filing_locked: true }), groupA)).toMatchObject({ linkable: false, reason: "locked" });
+    expect(classifyExpenseSubsidyItem(item({ status, ledger_mode: "legacy_virtual" }), groupA)).toMatchObject({ linkable: false, reason: "legacy" });
+    expect(classifyExpenseSubsidyItem(item({ status }), groupA, [groupB])).toMatchObject({ linkable: false, reason: "group_not_fileable" });
   });
 
   it("asks to consult 会計 once the receipt was received", () => {
@@ -54,7 +70,7 @@ describe("classifyExpenseSubsidyItem", () => {
   });
 
   it("reports the status reason before the group mismatch", () => {
-    expect(classifyExpenseSubsidyItem(item({ status: "pending" }), groupB)).toMatchObject({ reason: "not_yet_approved" });
+    expect(classifyExpenseSubsidyItem(item({ status: "receipt_received" }), groupB)).toMatchObject({ reason: "receipt_consult" });
     expect(classifyExpenseSubsidyItem(item({ filing_locked: true }), groupB)).toMatchObject({ reason: "locked" });
   });
 
@@ -67,7 +83,7 @@ describe("classifyExpenseSubsidyItem", () => {
     for (const message of Object.values(EXPENSE_SUBSIDY_BLOCK_MESSAGES)) expect(message.length).toBeGreaterThan(0);
   });
 
-  it("matrix: only approved + linked + unlocked + matching group is linkable", () => {
+  it("matrix: only a pre-approval or approved status + linked + unlocked + matching group is linkable", () => {
     let linkable = 0;
     for (const status of Object.keys(SUBSIDY_STATUS_DISPLAY) as (keyof typeof SUBSIDY_STATUS_DISPLAY)[]) {
       for (const ledger_mode of ["linked", "legacy_virtual"]) {
@@ -76,13 +92,16 @@ describe("classifyExpenseSubsidyItem", () => {
             const result = classifyExpenseSubsidyItem(item({ status, ledger_mode, filing_locked }), selected);
             if (!result.linkable) continue;
             linkable += 1;
-            expect([status, ledger_mode, filing_locked]).toEqual(["approved", "linked", false]);
+            expect(["pending", "accounting_received", "application_in_progress", "approved"]).toContain(status);
+            expect([ledger_mode, filing_locked]).toEqual(["linked", false]);
             expect(selected).not.toBe(groupB);
+            expect(result.notice === "pre_approval").toBe(status !== "approved");
           }
         }
       }
     }
-    expect(linkable).toBe(2);
+    // 4 linkable statuses x 2 selections (none, own group).
+    expect(linkable).toBe(8);
   });
 });
 
@@ -115,5 +134,31 @@ describe("shouldShowSubsidyChecklist", () => {
     ["「購入を記録」 preset", { hasPreset: true }],
   ])("hides for %s", (_name, patch) => {
     expect(shouldShowSubsidyChecklist({ ...shown, ...patch })).toBe(false);
+  });
+});
+
+describe("buildLinkOwnExpenseInput (row action payload)", () => {
+  const items = [
+    { id: "a", status: "accounting_received" as const, version: 3 },
+    { id: "b", status: "approved" as const, version: 7 },
+  ];
+  const tx = { id: "tx", version: 4 };
+
+  it("sends the transaction version and the item status and version the dialog was opened with", () => {
+    const allocations = [{ subsidy_item_id: "b", allocated_amount: 500 }, { subsidy_item_id: "a", allocated_amount: 300 }];
+    expect(buildLinkOwnExpenseInput(tx, items, allocations)).toEqual({
+      transaction_id: "tx", expected_tx_version: 4, allocations,
+      expected_items: [{ id: "b", status: "approved", version: 7 }, { id: "a", status: "accounting_received", version: 3 }],
+    });
+  });
+
+  it("returns null with nothing checked, an unknown item or no transaction version", () => {
+    expect(buildLinkOwnExpenseInput(tx, items, [])).toBeNull();
+    expect(buildLinkOwnExpenseInput(tx, items, [{ subsidy_item_id: "zzz", allocated_amount: 1 }])).toBeNull();
+    expect(buildLinkOwnExpenseInput({ id: "tx" }, items, [{ subsidy_item_id: "a", allocated_amount: 1 }])).toBeNull();
+  });
+
+  it("names the receipt requirement of the row action", () => {
+    expect(LINK_OWN_EXPENSE_RECEIPT_REQUIRED_MESSAGE).toBe("領収書を添付してから紐付けてください");
   });
 });

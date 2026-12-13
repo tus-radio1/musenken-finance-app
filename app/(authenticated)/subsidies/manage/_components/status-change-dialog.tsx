@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { getStatusDisplay } from "@/lib/status-display";
 import {
+  linkedStatusChangeNote,
   subsidyStatusBlockerMessage,
   subsidyStatusWarningMessage,
   type SubsidyStatusResult,
@@ -64,6 +65,7 @@ export function StatusChangeDialog({ target, onOpenChange, onDryRun, onExecute, 
   // Filing is irreversible (spec R5): execution needs an explicit confirmation.
   const filingNeedsConfirmation = preview?.effects.filing_snapshot === "created";
   const showPartialCheckbox = showsPartialCheckbox(target, partialPrompted, preview);
+  const linkNote = linkedStatusChangeNote(item.status, status, preview?.linked?.purchase_link_count ?? 0);
 
   const canConfirm = canExecuteStatusChange({
     preview,
@@ -239,6 +241,7 @@ export function StatusChangeDialog({ target, onOpenChange, onDryRun, onExecute, 
               <li>実経費額・領収書情報は保持されます。</li>
               <li>{status === "approved" && item.status !== "approved" ? "算定額は上に表示された値を登録します。" : "算定額は変更されず保持されます。"}</li>
               {preview.effects.legacy_ledger_may_change && <li>従来方式の支援金集計が再計算されます。</li>}
+              {linkNote && <li>{linkNote}</li>}
             </ul>
             {preview.warnings.length > 0 && <ul className="list-disc space-y-1 pl-5 text-warning-foreground">
               {preview.warnings.map((warning) => <li key={warning}>{subsidyStatusWarningMessage(warning, preview.linked)}</li>)}

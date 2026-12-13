@@ -34,6 +34,55 @@ describe("SubsidyRowBadge", () => {
     expect(html).toContain("支援金対象外（未執行）");
   });
 
+  it.each([
+    ["rejected", "支援金対象外（却下）"],
+    ["application_rejected", "支援金対象外（申請拒否）"],
+  ])("shows %s as an excluded purchase (issue #215)", (status, label) => {
+    const html = render({ subsidy_link: { role: "purchase", items: [{ id: "a", name: "A", status }, { id: "b", name: "B", status }] } });
+
+    expect(html).toContain(label);
+    expect(html).toContain("bg-muted");
+    expect(html).not.toContain("bg-info");
+    expect(html).not.toContain("支援金: A");
+  });
+
+  it("uses the plain excluded label when the excluded items differ in status", () => {
+    const html = render({
+      subsidy_link: { role: "purchase", items: [{ id: "a", name: "A", status: "rejected" }, { id: "b", name: "B", status: "unexecuted" }] },
+    });
+
+    expect(html).toContain(">支援金対象外<");
+  });
+
+  it("keeps the normal badge when one linked item can still pay out", () => {
+    const html = render({
+      subsidy_link: { role: "purchase", items: [{ id: "a", name: "A", status: "rejected" }, { id: "b", name: "B", status: "accounting_received" }] },
+    });
+
+    expect(html).toContain("支援金: A ほか1件");
+    expect(html).not.toContain("支援金対象外");
+  });
+
+  it("does not exclude a grant link or a rejected item without a readable status", () => {
+    expect(render({ subsidy_link: { role: "grant", items: [{ id: "a", name: "A", status: "rejected" }] } })).toContain("支援金入金: A");
+    expect(render({ subsidy_link: { role: "purchase", items: [{ id: "a", name: null, status: null }] } })).not.toContain("支援金対象外");
+  });
+
+  it("appends the status to a pre-approval item in the details list", () => {
+    const html = renderToStaticMarkup(createElement(SubsidyRowBadge, {
+      row: {
+        amount: -5000,
+        subsidy_link: { role: "purchase", items: [
+          { id: "a", name: "測定器", status: "accounting_received", allocated_amount: 3000 },
+          { id: "b", name: "ケーブル", status: "approved", allocated_amount: 1000 },
+        ] },
+      },
+    }));
+
+    expect(html).toContain("測定器（受付済）: ¥3,000");
+    expect(html).toContain("ケーブル: ¥1,000");
+  });
+
   it("names the first item and counts the others for a two-item purchase", () => {
     const html = render({
       subsidy_link: {

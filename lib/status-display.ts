@@ -146,6 +146,27 @@ export const SUBSIDY_ACTIVE_STATUSES = [
   "receipt_submitted",
 ] as const satisfies readonly SubsidyStatus[];
 
+/**
+ * Subsidy statuses before 審査 has decided: purchases may already be linked
+ * (issue #215), but the subsidy is not certain to be paid.
+ */
+export const SUBSIDY_PRE_APPROVAL_STATUSES = [
+  "pending",
+  "accounting_received",
+  "application_in_progress",
+] as const satisfies readonly SubsidyStatus[];
+
+/** Subsidy statuses a purchase can be linked to (mirrors the allocatable-items rule in SQL). */
+export const SUBSIDY_PURCHASE_LINKABLE_STATUSES = [
+  ...SUBSIDY_PRE_APPROVAL_STATUSES,
+  "approved",
+] as const satisfies readonly SubsidyStatus[];
+
+/** Whether the status is one of SUBSIDY_PRE_APPROVAL_STATUSES. */
+export function isPreApprovalSubsidyStatus(status: string): boolean {
+  return (SUBSIDY_PRE_APPROVAL_STATUSES as readonly string[]).includes(status);
+}
+
 const TERMINAL_SUBSIDY_STATUS_SET: ReadonlySet<string> = new Set(
   SUBSIDY_TERMINAL_STATUSES,
 );
