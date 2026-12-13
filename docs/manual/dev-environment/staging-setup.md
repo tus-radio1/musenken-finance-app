@@ -70,7 +70,7 @@ staging Supabase の Auth 設定で Vercel preview 用の Site URL と Redirect 
 
 ## 年度更新 cron の確認
 
-年度更新 cron は DB マイグレーションから `private.rollover_fiscal_year()` を直接実行します。staging と production の各リリースで次を確認してください。
+年度更新 cron は DB マイグレーションから `private.run_fiscal_year_rollover()` を直接実行します。この関数は `private.rollover_fiscal_year()` を呼んだあと、Vault に ping URL があれば Healthchecks.io へ結果を送ります（[運用手順](../operations/monitoring.md)）。staging と production の各リリースで次を確認してください。
 
 ```sql
 SHOW cron.timezone;
@@ -101,9 +101,9 @@ ORDER BY start_time DESC
 LIMIT 20;
 ```
 
-タイムゾーンは `GMT` または `UTC`、有効なジョブは1件だけで、スケジュールは `0 15 * * *`（毎日 00:00 JST）、コマンドは `SELECT private.rollover_fiscal_year();`、所有者は `postgres` である必要があります。現年度は最大1件です。マイグレーション前には `is_current IS TRUE` の重複がないことを確認し、重複があればフラグを明示的に調整してから適用します。期間の重複も上の期間照会で確認してください。
+タイムゾーンは `GMT` または `UTC`、有効なジョブは1件だけで、スケジュールは `0 15 * * *`（毎日 00:00 JST）、コマンドは `SELECT private.run_fiscal_year_rollover();`、所有者は `postgres` である必要があります。現年度は最大1件です。マイグレーション前には `is_current IS TRUE` の重複がないことを確認し、重複があればフラグを明示的に調整してから適用します。期間の重複も上の期間照会で確認してください。
 
-該当する期間がない場合、cron は正常終了する通知付きの no-op です。年度が未作成なら予算画面から作成すると、その場で現年度へ切り替わります。年度が存在するのに現年度が古い場合は、期間の重複や cron 履歴のエラーを調査して原因を解消後、postgres の管理セッション（JWT claim なし）で `SELECT private.rollover_fiscal_year();` を実行するか、次回の定時実行を待ちます。旧 `update-fiscal-year` Edge Function が削除済みで、ジョブが Vault や HTTP に依存せず SQL を直接呼び出すことも確認します。Vault の `project_url` と `service_role_key` は他の利用者がないことを確認してから削除できます。
+該当する期間がない場合、cron は正常終了する通知付きの no-op です。年度が未作成なら予算画面から作成すると、その場で現年度へ切り替わります。年度が存在するのに現年度が古い場合は、期間の重複や cron 履歴のエラーを調査して原因を解消後、postgres の管理セッション（JWT claim なし）で `SELECT private.rollover_fiscal_year();` を実行するか、次回の定時実行を待ちます。旧 `update-fiscal-year` Edge Function が削除済みで、ジョブが Edge Function を呼ばず SQL を直接呼び出すことも確認します（Vault は ping URL を読むためだけに使い、URL が無い staging では何も送りません）。Vault の `project_url` と `service_role_key` は他の利用者がないことを確認してから削除できます。
 
 ## Free plan の注意
 
