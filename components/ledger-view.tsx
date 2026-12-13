@@ -91,6 +91,11 @@ type Props = {
   walletSelectionError?: boolean;
 };
 
+type LoadedScope = { groupId: string | undefined; fyYear: number | undefined };
+
+/** 読み込み中に出す空の行。参照を固定して useMemo を無駄に走らせない。 */
+const NO_ROWS: LedgerTransaction[] = [];
+
 // ---------------------------------------------------------------------------
 // コンポーネント本体
 // ---------------------------------------------------------------------------
@@ -128,20 +133,34 @@ export default function LedgerView({
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
-  const [rows, setRows] = useState<LedgerTransaction[]>(
+  const [loadedRows, setRows] = useState<LedgerTransaction[]>(
     () => initialData?.data ?? [],
   );
-  const [budgetAmount, setBudgetAmount] = useState<number>(
+  const [loadedBudgetAmount, setBudgetAmount] = useState<number>(
     () => initialData?.budgetAmount ?? 0,
   );
-  const [carryoverAmount, setCarryoverAmount] = useState<number>(
+  const [loadedCarryoverAmount, setCarryoverAmount] = useState<number>(
     () => initialData?.carryoverAmount ?? 0,
   );
   // Club-wide wallet balances from the get_wallet_balances RPC (Issue #67).
   // null = the read failed; undefined = not loaded for this group.
-  const [walletBalances, setWalletBalances] = useState<
+  const [loadedWalletBalances, setWalletBalances] = useState<
     WalletBalance[] | null | undefined
   >(() => initialData?.walletBalances);
+  // 上の行・予算・繰越がどのグループ・年度のものか。グループや年度を切り替えた直後、
+  // 新しいデータが届くまで前のグループの行を見出しの下に出さないために使う。
+  // 同じグループ・年度の読み直し (ledger-refresh / Realtime) では一致したままなので、行は消えない。
+  const [loadedFor, setLoadedFor] = useState<LoadedScope | null>(() =>
+    initialData ? { groupId: selectedGroup, fyYear } : null,
+  );
+  const dataIsCurrent =
+    loadedFor !== null &&
+    loadedFor.groupId === selectedGroup &&
+    loadedFor.fyYear === fyYear;
+  const rows = dataIsCurrent ? loadedRows : NO_ROWS;
+  const budgetAmount = dataIsCurrent ? loadedBudgetAmount : 0;
+  const carryoverAmount = dataIsCurrent ? loadedCarryoverAmount : 0;
+  const walletBalances = dataIsCurrent ? loadedWalletBalances : undefined;
   // initialData を使った初回描画はスキップするためのフラグ
   const isFirstRender = useRef(!!initialData);
 
@@ -205,6 +224,8 @@ export default function LedgerView({
         setBudgetAmount(Number(res.budgetAmount) || 0);
         setCarryoverAmount(Number(res.carryoverAmount) || 0);
         setWalletBalances(res.walletBalances);
+        // 古い応答は下の active 判定で捨てるので、ここに来るのは今のグループ・年度のものだけ
+        setLoadedFor({ groupId: selectedGroup, fyYear });
       }
 
       if (active) setLoading(false);
@@ -248,7 +269,10 @@ export default function LedgerView({
         void supabase.removeChannel(channel);
       }
     };
-  }, [selectedGroup, fyYear, teams, retryKey]);
+    // teams は selectedGroup の解決にだけ使う。配列の参照を依存に入れると、
+    // revalidatePath のたびに (中身が同じでも) effect が走り直し、読み直しと
+    // Realtime の張り直しが余計に起きる (Issue #245)。
+  }, [selectedGroup, fyYear, retryKey]);
 
   // 部全体の財布別残高は全グループの取引の合計なので、班の取引の変更にも追従する (Issue #194)
   const handleWalletBalances = useCallback(
@@ -376,7 +400,14 @@ export default function LedgerView({
 
           {processedRows.length === 0 ? (
             <EmptyState
-              message={rows.length === 0 ? "取引データがありません" : "条件に一致する取引がありません"}
+              message={
+                // 切り替え直後は前の班の行を隠しているだけなので、「ない」とは出さない
+                !dataIsCurrent && !loadError
+                  ? "読み込み中です…"
+                  : rows.length === 0
+                    ? "取引データがありません"
+                    : "条件に一致する取引がありません"
+              }
               className="py-6"
             />
           ) : (
