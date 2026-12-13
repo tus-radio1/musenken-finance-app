@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { resolveAuthWithRoles } from "@/lib/auth/context";
 import { removeReplacedReceipt } from "@/lib/receipt-storage";
 import { buildRoleAccess } from "@/lib/roles/parse";
-import { recordSubsidyPurchase, linkExistingSubsidyPurchase, updateLinkedPurchase, deleteLinkedPurchase, decideLinkedPurchase } from "@/app/(authenticated)/subsidies/purchase-actions";
+import { recordSubsidyPurchase, linkExistingSubsidyPurchase, updateLinkedPurchase, deleteLinkedPurchase, unlinkSubsidyPurchase, decideLinkedPurchase } from "@/app/(authenticated)/subsidies/purchase-actions";
 import { createSupabaseMock } from "../helpers/supabase-mock";
 vi.mock("server-only", () => ({}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -31,6 +31,7 @@ const cases = [
   ["link_existing_subsidy_purchase", () => linkExistingSubsidyPurchase({ ...base, allocations })],
   ["update_linked_purchase", () => updateLinkedPurchase({ ...base, changes: { description: "change" }, allocations: null, reason: "correction" })],
   ["delete_linked_purchase", () => deleteLinkedPurchase({ ...base, reason: "duplicate" })],
+  ["unlink_subsidy_purchase", () => unlinkSubsidyPurchase({ ...base, reason: "duplicate" })],
   ["decide_linked_purchase", () => decideLinkedPurchase({ ...base, decision: "approve", financial_account_id: item, receipt_confirmations: [], reason: null })],
 ] as const;
 beforeEach(() => {
@@ -103,4 +104,38 @@ it("refuses unauthenticated users without touching the RPC", async () => {
   vi.mocked(resolveAuthWithRoles).mockResolvedValue({ ok: false, error: "認証が必要です" });
   expect(await cases[0][1]()).toEqual({ error: "認証が必要です" });
   expect(db.calls).toHaveLength(0);
+});
+describe("unlinkSubsidyPurchase (issue #215 B2)", () => {
+  it("sends exactly the four RPC arguments, with a null reason when none was given", async () => {
+    expect(await unlinkSubsidyPurchase({ ...base, reason: null })).toMatchObject({ success: true });
+    expect(db.calls[0]).toMatchObject({ table: "unlink_subsidy_purchase", op: "rpc", payload: {
+      p_transaction_id: id, p_expected_tx_version: 3, p_expected_items: base.expected_items, p_reason: null } });
+    expect(Object.keys(db.calls[0].payload as object).sort()).toEqual(["p_expected_items", "p_expected_tx_version", "p_reason", "p_transaction_id"]);
+  });
+  it("validates the input before the RPC: unknown fields, a missing version, empty expected items", async () => {
+    expect(await unlinkSubsidyPurchase({ ...base, reason: null, forbidden_field: true } as never)).toMatchObject({ errorKey: "subsidy_invalid_input" });
+    expect(await unlinkSubsidyPurchase({ transaction_id: id, expected_items: base.expected_items, reason: null } as never)).toMatchObject({ errorKey: "subsidy_invalid_input" });
+    expect(await unlinkSubsidyPurchase({ ...base, expected_items: [], reason: null })).toMatchObject({ errorKey: "subsidy_invalid_input" });
+    expect(await unlinkSubsidyPurchase({ ...base, reason: "x".repeat(1001) })).toMatchObject({ errorKey: "subsidy_invalid_input" });
+    expect(db.calls).toHaveLength(0);
+  });
+  it.each([
+    ["42501", "subsidy_purchase_permission_denied", "この経費申請の紐付けを外す権限がありません"],
+    ["42501", "subsidy_transition_consult_required", "精算済みの経費申請、または未執行・領収書受領済の品目を含む経費申請は、ここでは紐付けを外せません"],
+    ["22023", "subsidy_purchase_state_invalid", "却下済みの経費申請などは、紐付けを外せません"],
+    ["22023", "subsidy_reason_required", "承認された経費申請から外すには、理由を入力してください"],
+    ["P0002", "subsidy_purchase_not_found", "対象の経費申請に紐付けはありません"],
+  ])("explains %s %s in terms of the unlink", async (code, key, text) => {
+    rpcError = { code, message: key };
+    const result = await unlinkSubsidyPurchase({ ...base, reason: null });
+    expect(result).toMatchObject({ errorKey: key, uncertain: false });
+    expect((result as { error: string }).error).toContain(text);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+  it("keeps the shared text for the other refusals (locked, conflicts)", async () => {
+    rpcError = { code: "42501", message: "subsidy_purchase_locked" };
+    expect(await unlinkSubsidyPurchase({ ...base, reason: null })).toMatchObject({ error: "提出済みまたは受領済みの購入内容は変更できません" });
+    rpcError = { code: "55000", message: "subsidy_status_conflict" };
+    expect(await unlinkSubsidyPurchase({ ...base, reason: null })).toMatchObject({ error: "申請が更新されています。再読み込みして確認し直してください" });
+  });
 });

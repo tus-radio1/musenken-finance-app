@@ -6,6 +6,7 @@ import {
   canDeleteLinkedPurchase,
   canDeleteTransaction,
   canLinkOwnExpenseToSubsidy,
+  canUnlinkSubsidyPurchase,
   canSelectTransactionWallet,
 } from "@/lib/roles/permissions";
 import type { ExpenseSubsidyItem } from "@/lib/expense-subsidy-items";
@@ -141,6 +142,7 @@ export function ApplicationsTable({
 
   const canLinkSubsidy = (tx: Transaction): boolean =>
     !tx.isReadOnly && canLinkOwnExpenseToSubsidy(access, tx, actorId, { enabled: subsidyPurchaseEnabled });
+  const canUnlink = (tx: Transaction): boolean => !tx.isReadOnly && canUnlinkSubsidyPurchase(access, tx, actorId);
   const linkSubsidyFor = (tx: Transaction) =>
     canLinkSubsidy(tx) ? { items: applicantSubsidyItems, groups: accountingGroups, itemsLoadError: applicantSubsidyItemsLoadError } : undefined;
 
@@ -327,10 +329,11 @@ export function ApplicationsTable({
                             )}
                           </TableCell>
                           <TableCell>
-                            {(canEdit || canDelete || canLinkSubsidy(tx) || (tx.subsidy_link?.role === "purchase" && tx.approval_status === "refunded")) && (
+                            {(canEdit || canDelete || canLinkSubsidy(tx) || canUnlink(tx) || (tx.subsidy_link?.role === "purchase" && tx.approval_status === "refunded")) && (
                               <TransactionRowActions
                                 transaction={tx}
                                 linkSubsidy={linkSubsidyFor(tx)}
+                              canUnlink={canUnlink(tx)}
                                 categories={accountingGroups}
                                 canEdit={canEdit}
                                 canDelete={canDelete}
@@ -466,11 +469,12 @@ export function ApplicationsTable({
                         </div>
 
                         {/* Action buttons (edit/delete) */}
-                        {(canEdit || canDelete || canLinkSubsidy(tx) || (tx.subsidy_link?.role === "purchase" && tx.approval_status === "refunded")) && (
+                        {(canEdit || canDelete || canLinkSubsidy(tx) || canUnlink(tx) || (tx.subsidy_link?.role === "purchase" && tx.approval_status === "refunded")) && (
                           <div className="flex items-center gap-1 pt-1">
                             <TransactionRowActions
                               transaction={tx}
                               linkSubsidy={linkSubsidyFor(tx)}
+                              canUnlink={canUnlink(tx)}
                               categories={accountingGroups}
                               canEdit={canEdit}
                               canDelete={canDelete}

@@ -8,7 +8,8 @@ import { removeReplacedReceipt } from "@/lib/receipt-storage";
 import type { Json, Database } from "@/lib/database.types";
 import {
   recordSubsidyPurchaseSchema, linkExistingSubsidyPurchaseSchema, updateLinkedPurchaseSchema,
-  deleteLinkedPurchaseSchema, decideLinkedPurchaseSchema, purchaseResultSchema,
+  deleteLinkedPurchaseSchema, unlinkSubsidyPurchaseSchema, decideLinkedPurchaseSchema, purchaseResultSchema,
+  UNLINK_ERROR_MESSAGES,
   purchaseErrorKey, purchaseErrorMessage, type PurchaseActionResult, type PURCHASE_OPERATIONS,
   correctLinkedPurchaseAllocationSchema, correctionResultSchema, type CorrectionActionResult,
   type CorrectLinkedPurchaseAllocationInput,
@@ -61,6 +62,13 @@ export async function updateLinkedPurchase(input: z.infer<typeof updateLinkedPur
 }
 export async function deleteLinkedPurchase(input: z.infer<typeof deleteLinkedPurchaseSchema>): Promise<PurchaseActionResult> {
   return executePurchase(deleteLinkedPurchaseSchema, input, "delete_linked_purchase");
+}
+/** Removes every purchase link so the 経費申請 stays as an ordinary (部費負担) expense (issue #215 B2). */
+export async function unlinkSubsidyPurchase(input: z.infer<typeof unlinkSubsidyPurchaseSchema>): Promise<PurchaseActionResult> {
+  const result = await executePurchase(unlinkSubsidyPurchaseSchema, input, "unlink_subsidy_purchase");
+  if (!("error" in result) || !result.errorKey) return result;
+  const message = Object.hasOwn(UNLINK_ERROR_MESSAGES, result.errorKey) ? UNLINK_ERROR_MESSAGES[result.errorKey as keyof typeof UNLINK_ERROR_MESSAGES] : undefined;
+  return message ? { ...result, error: message } : result;
 }
 export async function decideLinkedPurchase(input: z.infer<typeof decideLinkedPurchaseSchema>): Promise<PurchaseActionResult> {
   return executePurchase(decideLinkedPurchaseSchema, input, "decide_linked_purchase");
