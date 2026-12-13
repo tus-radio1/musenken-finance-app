@@ -14,6 +14,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { createAccountingGroup } from "../actions";
+import { GroupTypeSelect } from "./group-type-select";
+import { DEFAULT_GROUP_TYPE } from "@/lib/roles/constants";
 import { useRouter } from "next/navigation";
 import { PlusCircle } from "lucide-react";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
@@ -25,7 +27,7 @@ interface AddGroupDialogProps {
 export function AddGroupDialog({ fiscalYear }: AddGroupDialogProps) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
-  const [type, setType] = useState("");
+  const [type, setType] = useState<string>(DEFAULT_GROUP_TYPE);
   const [amount, setAmount] = useState("0");
   const [carryover, setCarryover] = useState("0");
   const [error, setError] = useState<string | null>(null);
@@ -36,7 +38,7 @@ export function AddGroupDialog({ fiscalYear }: AddGroupDialogProps) {
     setOpen(isOpen);
     if (!isOpen) {
       setName("");
-      setType("");
+      setType(DEFAULT_GROUP_TYPE);
       setAmount("0");
       setCarryover("0");
       setError(null);
@@ -46,10 +48,6 @@ export function AddGroupDialog({ fiscalYear }: AddGroupDialogProps) {
   const handleSubmit = () => {
     if (!name.trim()) {
       setError("グループ名を入力してください");
-      return;
-    }
-    if (!type.trim()) {
-      setError("種別を入力してください");
       return;
     }
     const numAmount = Number(amount);
@@ -63,7 +61,7 @@ export function AddGroupDialog({ fiscalYear }: AddGroupDialogProps) {
     startTransition(async () => {
       const result = await createAccountingGroup(
         name.trim(),
-        type.trim(),
+        type,
         fiscalYear,
         numAmount,
         numCarryover,
@@ -105,13 +103,8 @@ export function AddGroupDialog({ fiscalYear }: AddGroupDialogProps) {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="add-group-type">種別 *</Label>
-            <Input
-              id="add-group-type"
-              placeholder="例: 部門"
-              value={type}
-              onChange={(e) => setType(e.target.value)}
-            />
+            <Label htmlFor="add-group-type">公開範囲 *</Label>
+            <GroupTypeSelect id="add-group-type" value={type} onChange={setType} />
           </div>
 
           <div className="space-y-2">

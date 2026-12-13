@@ -17,6 +17,9 @@ FROM auth.users AS u
 WHERE u.id::text LIKE 'e6710000-0000-4000-8000-%'
 ON CONFLICT (id) DO NOTHING;
 
+-- accounting_groups_single_club allows one club row: park the seeded club group
+-- so this fixture owns the slot (rolled back with the rest of the test).
+UPDATE public.accounting_groups SET type = 'general' WHERE type = 'club';
 INSERT INTO public.accounting_groups (id, name, type) VALUES
   ('e6720000-0000-4000-8000-000000000001', 'pgtap wallet club', 'club'),
   ('e6720000-0000-4000-8000-000000000002', 'pgtap wallet team', 'team'),

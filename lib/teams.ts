@@ -20,7 +20,7 @@ import type { SupabaseServerClient } from "@/lib/auth/types";
 export type TeamInfo = {
   id: string;
   name: string;
-  /** accounting_groups.type as stored ("general" / "leader" / "club" / null). */
+  /** accounting_groups.type as stored ("general" / "team" / "club" / null). */
   type: string | null;
 };
 
