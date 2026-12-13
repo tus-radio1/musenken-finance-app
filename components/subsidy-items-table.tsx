@@ -40,6 +40,7 @@ import {
 } from "@/lib/subsidy-item-filters";
 import { cn } from "@/lib/utils";
 import { getReceiptViewUrl } from "@/lib/receipt-url";
+import { formatDateForDatabase } from "@/lib/date";
 import { EmptyState } from "@/components/feedback/empty-state";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
 
@@ -241,7 +242,7 @@ export function SubsidyItemsTable({
             ...editForm,
             term: parseInt(editForm.term, 10),
             date: editForm.date
-              ? editForm.date.toISOString().split("T")[0]
+              ? formatDateForDatabase(editForm.date)
               : i.date,
             accounting_group_name: updatedGroup
               ? updatedGroup.name

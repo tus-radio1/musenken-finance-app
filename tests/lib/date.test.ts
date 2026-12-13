@@ -62,6 +62,15 @@ describe("formatDateForDatabase", () => {
     const date = new Date("2025-12-31T16:00:00Z");
     expect(formatDateForDatabase(date)).toBe("2026-01-01");
   });
+
+  // Regression for #77: the subsidy list used toISOString().split("T")[0],
+  // which showed the previous day for a date picked at JST midnight.
+  it("keeps the calendar date for a JST-midnight Date (the date the picker produces)", () => {
+    const pickedAtJstMidnight = new Date("2026-04-01T00:00:00+09:00");
+
+    expect(pickedAtJstMidnight.toISOString().split("T")[0]).toBe("2026-03-31");
+    expect(formatDateForDatabase(pickedAtJstMidnight)).toBe("2026-04-01");
+  });
 });
 
 // ---------------------------------------------------------------------------
