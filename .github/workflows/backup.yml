@@ -99,7 +99,7 @@ jobs:
         run: |
           set -euo pipefail
           # Best effort: a Healthchecks outage must not stop the backup itself.
-          if ! curl -fsS -m 10 --retry 5 -o /dev/null "${HC_URL%/}/start"; then
+          if ! curl -fsS -m 10 --retry 5 -o /dev/null "$HC_URL/start"; then
             echo "::warning title=Healthchecks::Start ping failed"
           fi
 
@@ -150,8 +150,12 @@ jobs:
           }
           run_quiet "verify local checksums" verify_local_checksums
           # --immutable: never overwrite an existing destination file.
+          # --multi-thread-streams 0: the multi-thread path (files of 256 MiB or
+          # more) re-reads the uploaded object with a HEAD, which the CI key
+          # (no readFiles) cannot do.
           run_quiet "upload run directory" \
-            rclone copy --immutable "$BACKUP_RUN_DIR" "DBDUMPS:$BACKUP_RUN_NAME/"
+            rclone copy --immutable --multi-thread-streams 0 \
+            "$BACKUP_RUN_DIR" "DBDUMPS:$BACKUP_RUN_NAME/"
           # Listing-based comparison (names, sizes, hashes); the CI key cannot
           # read file contents.
           run_quiet "verify uploaded run directory" \
@@ -176,20 +180,29 @@ jobs:
           marker_dir="$BACKUP_PRIVATE_DIR/complete"
           mkdir -p "$marker_dir"
           printf '%s\n' "$BACKUP_RUN_NAME" >"$marker_dir/COMPLETE"
+          # Only the marker may be in this directory.
+          if [ "$(ls -A "$marker_dir")" != "COMPLETE" ]; then
+            echo "::error title=Backup::Marker directory must contain only COMPLETE"
+            exit 1
+          fi
+          # Directory form on purpose: the CI key has no readFiles, and copying
+          # a single file makes rclone HEAD the destination object (B2 answers
+          # 401). The directory form only lists and uploads.
           run_quiet "upload COMPLETE marker" \
-            rclone copy --immutable "$marker_dir/COMPLETE" "DBDUMPS:$BACKUP_RUN_NAME/"
+            rclone copy --immutable "$marker_dir" "DBDUMPS:$BACKUP_RUN_NAME/"
 
       - name: Ping Healthchecks (success)
         env:
           HC_URL: ${{ secrets.HEALTHCHECKS_BACKUP_PING_URL }}
         run: |
           set -euo pipefail
-          curl -fsS -m 10 --retry 5 -o /dev/null "${HC_URL%/}"
+          curl -fsS -m 10 --retry 5 -o /dev/null "$HC_URL"
 
       - name: Ping Healthchecks (fail)
-        if: failure()
+        # cancelled(): a manual cancel or the job timeout is not a failure()
+        if: failure() || cancelled()
         env:
           HC_URL: ${{ secrets.HEALTHCHECKS_BACKUP_PING_URL }}
         run: |
           # The job is already failing; a failed ping must not hide the cause.
-          curl -fsS -m 10 --retry 5 -o /dev/null "${HC_URL%/}/fail" || echo "::warning title=Healthchecks::Fail ping failed"
+          curl -fsS -m 10 --retry 5 -o /dev/null "$HC_URL/fail" || echo "::warning title=Healthchecks::Fail ping failed"

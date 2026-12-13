@@ -201,6 +201,7 @@ assert_fails_quietly() {
   shift 2
   local out status=0
   out="$(env "$@" BACKUP_PRIVATE_DIR="$private_dir" "$SCRIPT_DIR/copy-receipts.sh" "$FAILURE_RUN_DIR" 2>&1)" || status=$?
+  LAST_FAILURE_OUTPUT="$out"
   check "$description: exits non-zero" test "$status" -ne 0
   check "$description: public output has no object name" bash -c '! grep -qF "$1" <<<"$2"' _ "$NAME_MARKER" "$out"
   # Informational: shows the test would catch a leak (rclone's own log names objects).
@@ -211,6 +212,7 @@ assert_fails_quietly() {
   fi
 }
 
+LAST_FAILURE_OUTPUT=""
 FAILURE_RUN_DIR="$WORK/run-failure"
 mkdir -p "$FAILURE_RUN_DIR"
 cp "$RUN_DIR/SHA256SUMS" "$FAILURE_RUN_DIR/SHA256SUMS"
@@ -225,6 +227,16 @@ rm -f -- "$JUNK_FILE"
 
 assert_fails_quietly "missing source bucket" "$WORK/private-missing-bucket" \
   BACKUP_S3_BUCKET="smoke-bucket-that-does-not-exist"
+
+# An existing but empty source bucket next to the populated destination (valid
+# keys for the wrong project): must fail with the dedicated message, never
+# "verify" an empty set. The bucket exists only on the throwaway local stack.
+EMPTY_SOURCE_BUCKET="smoke-empty-source"
+run_quiet "create empty source bucket" rclone mkdir "SUPA:$EMPTY_SOURCE_BUCKET"
+assert_fails_quietly "empty source with populated destination" "$WORK/private-empty-source" \
+  BACKUP_S3_BUCKET="$EMPTY_SOURCE_BUCKET"
+check "empty source fails with the dedicated message" grep -qF "the source is empty but the destination already has" <<<"$LAST_FAILURE_OUTPUT"
+run_quiet "remove empty source bucket" rclone rmdir "SUPA:$EMPTY_SOURCE_BUCKET"
 
 # A new source object plus an unwritable destination makes `rclone copy` fail
 # at the point where it names the object.

@@ -46,14 +46,14 @@
 | 実行契機 | 毎週日曜 18:17（UTC）、つまり月曜 03:17（JST）の `schedule` と、手動の `workflow_dispatch`。`pull_request` と `push` では動かないため、PR の CI には影響しません。ジョブには `github.ref == 'refs/heads/main'` の条件があり、`main` 以外では実行されません。 |
 | 権限と同時実行 | `permissions` は `contents: read` のみ。`concurrency` のグループは `backup` で、実行中のものは取り消しません。ジョブのタイムアウトは 60 分です。 |
 | Environment | `backup`。Deployment branches は `main` のみで、Required reviewers は付けません（無人で動かすため）。`deployment: false` を指定しているので、デプロイの記録は作られません。secret と variable の一覧は [backup-restore.md](../operations/backup-restore.md) の S4 にあります。 |
-| 実行の流れ | 事前確認（空の secret・variable があれば、名前だけを挙げて失敗する）→ Healthchecks に `/start` → チェックアウト（`persist-credentials: false`）→ ツールの導入 → DB の dump と暗号化 → 領収書の複製と暗号化した一覧の作成 → 実行ディレクトリを B2 の `db/<日付>-<run_id>-<run_attempt>/` にアップロード → 最後に `COMPLETE` を置く → 成功を ping。いずれかが失敗したら、最後のステップが `/fail` を ping します。 |
+| 実行の流れ | 事前確認（空の secret・variable があれば、名前だけを挙げて失敗する）→ Healthchecks に `/start` → チェックアウト（`persist-credentials: false`）→ ツールの導入 → DB の dump と暗号化 → 領収書の複製と暗号化した一覧の作成 → 手元で `sha256sum -c` を確認 → 実行ディレクトリを B2 の `db/<日付>-<run_id>-<run_attempt>/` にアップロード → アップロード後に `rclone check --one-way` で内容を照合 → 最後に `COMPLETE` を置く → 成功を ping。いずれかが失敗したら、最後のステップが `/fail` を ping します。 |
 | 再実行 | 実行ごとに別のディレクトリ名（`run_attempt` を含む）を使うため、再実行が途中までのアップロードとぶつかりません。復元に使えるのは、`COMPLETE` があり、`sha256sum -c` が通るディレクトリだけです。 |
 | 秘密情報の扱い | secret は、必要なステップの `env:` でだけ渡し、`run:` の中に `${{ secrets.* }}` を書きません。ping の URL は表示しません。外部コマンドの出力はスクリプトが非公開のファイルに退避し、公開ログには固定のメッセージと件数だけを出します。アーティファクトはアップロードしません。 |
 | 第三者の Action | このジョブは本番 DB の接続情報を持つため、`actions/checkout` と `supabase/setup-cli` はコミット SHA で固定しています。更新するときは、SHA とコメントのバージョンを一緒に変えます。 |
 
 `backup` Environment は、`ci.yml` の `deploy-db` が使う `staging` / `production` とは別物です。`deploy-db` だけが `staging` と `production` の Environment を使う、という決まり（`ci.yml` の INVARIANT）は変わりません。`scripts/ci/db-deploy-needed.sh` は、この 2 つの Environment のデプロイ記録を「`deploy-db` が書いたもの」とみなして判定するので、`backup.yml` を含む他のジョブやワークフローでは、`environment: staging` や `environment: production` を使わないでください。
 
-初回は、secret・variable を設定し終えてから、`main` で Actions の Backup を `Run workflow` で 1 回動かして確認します。失敗したときは、ログの名前と手順の名前から原因を探します（ログに値は出ません）。ワークフローを止めたいときは、Actions の画面で無効にするか、このファイルを戻します。すでに書き込まれたバックアップは、CI のキーでは削除できないので影響を受けません。
+初回は、secret・variable を設定し終えてから、`main` で Actions の Backup を `Run workflow` で 1 回動かして確認します。失敗したときは、失敗したステップ名と、ログに出る `[upload run directory] failed (exit N)` のようなラベルから原因を探します（ログに値は出ません）。ワークフローを止めたいときは、Actions の画面で無効にするか、このファイルを戻します。すでに書き込まれたバックアップは、CI のキーでは削除できないので影響を受けません。
 
 ### CI の安定化策
 

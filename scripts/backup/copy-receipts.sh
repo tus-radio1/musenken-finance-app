@@ -83,6 +83,12 @@ new_count="$(LC_ALL=C comm -13 "$NAMES_DIR/before.txt" "$NAMES_DIR/after.txt" | 
 missing_count="$(LC_ALL=C comm -23 "$NAMES_DIR/source.txt" "$NAMES_DIR/after.txt" | wc -l | tr -d '[:space:]')"
 
 backup_log "receipts: source=$source_count destination_before=$before_count destination_after=$after_count newly_copied=$new_count missing=$missing_count"
+# An empty source next to a populated destination means the S3 keys, endpoint or
+# bucket point at the wrong project (a healthy empty set would "verify" fine).
+# Never treat that as a successful backup.
+if [ "$source_count" -eq 0 ] && [ "$before_count" -gt 0 ]; then
+  backup_fail "receipts: the source is empty but the destination already has $before_count object(s)"
+fi
 if [ "$missing_count" -ne 0 ]; then
   backup_fail "receipts: $missing_count source object(s) are missing at the destination"
 fi

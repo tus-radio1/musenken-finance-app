@@ -14,7 +14,7 @@
 | 仕組み | 状況 |
 | --- | --- |
 | バックアップ用のスクリプトと CI の確認 | 導入済み（`scripts/backup/`。CI の `db` ジョブで、秘密情報なしで毎回確認する） |
-| 週次のバックアップ用ワークフロー | 導入済み（`.github/workflows/backup.yml`。毎週月曜 03:17（JST）に `main` で動く。`workflow_dispatch` で手動実行もできる） |
+| 週次のバックアップ用ワークフロー | 導入済みだが、`main` へのリリースと最初の手動実行で動作を確認するまでは、本番のバックアップは取られていない（`.github/workflows/backup.yml`。確認後は、毎週月曜 03:17（JST）に `main` で動く。`workflow_dispatch` で手動実行もできる） |
 | 年度切替の死活通知（マイグレーション） | 導入済み（`supabase/migrations/20261213100000_fiscal_year_rollover_heartbeat.sql`。本番の Vault に URL を登録するまでは、通知は送られない） |
 | Sentry によるエラー監視 | （PR で導入予定） |
 
