@@ -25,6 +25,7 @@ import {
   type GrantOperation,
   type VoidSubsidyGrantInput,
 } from "@/lib/subsidy-grant";
+import { reportError } from "@/lib/report-error";
 
 /**
  * Caller-authenticated server actions for the PR7 grant RPCs (spec 8.1).
@@ -63,13 +64,13 @@ async function callGrantRpc<T extends GrantOperation>(
     const { data, error } = await supabase.rpc(operation, args as never);
     if (error) {
       const key = grantErrorKey(error);
-      if (key === "unknown" || key === "invariant") console.error("[grant RPC]", operation, { code: (error as { code?: string }).code, key });
+      if (key === "unknown" || key === "invariant") reportError(new Error(`${key} (${(error as { code?: string }).code ?? "no code"})`), `grant RPC ${operation}`);
       // An unexpected failure of a real write may still have committed.
       return { error: grantErrorMessage(key), errorKey: key, uncertain: key === "unknown" && !expected.dryRun };
     }
     const result = decodeGrantResult(data, { operation, ...expected });
     if (!result) {
-      console.error("[grant RPC] Invalid result", operation);
+      reportError(new Error("Invalid result"), `grant RPC ${operation}`);
       return { error: grantErrorMessage("unknown"), errorKey: "unknown", uncertain: !expected.dryRun };
     }
     // Dry-runs never revalidate; a replayed create still refreshes the pages.
@@ -78,7 +79,7 @@ async function callGrantRpc<T extends GrantOperation>(
     }
     return { success: true, data: result };
   } catch (error) {
-    console.error("[grant RPC] Request failed", operation, error);
+    reportError(error, `grant RPC ${operation} Request failed`);
     return { error: grantErrorMessage("unknown"), errorKey: "unknown", uncertain: !expected.dryRun };
   }
 }
@@ -179,7 +180,7 @@ export async function fetchGrantTransaction(transactionId: string): Promise<Gran
     const entry = await readGrantTransaction(auth.context, transactionId);
     return entry ? { entry } : { error: grantErrorMessage("subsidy_grant_not_found") };
   } catch (error) {
-    console.error("[grant read] Fetch failed", error);
+    reportError(error, "grant read Fetch failed");
     return { error: "入金の最新の状態を取得できませんでした。再読み込みしてください" };
   }
 }

@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { ErrorState } from "@/components/feedback/error-state";
+import { reportError } from "@/lib/report-error";
 
 export default function MembersError({
   error,
@@ -11,7 +12,7 @@ export default function MembersError({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error("[MembersError]", error);
+    reportError(error, "MembersError");
   }, [error]);
 
   return (

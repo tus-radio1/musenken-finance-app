@@ -19,6 +19,7 @@ import {
   isSafeReceiptObjectPath,
   toReceiptObjectPath,
 } from "@/lib/receipt-url";
+import { reportError } from "@/lib/report-error";
 
 const NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store",
@@ -60,7 +61,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     { p_path: path, p_supabase_origin: origin },
   );
   if (lookupError) {
-    console.error("[GET /api/receipts] Authorization lookup failed");
+    reportError(new Error("Authorization lookup failed"), "GET /api/receipts");
     return errorResponse("ファイルを開けませんでした", 502);
   }
   if (!allowed) {

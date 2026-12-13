@@ -11,6 +11,7 @@ import "server-only";
 
 import { createAdminClient } from "@/utils/supabase/server";
 import { isSafeReceiptObjectPath } from "@/lib/receipt-url";
+import { reportError } from "@/lib/report-error";
 
 const RECEIPTS_BUCKET = "receipts";
 
@@ -54,12 +55,12 @@ export async function createReceiptSignedUrl(
 
     if (error || !data?.signedUrl) {
       if (isNotFoundError(error)) return { ok: false, reason: "not_found" };
-      console.error("[createReceiptSignedUrl] Signing failed:", error);
+      reportError(error, "createReceiptSignedUrl Signing failed");
       return { ok: false, reason: "error" };
     }
     return { ok: true, signedUrl: data.signedUrl };
   } catch (error) {
-    console.error("[createReceiptSignedUrl] Unexpected error:", error);
+    reportError(error, "createReceiptSignedUrl Unexpected error");
     return { ok: false, reason: "error" };
   }
 }

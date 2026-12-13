@@ -4,6 +4,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { reportError } from "@/lib/report-error";
 
 type ProfileQueryError = {
   code?: string | null;
@@ -45,7 +46,7 @@ export async function fetchMemberProfiles(
   }
 
   if (!isMissingDeletedAtColumnError(error)) {
-    console.error("[fetchMemberProfiles] Failed to fetch profiles:", error);
+    reportError(error, "fetchMemberProfiles Failed to fetch profiles");
     return [];
   }
 
@@ -56,9 +57,9 @@ export async function fetchMemberProfiles(
     .order("student_number", { ascending: true });
 
   if (fallbackError) {
-    console.error(
-      "[fetchMemberProfiles] Fallback fetch without deleted_at failed:",
+    reportError(
       fallbackError,
+      "fetchMemberProfiles Fallback fetch without deleted_at failed",
     );
     return [];
   }

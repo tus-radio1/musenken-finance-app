@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { ErrorState } from "@/components/feedback/error-state";
+import { reportError } from "@/lib/report-error";
 
 export default function ApplicationsError({
   error,
@@ -11,7 +12,7 @@ export default function ApplicationsError({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error("[ApplicationsError]", error);
+    reportError(error, "ApplicationsError");
   }, [error]);
 
   return (

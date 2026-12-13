@@ -2,6 +2,7 @@ import "server-only";
 
 import type { createAdminClient } from "@/utils/supabase/server";
 import { evaluatePasswordChangeState } from "@/lib/password-policy";
+import { reportError } from "@/lib/report-error";
 
 type AdminClient = ReturnType<typeof createAdminClient>;
 
@@ -33,7 +34,7 @@ export async function fetchPendingPasswordChanges(
       perPage: LIST_USERS_PER_PAGE,
     });
     if (error) {
-      console.error("[fetchPendingPasswordChanges] listUsers error:", error);
+      reportError(error, "fetchPendingPasswordChanges listUsers error");
       return null;
     }
 
@@ -49,6 +50,6 @@ export async function fetchPendingPasswordChanges(
     if (data.users.length < LIST_USERS_PER_PAGE) return pending;
   }
 
-  console.error("[fetchPendingPasswordChanges] Too many users to list");
+  reportError(new Error("Too many users to list"), "fetchPendingPasswordChanges");
   return null;
 }

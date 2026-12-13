@@ -2,6 +2,7 @@
 import { createAdminClient } from "@/utils/supabase/server";
 import { isReceiptPathOwnedBy } from "@/lib/receipt-upload";
 import { auditReceiptNames, receiptObjectName } from "@/lib/receipt-object-name.mjs";
+import { reportError } from "@/lib/report-error";
 
 const PAGE_SIZE = 500;
 type AdminClient = ReturnType<typeof createAdminClient>;
@@ -14,7 +15,7 @@ async function isReceiptStillReferenced(admin: AdminClient, path: string): Promi
         .select(table === "transactions" ? "id, receipt_url" : "id, receipt_url, evidence_url")
         .order("id").range(offset, offset + PAGE_SIZE - 1);
       if (error || !data) {
-        console.error("[receipt cleanup] Reference check failed:", error);
+        reportError(error, "receipt cleanup Reference check failed");
         return true;
       }
       if (data.some((row) => auditReceiptNames(row).includes(path))) return true;
@@ -27,7 +28,7 @@ async function isReceiptStillReferenced(admin: AdminClient, path: string): Promi
     const { data, error } = await admin.from("subsidy_item_filings")
       .select("id, receipt_paths").order("id").range(offset, offset + PAGE_SIZE - 1);
     if (error || !data) {
-      console.error("[receipt cleanup] Filing check failed:", error);
+      reportError(error, "receipt cleanup Filing check failed");
       return true;
     }
     if (data.some((row) => Array.isArray(row.receipt_paths) && row.receipt_paths.some((stored) => receiptObjectName(stored) === path))) return true;
@@ -40,7 +41,7 @@ async function isReceiptStillReferenced(admin: AdminClient, path: string): Promi
       .select("id, old_data, new_data").in("action", ["DELETE", "SOFT_DELETE"])
       .order("id").range(offset, offset + PAGE_SIZE - 1);
     if (error || !data) {
-      console.error("[receipt cleanup] Audit check failed:", error);
+      reportError(error, "receipt cleanup Audit check failed");
       return true;
     }
     if (data.some((row) => auditReceiptNames(row).includes(path))) return true;
@@ -59,17 +60,17 @@ export async function removeUnreferencedReceipt(path: string, actorUserId: strin
       p_path: path, p_owner_id: actorUserId,
     });
     if (claimError || claimed !== true) {
-      if (claimError) console.error("[receipt cleanup] Claim failed:", claimError);
+      if (claimError) reportError(claimError, "receipt cleanup Claim failed");
       return false;
     }
     const { error } = await admin.storage.from("receipts").remove([path]);
     if (error) {
-      console.error("[receipt cleanup] Storage removal failed:", error);
+      reportError(error, "receipt cleanup Storage removal failed");
       return false;
     }
     return true;
   } catch (error) {
-    console.error("[receipt cleanup] Unexpected error:", error);
+    reportError(error, "receipt cleanup Unexpected error");
     return false;
   }
 }

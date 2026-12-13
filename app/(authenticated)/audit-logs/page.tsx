@@ -20,6 +20,7 @@ import { FilterForm } from "@/components/filters/filter-bar";
 import { ComboboxFilter } from "@/components/filters/combobox-filter";
 import { DateFilter } from "@/components/filters/date-filter";
 import { NativeSelectFilter } from "@/components/filters/native-select-filter";
+import { reportError } from "@/lib/report-error";
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
@@ -59,7 +60,7 @@ export default async function AuditLogsPage({ searchParams }: Props) {
     auth.supabase.from("profiles").select("id, name, deleted_at").order("name"),
   ]);
   if (logs.error || profiles.error) {
-    console.error("[audit-logs] Read failed:", logs.error ?? profiles.error);
+    reportError(logs.error ?? profiles.error, "audit-logs Read failed");
     return <PageShell><PageHeader title="変更履歴" />
       <ErrorState description="変更履歴を取得できませんでした。時間をおいて再度お試しください。" />
     </PageShell>;

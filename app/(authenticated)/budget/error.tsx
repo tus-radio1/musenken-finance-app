@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { ErrorState } from "@/components/feedback/error-state";
+import { reportError } from "@/lib/report-error";
 
 export default function BudgetError({
   error,
@@ -11,7 +12,7 @@ export default function BudgetError({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error("[BudgetError]", error);
+    reportError(error, "BudgetError");
   }, [error]);
 
   return (

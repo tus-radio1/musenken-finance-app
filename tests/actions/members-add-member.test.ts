@@ -32,6 +32,7 @@ function resolveQuery(call: QueryCall): QueryResult {
 }
 
 vi.mock("server-only", () => ({}));
+vi.mock("@sentry/nextjs", () => ({ captureException: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/utils/supabase/server", () => ({
   createAdminClient: vi.fn(() => adminDb.client),
@@ -47,6 +48,7 @@ vi.mock("@/lib/auth/permissions", () => ({
 
 const { addMember } = await import("@/app/(authenticated)/members/manage/actions");
 const { revalidatePath } = await import("next/cache");
+const { captureException } = await import("@sentry/nextjs");
 
 const VALID_MEMBER = { name: "新入部員", student_number: "4625001", grade: 1 };
 const PROFILE_ERROR = "プロフィール作成に失敗しました";
@@ -191,6 +193,44 @@ describe("addMember", () => {
     expect(result).toEqual({ error: "この学籍番号はすでに登録されています" });
     expect(adminDb.authAdmin.deleteUser).not.toHaveBeenCalled();
     expect(adminDb.calls).toHaveLength(0);
+  });
+
+  it("does not report a duplicate student number to Sentry", async () => {
+    adminDb.authAdmin.createUser.mockResolvedValue({
+      data: { user: null },
+      error: { code: "email_exists", message: "already exists" },
+    } as never);
+
+    await addMember(VALID_MEMBER);
+
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("reports an unexpected Auth user creation failure to Sentry", async () => {
+    adminDb.authAdmin.createUser.mockResolvedValue({
+      data: { user: null },
+      error: { code: "unexpected_failure", message: "auth down" },
+    } as never);
+
+    await addMember(VALID_MEMBER);
+
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "addMember createUser: unexpected_failure auth down" }),
+      { tags: { error_context: "addMember createUser" } },
+    );
+  });
+
+  it("reports an initialization failure and a failed rollback to Sentry", async () => {
+    initializeError = { code: "23505", message: "profile write failed" };
+    adminDb.authAdmin.deleteUser.mockResolvedValue({
+      data: {},
+      error: { message: "delete failed" },
+    } as never);
+
+    await addMember(VALID_MEMBER);
+
+    const contexts = vi.mocked(captureException).mock.calls.map(([, hint]) => (hint as { tags: { error_context: string } }).tags.error_context);
+    expect(contexts).toEqual(["addMember Member initialization error", "addMember rollback failed"]);
   });
 
   it("rolls back the Auth user when the atomic initialization RPC fails", async () => {
