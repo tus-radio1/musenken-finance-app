@@ -11,11 +11,11 @@ import { Constants } from "@/lib/database.types";
 
 // --- Common field schemas ---
 
-export const uuidSchema = z.string().uuid("Invalid UUID format");
+export const uuidSchema = z.string().uuid("IDの形式が正しくありません");
 
 export const studentNumberSchema = z
   .string()
-  .regex(/^\d{7}$/, "Student number must be 7 digits");
+  .regex(/^\d{7}$/, "学籍番号は7桁の数字で入力してください");
 
 // --- Server action input schemas ---
 
@@ -72,8 +72,8 @@ export const toggleAccountingGroupActiveSchema = z.object({
 /** upsertBudget */
 export const upsertBudgetSchema = z.object({
   accountingGroupId: uuidSchema,
-  amount: z.number().min(0, "Amount must be non-negative"),
-  carryoverAmount: z.number().min(0, "Carryover must be non-negative").optional(),
+  amount: z.number().min(0, "金額は0以上で入力してください"),
+  carryoverAmount: z.number().min(0, "繰入金は0以上で入力してください").optional(),
   fiscalYear: z.number().int().min(2000).max(2100).optional(),
 });
 
@@ -99,10 +99,10 @@ export const fetchLedgerTransactionsSchema = z.object({
 export const updateUserPasswordSchema = z.object({
   password: z
     .string()
-    .min(8, "Password must be at least 8 characters")
+    .min(8, "パスワードは8文字以上で入力してください")
     .regex(
       /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/,
-      "Password must contain lowercase, uppercase, and digit",
+      "パスワードには英小文字・英大文字・数字をそれぞれ含めてください",
     ),
 });
 
@@ -175,7 +175,7 @@ export const updateMySubsidyItemSchema = z.object({
 
 /** addMember */
 export const addMemberSchema = z.object({
-  name: z.string().min(1, "Name is required"),
+  name: z.string().min(1, "名前を入力してください"),
   student_number: studentNumberSchema,
   grade: z.number().int().min(1).max(4),
 });
@@ -204,23 +204,23 @@ export const memberIdSchema = z.object({
 
 /** createAccountingGroup */
 export const createAccountingGroupSchema = z.object({
-  name: z.string().min(1, "Group name is required").max(100),
-  type: z.string().min(1, "Group type is required").max(100),
+  name: z.string().min(1, "グループ名を入力してください").max(100),
+  type: z.string().min(1, "種別を入力してください").max(100),
 });
 
 /** createTransfer */
 export const createTransferSchema = z
   .object({
-    date: z.string().min(1, "Date is required"),
-    amount: z.number().int().min(1, "Amount must be positive"),
+    date: z.string().min(1, "日付を入力してください"),
+    amount: z.number().int().min(1, "金額は1円以上で入力してください"),
     fromAccountId: uuidSchema,
     toAccountId: uuidSchema,
-    description: z.string().min(1, "Description is required"),
+    description: z.string().min(1, "摘要を入力してください"),
     receiptUrl: z.string().nullable().optional(),
     remarks: z.string().nullable().optional(),
   })
   .refine((data) => data.fromAccountId !== data.toAccountId, {
-    message: "Source and destination accounts must be different",
+    message: "移動元と移動先には異なる財布を選択してください",
     path: ["toAccountId"],
   });
 
@@ -232,15 +232,15 @@ export const updateTransferSchema = z
     transferId: uuidSchema,
     expectedFromVersion: transferVersionSchema,
     expectedToVersion: transferVersionSchema,
-    date: z.string().min(1, "Date is required"),
-    amount: z.number().int().min(1, "Amount must be positive"),
+    date: z.string().min(1, "日付を入力してください"),
+    amount: z.number().int().min(1, "金額は1円以上で入力してください"),
     fromAccountId: uuidSchema,
     toAccountId: uuidSchema,
-    description: z.string().trim().min(1, "Description is required"),
+    description: z.string().trim().min(1, "摘要を入力してください"),
     remarks: z.string().nullable().optional(),
   })
   .refine((data) => data.fromAccountId !== data.toAccountId, {
-    message: "Source and destination accounts must be different",
+    message: "移動元と移動先には異なる財布を選択してください",
     path: ["toAccountId"],
   });
 
@@ -261,6 +261,13 @@ export const fetchClubLedgerTransactionsSchema = z.object({
 
 // --- Utility: Safe validation wrapper ---
 
+/**
+ * Message shown when a check has no Japanese message of its own (type
+ * mismatches, range checks without a custom message, ...). Server Action
+ * errors reach the UI as-is, so zod's built-in English text must never leak.
+ */
+export const INVALID_INPUT_MESSAGE = "入力データが不正です";
+
 export type ValidationResult<T> =
   | { success: true; data: T }
   | { success: false; error: string };
@@ -269,12 +276,14 @@ export function validateInput<T>(
   schema: z.ZodType<T>,
   input: unknown,
 ): ValidationResult<T> {
-  const result = schema.safeParse(input);
+  // Per-parse error map: a message written on the schema wins; only checks
+  // without one fall back to the Japanese default (no global zod config).
+  const result = schema.safeParse(input, { error: () => INVALID_INPUT_MESSAGE });
   if (!result.success) {
     const firstError = result.error.issues[0];
     return {
       success: false,
-      error: firstError?.message || "Invalid input",
+      error: firstError?.message || INVALID_INPUT_MESSAGE,
     };
   }
   return { success: true, data: result.data };

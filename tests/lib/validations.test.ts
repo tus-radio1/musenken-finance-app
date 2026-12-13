@@ -9,6 +9,10 @@ import {
   upsertBudgetSchema,
   addMemberSchema,
   createAccountingGroupSchema,
+  createTransferSchema,
+  updateTransferSchema,
+  updateMySubsidyItemSchema,
+  INVALID_INPUT_MESSAGE,
   validateInput,
 } from "@/lib/validations";
 
@@ -398,5 +402,99 @@ describe("validateInput", () => {
     if (!result.success) {
       expect(typeof result.error).toBe("string");
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Japanese error messages (#77): messages reach the UI toast as-is
+// ---------------------------------------------------------------------------
+
+describe("Japanese validation messages", () => {
+  const validUUID = "550e8400-e29b-41d4-a716-446655440000";
+  const containsJapanese = (text: string) =>
+    /[\u3040-\u30ff\u4e00-\u9fff]/.test(text);
+  const messagesOf = (
+    schema: Parameters<typeof validateInput>[0],
+    input: unknown,
+  ) => {
+    const result = schema.safeParse(input);
+    return result.success ? [] : result.error.issues.map((i) => i.message);
+  };
+
+  const validTransfer = {
+    date: "2026-04-01",
+    amount: 1000,
+    fromAccountId: validUUID,
+    toAccountId: "660e8400-e29b-41d4-a716-446655440000",
+    description: "移動",
+  };
+
+  it("reports empty required fields in Japanese", () => {
+    expect(messagesOf(createTransferSchema, { ...validTransfer, description: "" })).toEqual([
+      "摘要を入力してください",
+    ]);
+    expect(messagesOf(createTransferSchema, { ...validTransfer, date: "" })).toEqual([
+      "日付を入力してください",
+    ]);
+    expect(
+      messagesOf(updateTransferSchema, {
+        ...validTransfer,
+        transferId: validUUID,
+        expectedFromVersion: 1,
+        expectedToVersion: 1,
+        description: "   ",
+      }),
+    ).toEqual(["摘要を入力してください"]);
+    expect(messagesOf(addMemberSchema, { name: "", student_number: "1234567", grade: 1 })).toEqual([
+      "名前を入力してください",
+    ]);
+    expect(messagesOf(createAccountingGroupSchema, { name: "", type: "club" })).toEqual([
+      "グループ名を入力してください",
+    ]);
+  });
+
+  it("reports boundary violations in Japanese", () => {
+    expect(messagesOf(createTransferSchema, { ...validTransfer, amount: 0 })).toEqual([
+      "金額は1円以上で入力してください",
+    ]);
+    expect(messagesOf(upsertBudgetSchema, { accountingGroupId: validUUID, amount: -1 })).toEqual([
+      "金額は0以上で入力してください",
+    ]);
+    expect(messagesOf(studentNumberSchema, "123456")).toEqual([
+      "学籍番号は7桁の数字で入力してください",
+    ]);
+    expect(messagesOf(updateUserPasswordSchema, { password: "Ab1" })).toEqual([
+      "パスワードは8文字以上で入力してください",
+    ]);
+    expect(messagesOf(updateUserPasswordSchema, { password: "abcdefgh1" })).toEqual([
+      "パスワードには英小文字・英大文字・数字をそれぞれ含めてください",
+    ]);
+    expect(
+      messagesOf(createTransferSchema, { ...validTransfer, toAccountId: validTransfer.fromAccountId }),
+    ).toEqual(["移動元と移動先には異なる財布を選択してください"]);
+    expect(messagesOf(uuidSchema, "bad")).toEqual(["IDの形式が正しくありません"]);
+  });
+
+  it("returns a Japanese fallback from validateInput for type errors without a custom message", () => {
+    const nan = validateInput(createTransferSchema, { ...validTransfer, amount: Number.NaN });
+    const wrongType = validateInput(updateMySubsidyItemSchema, {
+      id: validUUID,
+      values: { requested_amount: "abc" },
+    });
+    const missing = validateInput(createTransferSchema, {});
+
+    for (const result of [nan, wrongType, missing]) {
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error).toBe(INVALID_INPUT_MESSAGE);
+        expect(containsJapanese(result.error)).toBe(true);
+      }
+    }
+  });
+
+  it("returns the schema's own Japanese message from validateInput", () => {
+    const result = validateInput(createTransferSchema, { ...validTransfer, description: "" });
+
+    expect(result).toEqual({ success: false, error: "摘要を入力してください" });
   });
 });
