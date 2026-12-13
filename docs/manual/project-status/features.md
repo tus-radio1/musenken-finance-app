@@ -17,7 +17,7 @@
 | DB / 認証 / ストレージ | Supabase（Postgres + RLS、Supabase Auth、Storage バケット `receipts`）。`@supabase/ssr` でクッキーセッションを扱う | `utils/supabase/*.ts`、`proxy.ts` |
 | 認証ガード | `proxy.ts`（Next.js 16 の middleware 相当）で未ログイン時に `/login` へリダイレクト | `proxy.ts:146-148` |
 | ログイン方式 | 学籍番号 + パスワード | `app/login/actions.ts:16` |
-| 年度切替 cron | 毎年 4/1 0:00 JST に `pg_cron` が `private.rollover_fiscal_year()` を直接実行 | `supabase/migrations/20261204150000_expand_trusted_audit_coverage.sql`、`supabase/migrations/20261204151000_reschedule_fiscal_year_cron.sql` |
+| 年度切替 cron | 毎日 0:00 JST に `pg_cron` が `private.run_fiscal_year_rollover()` を直接実行し、結果を Healthchecks.io に送る（本番の Vault に URL がある場合のみ） | `supabase/migrations/20261204170000_close_fiscal_year_and_password_audit_gaps.sql`、`supabase/migrations/20261213100000_fiscal_year_rollover_heartbeat.sql` |
 | ホスティング | フロントエンドは Vercel の Git 連携、DB は GitHub Actions からデプロイ | `README.md`、`docs/manual/dev-environment/ci-cd.md` |
 | パッケージ管理 | npm（`package-lock.json`）。Node.js 22 | `README.md` |
 | テスト | Vitest（`tests/lib/*.test.ts`、`lib/` の純粋関数のみ） | `vitest.config.mts` |
@@ -66,7 +66,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 部員情報 | `app/(authenticated)/members/page.tsx`、`components/members-table.tsx` | 完了 | |
 | 部員管理（追加・編集・退部・削除・PW リセット） | `app/(authenticated)/members/manage/*` | 完了 | 会計・部長・副部長・admin。追加時に「仮部員」ロールを自動付与（`members/manage/actions.ts:111`） |
 | 予算管理（年度予算・グループ追加・有効/無効・年度データ削除） | `app/(authenticated)/budget/*` | 完了 | 繰入金・収入（carryover）にも対応（`20260426130000_add_carryover_and_income.sql`） |
-| 会計年度の自動切替 | `private.rollover_fiscal_year()` | 完了 | `pg_cron` から SQL を直接実行。対象年度がなければ cron 実行が失敗するため、年度を事前作成する |
+| 会計年度の自動切替 | `private.rollover_fiscal_year()` | 完了 | `pg_cron` から SQL を直接実行（`private.run_fiscal_year_rollover()` が内部で呼ぶ）。今日を含む年度がなければ Healthchecks に `/fail` が送られるため、年度を事前作成する |
 | 設定（パスワード変更・テーマ） | `app/(authenticated)/settings/*` | 完了 | |
 | 監査ログ | `lib/audit-log.ts`、`lib/audit-log-display.ts`、`app/(authenticated)/audit-logs/page.tsx` | 完了 | 会計・admin 向け。支援金 RPC 操作は状態遷移・理由・区分を表示し、内部 `_rpc` メタデータを重複した差分項目として表示しない |
 | 旧 admin 画面 | `app/(authenticated)/admin/users/page.tsx`、`admin/actions.ts`、`admin/create-user.ts` | 廃止 | ページは `notFound()`。`setGlobalAdmin` などの Server Action は `lib/validations.ts` 以外から参照されておらず、デッドコード |
