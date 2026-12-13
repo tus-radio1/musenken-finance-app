@@ -28,6 +28,9 @@
 
 BEGIN;
 
+-- Fail fast instead of queueing ledger reads behind a lock we cannot get.
+SET LOCAL lock_timeout = '5s';
+
 -- Set form of public.can_read_group(uuid): for every accounting_groups.id,
 --   id = ANY(public.readable_group_ids())  <=>  public.can_read_group(id).
 -- Policies compare against it through an InitPlan, so it runs once per
@@ -58,6 +61,8 @@ REVOKE ALL ON FUNCTION public.readable_group_ids() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.readable_group_ids() TO authenticated;
 COMMENT ON FUNCTION public.readable_group_ids() IS
   'Set form of can_read_group(uuid); keep both in sync (ledger_read_rls.test.sql).';
+COMMENT ON FUNCTION public.can_read_group(uuid) IS
+  'Per-group read check; readable_group_ids() is its set form used by the ledger RLS policies. Keep both in sync (ledger_read_rls.test.sql).';
 
 DROP POLICY IF EXISTS transactions_admin_all ON public.transactions;
 CREATE POLICY transactions_admin_all ON public.transactions

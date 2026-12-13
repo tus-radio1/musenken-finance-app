@@ -544,7 +544,7 @@ isOneToOne: false
             }[]
                            },
 "readable_group_ids":
-{ Args: Record<PropertyKey, never>; Returns: string[]
+{ Args: Record<PropertyKey, never>; Returns: (string)[]
                            },
 "receipt_reference_name":
 { Args: { "p_value": string }; Returns: string
