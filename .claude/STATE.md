@@ -135,7 +135,7 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 **Routing rule (user):** clear-spec / simple tasks → Codex Luna xhigh (`--model "${CODEX_MODEL_LUNA:-gpt-6-luna}" --config model_reasoning_effort=xhigh`); design / review / debugging → Sol. Implementers must not touch `.claude/STATE.md` (not even revert it).
 
 **Binding permission decisions (P1):** approvers = admin + 会計, never own rows, past fiscal years admin-only; admin may change own rows via edit form (audited, fail-closed); budget edit: admin always, 会計 current FY only; leaders cannot approve or edit others' rows; 部長/副部長 read the club ledger read-only. Details: `.claude/docs/plans/p1-typed-permissions.md` §10, `.claude/docs/plans/accounting-role-split.md`.
-**Known residual issues:** non-admin `deleteMember` 0-row/auth-cascade problem; admin can self-approve in two logged steps; orphaned storage files; `TransferForm` not mounted; no `financial_accounts` / audit-log UI.
+**Known residual issues:** non-admin `deleteMember` 0-row/auth-cascade problem; admin self-row approval change is allowed by policy and flagged for review on 変更履歴 (#72); orphaned storage files; `TransferForm` not mounted; no `financial_accounts` / audit-log UI.
 
 **Environment notes:**
 - Prefix commands with `export PATH=/home/yuulis/.nvm/versions/node/v24.21.0/bin:$PATH` (else node v18 + Windows codex shim → "Missing optional dependency @openai/codex-linux-x64").

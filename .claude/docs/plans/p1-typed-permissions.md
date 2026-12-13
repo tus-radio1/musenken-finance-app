@@ -365,3 +365,17 @@ Amendment (user, 2026-10-22): in the edit form, a global admin may change approv
 - Step 11 (PR-B) must keep this admin path working: the self-approval / creator guard applies to non-admin
   Data API writers only (the `is_admin()` exemption stays), so an admin's own-row correction is not blocked by
   the trigger. Its pgTAP suite must include "admin changes approval_status on own row → allowed".
+
+### Amendment (user, 2026-12-14, Issue #72)
+
+- The break-glass path is kept: a global admin may still change approval fields on their own transactions
+  from the edit form. It is made visible instead of forbidden.
+- The marker (`new_data.break_glass = "admin_self_row_correction"`) is written by the database row trigger
+  `private.audit_row_change()`, not by the app (the app-side audit writer was removed with the move to row
+  triggers). The audit row is written in the same transaction, so a failed audit write still aborts the change.
+- "Own row" means `created_by` is the admin before OR after the change. The marker is also written when an
+  admin takes over a row that already carries a decision, and when an admin inserts their own row in a decided
+  state through the Data API (transfers excluded).
+- Review: the 変更履歴 screen (`/audit-logs`) has a 確認対象 filter ("管理者の自己修正（要確認）") and highlights
+  marked rows with a before/after approval summary, so other admins / 会計 can review them periodically.
+- Design and rationale: `.claude/docs/plans/issue-72-break-glass-visibility.md`.

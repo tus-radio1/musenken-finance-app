@@ -190,7 +190,9 @@ export function canEditTransaction(
 /**
  * 編集フォームから承認項目（approval_status / approved_by / approved_at /
  * rejected_reason）を直接変更できるか。
- *   - 管理者: 常に可。自分の取引の場合は監査ログ必須の break-glass 修正。
+ *   - 管理者: 常に可。自分の取引（変更前後どちらかで申請者が自分）の場合も可。
+ *     DB の監査トリガーが変更履歴に `break_glass: "admin_self_row_correction"` を付け、
+ *     変更履歴画面の「確認対象」で他の管理者・会計が確認する（#72）。
  *   - 会計: 自分の取引以外、かつ現年度のみ。
  */
 export function canSetApprovalFieldsDirectly(
