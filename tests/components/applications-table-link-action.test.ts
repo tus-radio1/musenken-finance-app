@@ -12,8 +12,11 @@ vi.mock("@/components/filters/use-filter-params", () => ({
 }));
 // The row actions are exercised on their own; here only the props the table hands over matter.
 vi.mock("@/components/transaction-row-actions", () => ({
-  TransactionRowActions: (props: { transaction: { id: string }; linkSubsidy?: { items: unknown[] } }) =>
-    createElement("span", { "data-row": props.transaction.id, "data-link": props.linkSubsidy ? `yes:${props.linkSubsidy.items.length}` : "no" }),
+  TransactionRowActions: (props: { transaction: { id: string }; linkSubsidy?: { items: unknown[] }; canUnlink?: boolean }) =>
+    createElement("span", {
+      "data-row": props.transaction.id, "data-link": props.linkSubsidy ? `yes:${props.linkSubsidy.items.length}` : "no",
+      "data-unlink": props.canUnlink ? "yes" : "no",
+    }),
 }));
 
 const group = "33333333-3333-4333-8333-333333333333";
@@ -52,5 +55,38 @@ describe("ApplicationsTable 支援金品目に紐付け", () => {
 
   it("offers nothing while the purchase feature is off", () => {
     expect(render([row("own")], { subsidyPurchaseEnabled: false })).not.toContain("data-link=\"yes");
+  });
+});
+
+describe("ApplicationsTable 支援金の紐付けを外す (issue #215 B2)", () => {
+  const purchase = { role: "purchase", items: [{ id: item.id, name: "測定器", status: "accounting_received", version: 3, allocated_amount: 3000 }] };
+  const accounting = buildRoleAccess([{ name: "会計", type: "accounting", accountingGroupId: null }]);
+  const unlinkRows = (html: string) => [...html.matchAll(/data-row="([^"]+)" data-link="[^"]*" data-unlink="yes"/g)].map((m) => m[1]);
+
+  it("hands the unlink action to the creator of a pending linked expense in the desktop table", () => {
+    const html = render([
+      row("own", { subsidy_link: purchase }),
+      row("approved", { approval_status: "approved", subsidy_link: purchase }),
+      row("refunded", { approval_status: "refunded", subsidy_link: purchase }),
+      row("others", { created_by: "someone", subsidy_link: purchase }),
+      row("plain"),
+      row("readonly", { isReadOnly: true, subsidy_link: purchase }),
+    ]);
+    // The mobile card hands over the same canUnlink(tx); its actions only render once a card is opened.
+    expect(unlinkRows(html)).toEqual(["own"]);
+  });
+
+  it("also offers it to 会計 for another member's pending or approved linked expense, never for a refunded one", () => {
+    const html = render([
+      row("pending", { created_by: "someone", subsidy_link: purchase }),
+      row("approved", { created_by: "someone", approval_status: "approved", subsidy_link: purchase }),
+      row("refunded", { created_by: "someone", approval_status: "refunded", subsidy_link: purchase }),
+      row("rejected", { created_by: "someone", approval_status: "rejected", subsidy_link: purchase }),
+    ], { access: accounting });
+    expect(unlinkRows(html)).toEqual(["pending", "approved"]);
+  });
+
+  it("does not depend on the purchase feature flag (removal keeps working with it off)", () => {
+    expect(unlinkRows(render([row("own", { subsidy_link: purchase })], { subsidyPurchaseEnabled: false }))).toEqual(["own"]);
   });
 });

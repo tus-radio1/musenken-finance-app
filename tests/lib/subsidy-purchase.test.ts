@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Constants } from "@/lib/database.types";
-import { allocationTotal, purchaseRemainder, isConfirmedPurchase, purchaseAllocationSchema, purchaseSchema, purchaseAllocationsSchema, recordSubsidyPurchaseSchema, updateLinkedPurchaseSchema, decideLinkedPurchaseSchema, purchaseErrorKey, purchaseErrorMessage, PURCHASE_ERROR_MESSAGES, purchaseResultSchema, purchaseExpectations, isPurchaseSubmission, purchaseAllocationsSubmittable, linkHasPreApprovalItem, PRE_APPROVAL_LINK_NOTICE } from "@/lib/subsidy-purchase";
+import { allocationTotal, purchaseRemainder, isConfirmedPurchase, purchaseAllocationSchema, purchaseSchema, purchaseAllocationsSchema, recordSubsidyPurchaseSchema, updateLinkedPurchaseSchema, decideLinkedPurchaseSchema, purchaseErrorKey, purchaseErrorMessage, PURCHASE_ERROR_MESSAGES, purchaseResultSchema, purchaseExpectations, isPurchaseSubmission, purchaseAllocationsSubmittable, linkHasPreApprovalItem, PRE_APPROVAL_LINK_NOTICE, unlinkSubsidyPurchaseSchema, unlinkItemBlockReason, UNLINK_ERROR_MESSAGES, PURCHASE_OPERATIONS } from "@/lib/subsidy-purchase";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const other = "22222222-2222-4222-8222-222222222222";
@@ -134,5 +134,40 @@ describe("pre-approval links (issue #215)", () => {
   it("maps the linked-content lock for purchase actions", () => {
     expect(purchaseErrorKey({ code: "42501", message: "subsidy_item_linked_content_locked" })).toBe("subsidy_item_linked_content_locked");
     expect(purchaseErrorMessage("subsidy_item_linked_content_locked")).toContain("申請額は審査通過前のみ変更できます");
+  });
+});
+
+describe("unlink_subsidy_purchase (issue #215 B2)", () => {
+  const input = { transaction_id: other, expected_tx_version: 2, expected_items: expected, reason: null };
+  it("accepts a null or trimmed reason and rejects unknown keys, a missing version and empty expectations", () => {
+    expect(unlinkSubsidyPurchaseSchema.safeParse(input).success).toBe(true);
+    expect(unlinkSubsidyPurchaseSchema.parse({ ...input, reason: "  重複  " }).reason).toBe("重複");
+    expect(unlinkSubsidyPurchaseSchema.safeParse({ ...input, reason: "x".repeat(1001) }).success).toBe(false);
+    expect(unlinkSubsidyPurchaseSchema.safeParse({ ...input, allocations: [] }).success).toBe(false);
+    expect(unlinkSubsidyPurchaseSchema.safeParse({ ...input, expected_tx_version: 0 }).success).toBe(false);
+    expect(unlinkSubsidyPurchaseSchema.safeParse({ ...input, expected_items: [] }).success).toBe(false);
+    expect(unlinkSubsidyPurchaseSchema.safeParse({ ...input, reason: undefined }).success).toBe(false);
+  });
+  it("is a known purchase operation, so its RPC result is accepted", () => {
+    expect(PURCHASE_OPERATIONS).toContain("unlink_subsidy_purchase");
+    const result = { schema_version: 1, operation: "unlink_subsidy_purchase", transaction_id: id, transaction_version: 3, approval_status: "approved",
+      items: expected, noop: false, replayed: false, old_receipt_url: "a/r.jpg", new_receipt_url: "a/r.jpg" };
+    expect(purchaseResultSchema.safeParse(result).success).toBe(true);
+  });
+  it.each([
+    ["unexecuted", "再開"],
+    ["receipt_received", "審査通過に戻して"],
+    ["receipt_submitted", "提出済み"],
+    ["paid", "提出済み"],
+  ])("explains in advance that a %s item blocks the unlink", (status, text) => {
+    expect(unlinkItemBlockReason({ items: [{ id, name: "a", status: "approved" }, { id: other, name: "b", status }] })).toContain(text);
+  });
+  it.each(["pending", "accounting_received", "application_in_progress", "approved", "rejected", "application_rejected", null])(
+    "does not block on a %s item", (status) => expect(unlinkItemBlockReason({ items: [{ id, name: "a", status }] })).toBeNull());
+  it("has Japanese text for every refusal it overrides, all of them real purchase error keys", () => {
+    for (const [key, text] of Object.entries(UNLINK_ERROR_MESSAGES)) {
+      expect(Object.hasOwn(PURCHASE_ERROR_MESSAGES, key)).toBe(true);
+      expect(text).toMatch(/[ぁ-んァ-ン一-龥]/);
+    }
   });
 });

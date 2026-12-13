@@ -3,10 +3,10 @@
 import { useRouter } from "next/navigation";
 import { Input } from "@/components/ui/input";
 import { deleteLinkedPurchase } from "@/app/(authenticated)/subsidies/purchase-actions";
-import { purchaseExpectations, isConfirmedPurchase, purchaseErrorMessage } from "@/lib/subsidy-purchase";
+import { purchaseExpectations, isConfirmedPurchase, purchaseErrorMessage, unlinkItemBlockReason } from "@/lib/subsidy-purchase";
 import type { TransactionSubsidyLink } from "@/lib/ledger";
 import { useState } from "react";
-import { Link2, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
+import { Link2, MoreHorizontal, Pencil, Trash2, Unlink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -28,6 +28,7 @@ import { toast } from "sonner";
 import { TransactionForm } from "@/components/transaction-form";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
 import { LinkOwnExpenseDialog } from "@/components/transaction/link-own-expense-dialog";
+import { UnlinkSubsidyDialog } from "@/components/transaction/unlink-subsidy-dialog";
 import { LINK_OWN_EXPENSE_RECEIPT_REQUIRED_MESSAGE, type ExpenseSubsidyItem } from "@/lib/expense-subsidy-items";
 
 type LedgerTransaction = {
@@ -76,6 +77,8 @@ type Props = {
   financialAccountLoadError?: boolean;
   /** Offer 「支援金品目に紐付け」 for the actor's own pending expense (issue #215). */
   linkSubsidy?: { items: ExpenseSubsidyItem[]; groups: Category[]; itemsLoadError?: boolean };
+  /** Offer 「支援金の紐付けを外す」 on a linked purchase (issue #215 B2); the caller decides with canUnlinkSubsidyPurchase. */
+  canUnlink?: boolean;
 };
 
 export function TransactionRowActions({
@@ -92,6 +95,7 @@ export function TransactionRowActions({
   canSelectFinancialAccount = false,
   financialAccountLoadError = false,
   linkSubsidy,
+  canUnlink = false,
 }: Props) {
   const router = useRouter();
   const linked = transaction.subsidy_link?.role === "purchase" ? transaction.subsidy_link : null;
@@ -100,6 +104,7 @@ export function TransactionRowActions({
   const [deleting, setDeleting] = useState(false);
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isLinkOpen, setIsLinkOpen] = useState(false);
+  const [unlinkTarget, setUnlinkTarget] = useState<LedgerTransaction | null>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(transaction);
 
@@ -124,8 +129,9 @@ export function TransactionRowActions({
   };
 
   if (refunded) return <span className="text-xs text-muted-foreground">{purchaseErrorMessage("subsidy_transition_consult_required")}</span>;
-  if (!canEdit && !canDelete && !linkSubsidy) return null;
+  if (!canEdit && !canDelete && !linkSubsidy && !canUnlink) return null;
   const hasReceipt = !!transaction.receipt_url;
+  const unlinkBlocked = canUnlink && linked ? unlinkItemBlockReason(linked) : null;
   return (
     <>
       <DropdownMenu>
@@ -148,6 +154,15 @@ export function TransactionRowActions({
               <span>
                 支援金品目に紐付け
                 {!hasReceipt && <span className="block text-xs text-muted-foreground">{LINK_OWN_EXPENSE_RECEIPT_REQUIRED_MESSAGE}</span>}
+              </span>
+            </DropdownMenuItem>
+          )}
+          {canUnlink && (
+            <DropdownMenuItem disabled={!!unlinkBlocked} onClick={() => setUnlinkTarget(transaction)}>
+              <Unlink className="mr-2 h-4 w-4" aria-hidden="true" />
+              <span>
+                支援金の紐付けを外す
+                {unlinkBlocked && <span className="block text-xs text-muted-foreground">{unlinkBlocked}</span>}
               </span>
             </DropdownMenuItem>
           )}
@@ -184,6 +199,14 @@ export function TransactionRowActions({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {canUnlink && (
+        <UnlinkSubsidyDialog
+          open={unlinkTarget !== null}
+          onOpenChange={(open) => { if (!open) setUnlinkTarget(null); }}
+          transaction={unlinkTarget ?? transaction}
+        />
+      )}
 
       {linkSubsidy && (
         <LinkOwnExpenseDialog

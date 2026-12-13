@@ -13,7 +13,7 @@ import { NO_TRANSFER_PAIRS, type TransferPair } from "@/lib/transfer-pairs";
 import { StatusBadge } from "@/components/status-badge";
 import { RejectedReasonDisplay } from "@/components/rejected-reason-display";
 import { EmptyState } from "@/components/feedback/empty-state";
-import { canCorrectLinkedPurchase, canDecideLinkedPurchase } from "@/lib/roles/permissions";
+import { canCorrectLinkedPurchase, canDecideLinkedPurchase, canUnlinkSubsidyPurchase } from "@/lib/roles/permissions";
 import { ApprovalActions } from "@/components/approval-actions";
 import { SubsidyRowBadge } from "./subsidy-row-badge";
 import { Button } from "@/components/ui/button";
@@ -284,6 +284,7 @@ export function LedgerMobileCards({
                         categories={categoriesForSelected}
                         canEdit={canEdit}
                         canDelete={canDelete}
+                        canUnlink={!isReadOnly && canUnlinkSubsidyPurchase(access, r, currentProfileId ?? "")}
                         canChangeApprovalStatus={canChangeApprovalStatus}
                         userRole={userRoleStr}
                         users={users}

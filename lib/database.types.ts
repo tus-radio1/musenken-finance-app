@@ -570,6 +570,9 @@ isOneToOne: false
 "toggle_accounting_group_active":
 { Args: { "p_group_id": string,"p_is_active": boolean }; Returns: string
                            },
+"unlink_subsidy_purchase":
+{ Args: { "p_expected_items": Json,"p_expected_tx_version": number,"p_reason": string,"p_transaction_id": string }; Returns: Json
+                           },
 "update_linked_purchase":
 { Args: { "p_allocations": Json,"p_changes": Json,"p_expected_items": Json,"p_expected_tx_version": number,"p_reason": string,"p_transaction_id": string }; Returns: Json
                            },
