@@ -120,6 +120,11 @@ export default withSentryConfig(nextConfig, {
   project: SENTRY_PROJECT,
   telemetry: false,
   silent: true,
+  // `silent` hides the upload log, so surface a failed release or upload (an
+  // expired or wrong token) as a build warning. The build itself continues.
+  errorHandler: (err) => {
+    console.warn(`[sentry] source map upload failed: ${err.message}`);
+  },
   // `delete: true` removes every client source map from the build output after
   // the upload, so none is ever served. It is explicit rather than relying on
   // the SDK default.
