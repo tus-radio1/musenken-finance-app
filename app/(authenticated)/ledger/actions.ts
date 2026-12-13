@@ -11,6 +11,7 @@
 
 import {
   fetchLedgerTransactionsSchema,
+  fetchWalletBalancesSchema,
   createTransferSchema,
   updateTransferSchema,
   deleteTransferSchema,
@@ -20,10 +21,11 @@ import { resolveAuthWithRoles } from "@/lib/auth/context";
 import { revalidatePath } from "next/cache";
 import {
   canCreateClubTransaction,
+  canViewClubLedger,
   isAdminOrAccounting,
   isTier7,
 } from "@/lib/roles/permissions";
-import { readLedgerTransactions } from "@/lib/ledger-data";
+import { readLedgerTransactions, readWalletBalances } from "@/lib/ledger-data";
 
 // Raised by the transfer RPCs when no fiscal year covers the date (Issue #66).
 const TRANSFER_NO_FISCAL_YEAR_MESSAGE = "No fiscal year covers the transfer date";
@@ -94,6 +96,32 @@ export async function fetchLedgerTransactions(params: {
   const access = authResult.access;
 
   return readLedgerTransactions(auth, access, params);
+}
+
+/**
+ * Club-wide wallet balances alone (Issue #194). The club ledger refreshes them
+ * when a transaction of any group changes, without reloading the whole ledger.
+ */
+export async function fetchWalletBalances(params: { fyYear?: number }) {
+  const validation = validateInput(fetchWalletBalancesSchema, params);
+  if (!validation.success) {
+    return { error: "入力データが不正です" as const };
+  }
+
+  const authResult = await resolveAuthWithRoles();
+  if (!authResult.ok) return { error: authResult.error };
+  if (!canViewClubLedger(authResult.access)) {
+    return { error: "アクセス権限がありません" as const };
+  }
+
+  const walletBalances = await readWalletBalances(
+    authResult.context.supabase,
+    params.fyYear,
+  );
+  if (walletBalances === null) {
+    return { error: "データの取得に失敗しました" as const };
+  }
+  return { walletBalances };
 }
 
 /**

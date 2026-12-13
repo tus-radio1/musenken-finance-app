@@ -95,6 +95,11 @@ export const fetchLedgerTransactionsSchema = z.object({
   fyYear: z.number().int().optional(),
 });
 
+/** fetchWalletBalances */
+export const fetchWalletBalancesSchema = z.object({
+  fyYear: z.number().int().optional(),
+});
+
 /** updateUserPassword */
 export const updateUserPasswordSchema = z.object({
   password: z

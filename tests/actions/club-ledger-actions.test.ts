@@ -22,6 +22,7 @@ vi.mock("@/lib/auth/context", () => ({
 }));
 const {
   fetchLedgerTransactions,
+  fetchWalletBalances,
   fetchFinancialAccounts,
   createTransfer,
   updateTransfer,
@@ -80,6 +81,54 @@ it("denies club ledger access to a general member before reading transactions", 
   expect(await fetchLedgerTransactions({ accountingGroupId: CLUB, fyYear: 2026 }))
     .toEqual({ error: "アクセス権限がありません" });
   expect(db.calls.map((call) => call.table)).toEqual(["accounting_groups"]);
+});
+
+describe("fetchWalletBalances (Issue #194)", () => {
+  it("returns the club-wide balances for a viewer of the club ledger", async () => {
+    roleName = "部長";
+    const balances = [{ id: WALLET, name: "金庫", is_active: true, balance: "250" }];
+    rpc.mockResolvedValue({ data: balances, error: null });
+
+    const result = await fetchWalletBalances({ fyYear: 2026 });
+
+    expect(result).toEqual({
+      walletBalances: [{ id: WALLET, name: "金庫", is_active: true, balance: 250 }],
+    });
+    expect(rpc).toHaveBeenCalledWith("get_wallet_balances", { p_fiscal_year_id: 2026 });
+    expect(db.calls).toEqual([]);
+  });
+
+  it("reads without a fiscal year cut-off when none is given", async () => {
+    roleName = "会計";
+    rpc.mockResolvedValue({ data: [], error: null });
+
+    expect(await fetchWalletBalances({})).toEqual({ walletBalances: [] });
+    expect(rpc).toHaveBeenCalledWith("get_wallet_balances", {});
+  });
+
+  it("denies a general member before calling the RPC", async () => {
+    roleName = "一般部員";
+
+    expect(await fetchWalletBalances({ fyYear: 2026 })).toEqual({ error: "アクセス権限がありません" });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects an invalid fiscal year before calling the RPC", async () => {
+    roleName = "会計";
+
+    expect(await fetchWalletBalances({ fyYear: 2026.5 })).toEqual({ error: "入力データが不正です" });
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("reports an error instead of zero balances when the RPC fails", async () => {
+    roleName = "会計";
+    rpc.mockResolvedValue({ data: null, error: { message: "boom" } });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    expect(await fetchWalletBalances({ fyYear: 2026 })).toEqual({ error: "データの取得に失敗しました" });
+    expect(logged).toHaveBeenCalled();
+    logged.mockRestore();
+  });
 });
 
 describe("createTransfer fiscal year (Issue #66)", () => {
