@@ -5,6 +5,7 @@
 | ファイル | 実行契機 | 内容 |
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | `develop` / `main` 向け PR と push | `app` ジョブで lint、型検査、テスト、ビルドを実行し、`db` ジョブでローカル Supabase の reset、seed、lint を検証し、`e2e` ジョブで Playwright の E2E を実行します。push のときは、`app`・`db`・`e2e` がすべて成功した場合に限り、`db-changes`・`deploy-gate`・`deploy-db` が Supabase へマイグレーションを適用します（次節）。年度切替 cron も SQL マイグレーションで更新されます。 |
+| `.github/workflows/backup.yml` | 毎週月曜 03:17（JST）の `schedule`（`main` のみ）と `workflow_dispatch` | 本番の DB と領収書を暗号化して B2 に複製します。詳細は下の「週次バックアップ」を参照してください。 |
 
 `.github/workflows/deploy-db.yml` は廃止しました（Issue #73）。DB のデプロイは `ci.yml` の中で、CI の成功を待ってから実行します。
 
@@ -35,6 +36,24 @@
 | `Backup scripts unit tests` / `Install backup tools` / `Backup smoke test` | 単体テスト（`test-run-quiet.sh`、`test-check-dump.sh`）のあと、`install-tools.sh` で `age` と、SHA256 を固定した `rclone` を入れます。`smoke-test.sh` は、その場で作った一時的な `age` 鍵と、ローカル Supabase のデモ用 S3 キーだけを使います。`dump-db.sh` で DB を暗号化して取り出し、復号して `check-dump.sh` を通す往復を確認します。続いて `copy-receipts.sh` で、ローカルの `receipts` を、暗号化した別ディレクトリへ複製します。ページをまたぐ一覧、バイト単位の一致、2 回目に何も転送しないこと、元のファイルを消しても複製が残ることを確認します。失敗する場合は、公開ログにオブジェクト名が出ないことも確認します。外部サービスにはつながず、本番の鍵も使いません。 |
 
 このステップが壊れると、`db` が赤くなり、`deploy-db` も止まります。原因がスクリプトなら修正し、一時的な外部要因（ダウンロード失敗など）なら再実行してください。
+
+### 週次バックアップ（`backup.yml`）
+
+`.github/workflows/backup.yml` は、本番の DB と `receipts` バケットを暗号化して Backblaze B2 に複製します（Issue #75）。実際の処理は `scripts/backup/` のスクリプトが行い、ワークフローは順番に呼び出すだけです。手順と復元は [../operations/backup-restore.md](../operations/backup-restore.md) にあります。
+
+| 項目 | 内容 |
+| --- | --- |
+| 実行契機 | 毎週日曜 18:17（UTC）、つまり月曜 03:17（JST）の `schedule` と、手動の `workflow_dispatch`。`pull_request` と `push` では動かないため、PR の CI には影響しません。ジョブには `github.ref == 'refs/heads/main'` の条件があり、`main` 以外では実行されません。 |
+| 権限と同時実行 | `permissions` は `contents: read` のみ。`concurrency` のグループは `backup` で、実行中のものは取り消しません。ジョブのタイムアウトは 60 分です。 |
+| Environment | `backup`。Deployment branches は `main` のみで、Required reviewers は付けません（無人で動かすため）。`deployment: false` を指定しているので、デプロイの記録は作られません。secret と variable の一覧は [backup-restore.md](../operations/backup-restore.md) の S4 にあります。 |
+| 実行の流れ | 事前確認（空の secret・variable があれば、名前だけを挙げて失敗する）→ Healthchecks に `/start` → チェックアウト（`persist-credentials: false`）→ ツールの導入 → DB の dump と暗号化 → 領収書の複製と暗号化した一覧の作成 → 手元で `sha256sum -c` を確認 → 実行ディレクトリを B2 の `db/<日付>-<run_id>-<run_attempt>/` にアップロード → アップロード後に `rclone check --one-way` で内容を照合 → 最後に `COMPLETE` を置く → 成功を ping。いずれかが失敗したら、最後のステップが `/fail` を ping します。 |
+| 再実行 | 実行ごとに別のディレクトリ名（`run_attempt` を含む）を使うため、再実行が途中までのアップロードとぶつかりません。復元に使えるのは、`COMPLETE` があり、`sha256sum -c` が通るディレクトリだけです。 |
+| 秘密情報の扱い | secret は、必要なステップの `env:` でだけ渡し、`run:` の中に `${{ secrets.* }}` を書きません。ping の URL は表示しません。外部コマンドの出力はスクリプトが非公開のファイルに退避し、公開ログには固定のメッセージと件数だけを出します。アーティファクトはアップロードしません。 |
+| 第三者の Action | このジョブは本番 DB の接続情報を持つため、`actions/checkout` と `supabase/setup-cli` はコミット SHA で固定しています。更新するときは、SHA とコメントのバージョンを一緒に変えます。 |
+
+`backup` Environment は、`ci.yml` の `deploy-db` が使う `staging` / `production` とは別物です。`deploy-db` だけが `staging` と `production` の Environment を使う、という決まり（`ci.yml` の INVARIANT）は変わりません。`scripts/ci/db-deploy-needed.sh` は、この 2 つの Environment のデプロイ記録を「`deploy-db` が書いたもの」とみなして判定するので、`backup.yml` を含む他のジョブやワークフローでは、`environment: staging` や `environment: production` を使わないでください。
+
+初回は、secret・variable を設定し終えてから、`main` で Actions の Backup を `Run workflow` で 1 回動かして確認します。失敗したときは、失敗したステップ名と、ログに出る `[upload run directory] failed (exit N)` のようなラベルから原因を探します（ログに値は出ません）。ワークフローを止めたいときは、Actions の画面で無効にするか、このファイルを戻します。すでに書き込まれたバックアップは、CI のキーでは削除できないので影響を受けません。
 
 ### CI の安定化策
 

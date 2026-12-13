@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readLedgerTransactions } from "@/lib/ledger-data";
+import { calculateLedgerTotals } from "@/lib/ledger";
 import { buildRoleAccess } from "@/lib/roles/parse";
 import type { AuthContext } from "@/lib/auth/types";
 import { createSupabaseMock } from "../helpers/supabase-mock";
@@ -367,5 +368,142 @@ describe("club-wide wallet balances in the shared ledger reader (Issue #67)", ()
 
     expect(result).toEqual({ error: "アクセス権限がありません" });
     expect(calls.some((call) => call.op === "rpc")).toBe(false);
+  });
+});
+
+describe("paged transaction read in the shared ledger reader (Issue #78)", () => {
+  const groupRow = { data: { id: "group", type: "general" } };
+  const rangeOf = (call: { filters: Array<{ method: string; args: unknown[] }> }) =>
+    call.filters.find((filter) => filter.method === "range")?.args;
+  const makeRows = (count: number, offset: number) =>
+    Array.from({ length: count }, (_, index) => {
+      const n = offset + index;
+      return {
+        id: `tx-${String(n).padStart(5, "0")}`,
+        created_by: "member",
+        financial_account_id: "wallet",
+        // Alternate income and expense so both totals are exercised.
+        amount: n % 2 === 0 ? 300 : -100,
+        date: "2026-10-01",
+        transaction_kind: n % 2 === 0 ? "income" : "expense",
+        approval_status: "approved",
+      };
+    });
+  const txCalls = (calls: Array<{ table: string; filters: Array<{ method: string; args: unknown[] }> }>) =>
+    calls.filter((call) => call.table === "transactions");
+
+  it("returns every row across pages so the totals match the sum over all rows", async () => {
+    const rest = 234;
+    const { client } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return groupRow;
+      if (call.table === "transactions") {
+        return { data: rangeOf(call)?.[0] === 0 ? makeRows(1000, 0) : makeRows(rest, 1000) };
+      }
+      return { data: [] };
+    });
+
+    const result = await readLedgerTransactions({ supabase: client } as unknown as AuthContext, access, params, lookups);
+
+    if (!result.data) throw new Error("Expected ledger data");
+    expect(result.data).toHaveLength(1000 + rest);
+    expect(new Set(result.data.map((row) => row.id)).size).toBe(1000 + rest);
+    const all = [...makeRows(1000, 0), ...makeRows(rest, 1000)];
+    const expectedIncome = all.filter((row) => row.amount > 0).reduce((sum, row) => sum + row.amount, 0);
+    const expectedExpense = all.filter((row) => row.amount < 0).reduce((sum, row) => sum - row.amount, 0);
+    const totals = calculateLedgerTotals(result.data, 0, 0);
+    expect(totals.income).toBe(expectedIncome);
+    expect(totals.expense).toBe(expectedExpense);
+    expect(totals.budgetRemaining).toBe(expectedIncome - expectedExpense);
+  });
+
+  it("pages with range(0,999) then range(1000,1999) ordered by date desc then id", async () => {
+    const { client, calls } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return groupRow;
+      if (call.table === "transactions") {
+        return { data: rangeOf(call)?.[0] === 0 ? makeRows(1000, 0) : makeRows(5, 1000) };
+      }
+      return { data: [] };
+    });
+
+    await readLedgerTransactions({ supabase: client } as unknown as AuthContext, access, params, lookups);
+
+    const pages = txCalls(calls);
+    expect(pages.map(rangeOf)).toEqual([[0, 999], [1000, 1999]]);
+    for (const page of pages) {
+      const orders = page.filters.filter((filter) => filter.method === "order");
+      expect(orders.map((filter) => filter.args)).toEqual([
+        ["date", { ascending: false }],
+        ["id", { ascending: true }],
+      ]);
+      expect(page.filters).toContainEqual({ method: "eq", args: ["accounting_group_id", "group"] });
+      expect(page.filters).toContainEqual({ method: "is", args: ["deleted_at", null] });
+      expect(page.filters).toContainEqual({ method: "eq", args: ["fiscal_year_id", 2026] });
+    }
+  });
+
+  it("fails closed without partial data when the second page errors", async () => {
+    const { client } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return groupRow;
+      if (call.table === "transactions") {
+        return rangeOf(call)?.[0] === 0
+          ? { data: makeRows(1000, 0) }
+          : { data: null, error: { message: "unavailable" } };
+      }
+      return { data: [] };
+    });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = await readLedgerTransactions({ supabase: client } as unknown as AuthContext, access, params, lookups);
+      expect(result).toEqual({ error: "データの取得に失敗しました" });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("terminates after an empty page when exactly 1000 rows exist", async () => {
+    const { client, calls } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return groupRow;
+      if (call.table === "transactions") {
+        return { data: rangeOf(call)?.[0] === 0 ? makeRows(1000, 0) : [] };
+      }
+      return { data: [] };
+    });
+
+    const result = await readLedgerTransactions({ supabase: client } as unknown as AuthContext, access, params, lookups);
+
+    expect(result.data).toHaveLength(1000);
+    expect(txCalls(calls).map(rangeOf)).toEqual([[0, 999], [1000, 1999]]);
+  });
+
+  it("omits the fiscal-year filter when no fiscal year is requested", async () => {
+    const { client, calls } = createSupabaseMock((call) =>
+      call.table === "accounting_groups" ? groupRow : { data: [] });
+
+    await readLedgerTransactions({ supabase: client } as unknown as AuthContext, access, { accountingGroupId: "group" }, lookups);
+
+    expect(txCalls(calls)[0].filters.some((filter) => filter.args[0] === "fiscal_year_id")).toBe(false);
+  });
+
+  it("pages legacy subsidy items and keeps them all", async () => {
+    const item = (n: number) => ({
+      id: `item-${String(n).padStart(4, "0")}`, name: `Item ${n}`, requested_amount: 1000,
+      approved_amount: 1000, actual_amount: 1000, created_at: "2026-08-01", applicant_id: "member",
+      receipt_date: null, status: "approved", ledger_mode: "legacy_virtual",
+    });
+    const { client, calls } = createSupabaseMock((call) => {
+      if (call.table === "accounting_groups") return groupRow;
+      if (call.table === "subsidy_items") {
+        return { data: rangeOf(call)?.[0] === 0 ? Array.from({ length: 1000 }, (_, i) => item(i)) : [item(1000)] };
+      }
+      return { data: [] };
+    });
+
+    const result = await readLedgerTransactions({ supabase: client } as unknown as AuthContext, access, params, lookups);
+
+    const pages = calls.filter((call) => call.table === "subsidy_items");
+    expect(pages.map(rangeOf)).toEqual([[0, 999], [1000, 1999]]);
+    expect(pages[0].filters).toContainEqual({ method: "order", args: ["id", { ascending: true }] });
+    // Each approved legacy item synthesizes an expense and an income row.
+    expect(result.data).toHaveLength(1001 * 2);
   });
 });
