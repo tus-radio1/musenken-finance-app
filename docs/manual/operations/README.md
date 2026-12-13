@@ -16,9 +16,9 @@
 | バックアップ用のスクリプトと CI の確認 | 導入済み（`scripts/backup/`。CI の `db` ジョブで、秘密情報なしで毎回確認する） |
 | 週次のバックアップ用ワークフロー | 導入済みだが、`main` へのリリースと最初の手動実行で動作を確認するまでは、本番のバックアップは取られていない（`.github/workflows/backup.yml`。確認後は、毎週月曜 03:17（JST）に `main` で動く。`workflow_dispatch` で手動実行もできる） |
 | 年度切替の死活通知（マイグレーション） | 導入済み（`supabase/migrations/20261213100000_fiscal_year_rollover_heartbeat.sql`。本番の Vault に URL を登録するまでは、通知は送られない） |
-| Sentry によるエラー監視 | （PR で導入予定） |
+| Sentry によるエラー監視 | 導入済みだが、DSN（`NEXT_PUBLIC_SENTRY_DSN`）を設定して再デプロイするまでは何も送らない（monitoring.md の設定 S8）。確認用の画面は `/admin/monitoring` |
 
-外部サービスの準備（backup-restore.md の準備手順）が済んでいないと、週次のバックアップは事前確認で失敗する。Sentry が入るまでは、アプリのエラーの通知も来ない。外部サービスの準備は、仕組みの PR の公開前に済ませておく。
+外部サービスの準備（backup-restore.md の準備手順）が済んでいないと、週次のバックアップは事前確認で失敗する。Sentry は、DSN を設定するまで、アプリのエラーの通知も来ない。外部サービスの準備は、仕組みの PR の公開前に済ませておく。
 
 ## 守ること
 

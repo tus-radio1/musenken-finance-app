@@ -150,14 +150,17 @@ select vault.update_secret(
 
 ## 4. Sentry
 
-アプリのエラーを、Sentry の Developer プラン（無料）で受け取る（PR で導入予定）。アカウントは部の Gmail で作る（1 ユーザーの制限があるため、共有のアカウントになる）。
+アプリのエラーを、Sentry の Developer プラン（無料）で受け取る。コードは導入済みで、DSN を設定するまでは何も送らない。アカウントは部の Gmail で作る（1 ユーザーの制限があるため、共有のアカウントになる）。
 
 ### 送るもの・送らないもの
 
-- 送る: サーバー側（画面の描画、Route Handler、Server Action）で起きた例外と、ブラウザで起きた例外。例外の種類とメッセージ、スタックトレース、タグ、リリースと環境、リクエストの URL のパス。
-- 送らない: リクエストの本文、Cookie、ヘッダー、クエリ文字列、ユーザー情報、パンくずの内容。性能の計測（tracing）と画面の録画（Replay）は使わない。
+- 送る: サーバー側（画面の描画、Route Handler、Server Action）で起きた例外と、ブラウザで起きた例外。例外の種類とメッセージ、スタックトレース（関数名と行番号だけ）、タグ、リリースと環境、リクエストの URL のパス（クエリ文字列は除く）。
+- 送らない: リクエストの本文、Cookie、ヘッダー、クエリ文字列、ユーザー情報、付随データ（`extra`）、パンくずの付随データ、スタックの変数値とソースの抜粋、ホスト名。性能の計測（tracing）と画面の録画（Replay）は使わない。
+- 「送るもの」は許可リスト方式で組み立てる（`lib/sentry-options.ts`）。リストにない項目は、新しく増えても送られない。
 - 個人情報の扱い: `sendDefaultPii` を無効にする。そのうえで、送る文字列の中のメールアドレスと 7 桁の学籍番号を伏せ字にする（エラーメッセージに紛れ込むことがあるため）。Sentry 側でも、Data Scrubber と、IP アドレスを保存しない設定を有効にする。ユーザーの紐付け（`setUser`）はしない。
-- `app/` と `lib/` の `console.error` のうち、想定外の失敗を表すものは Sentry にも送る。入力の誤りのような通常の結果は送らない。
+- `app/` と `lib/` の `console.error` のうち、想定外の失敗を表すものは Sentry にも送る（`lib/report-error.ts` の `reportError`）。入力の誤り、権限がない、重複登録のような通常の結果は送らない。DB のエラーは、`message` と `code` だけを送り、`details` と `hint`（行の値が入ることがある）は送らない。
+- 次のエラーは無視する: ResizeObserver の警告、中断された通信（`AbortError`）。
+- DB 障害のように同じ失敗が繰り返されると、1 件ずつ送るので枠を速く使う。通知が来たら、原因を直すか、DSN を外して止める。
 
 ### 有効にする範囲
 
@@ -177,7 +180,15 @@ Developer プランの上限は、エラー 5,000 件、保持 30 日、1 ユー
 2. Settings → Security & Privacy で、Data Scrubber と既定の scrubber を有効にし、「Prevent storing IP addresses」を有効にする。
 3. Alerts で、新しい issue が出たときにメールで通知するルールを作る。
 4. Vercel の Environment Variables に、`NEXT_PUBLIC_SENTRY_DSN` を Production だけに設定し、再デプロイする。
-5. アプリを通して確認する。管理者でログインし、Sentry の PR で入る管理者用の確認機能（PR で導入予定）を使う。ブラウザのエラーと Server Action のエラーを 1 回ずつ起こし、どちらも Sentry に記録され、部の Gmail にメールが届くことを確認する。`sentry-cli send-event` では、メールの通知しか確認できず、CSP と SDK の接続は確認できない。
+5. アプリを通して確認する。管理者でログインし、`/admin/monitoring`（エラー通知の確認）を開く。「ブラウザ側のエラーを発生させる」と「サーバー側のエラーを発生させる」を 1 回ずつ押し、どちらも Sentry に記録され、部の Gmail にメールが届くことを確認する。`sentry-cli send-event` では、メールの通知しか確認できず、CSP と SDK の接続は確認できない。
+
+### スタックトレースを読みやすくする（任意）
+
+ビルドに `SENTRY_AUTH_TOKEN`（と `SENTRY_ORG`、`SENTRY_PROJECT`）があるときだけ、ビルド中にソースマップを Sentry へ送る。無いとき（CI、E2E、通常のビルド）は何も送らず、Sentry への通信も起きない。ブラウザ側のスタックトレースは、設定するまでは圧縮されたままで読みにくい。
+
+### 確認用の画面
+
+`/admin/monitoring` は、管理者だけが使える。管理者以外には「アクセス権限がありません」と表示し、Server Action を直接呼ばれても拒否する。エラーのメッセージは固定で、利用者のデータは含まない。送られたエラーは、Sentry で `Sentry monitoring check` を探すと見つかる。サイドバーにはリンクを置いていないので、URL を直接開く。
 
 ### 止めるとき
 
