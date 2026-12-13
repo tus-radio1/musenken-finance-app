@@ -15,6 +15,7 @@ import {
   updateUserPasswordSchema,
   validateInput,
 } from "@/lib/validations";
+import { reportError } from "@/lib/report-error";
 
 const FLAG_CLEAR_FAILED_ERROR =
   "パスワードは変更されましたが、変更状態の反映に失敗しました。時間をおいて別のパスワードでもう一度変更するか、部員管理の権限者に連絡してください";
@@ -69,7 +70,7 @@ export async function updateUserPassword(password: string) {
         error: "現在のパスワードと同じパスワードは使用できません",
       };
     }
-    console.error("[updateUserPassword] Auth update error:", error);
+    reportError(error, "updateUserPassword Auth update error");
     return { success: false, error: "パスワードの更新に失敗しました" };
   }
 
@@ -83,7 +84,7 @@ export async function updateUserPassword(password: string) {
     const { data: latest, error: latestError } =
       await admin.auth.admin.getUserById(user.id);
     if (latestError || !latest.user) {
-      console.error("[updateUserPassword] User re-read error:", latestError);
+      reportError(latestError, "updateUserPassword User re-read error");
       return { success: false, error: FLAG_CLEAR_FAILED_ERROR };
     }
     const latestState = evaluatePasswordChangeState(
@@ -98,7 +99,7 @@ export async function updateUserPassword(password: string) {
         app_metadata: CLEARED_PASSWORD_FLAGS,
       });
       if (clearError) {
-        console.error("[updateUserPassword] Flag clear error:", clearError);
+        reportError(clearError, "updateUserPassword Flag clear error");
         return { success: false, error: FLAG_CLEAR_FAILED_ERROR };
       }
     }
@@ -108,10 +109,10 @@ export async function updateUserPassword(password: string) {
   // flags were already cleared. The token hook validates the updated metadata.
   const { error: refreshError } = await supabase.auth.refreshSession();
   if (refreshError) {
-    console.error("[updateUserPassword] Session refresh error:", refreshError);
+    reportError(refreshError, "updateUserPassword Session refresh error");
     const { error: signOutError } = await supabase.auth.signOut();
     if (signOutError) {
-      console.error("[updateUserPassword] Sign-out after refresh failure:", signOutError);
+      reportError(signOutError, "updateUserPassword Sign-out after refresh failure");
     }
     revalidatePath("/settings");
     return { success: true, requiresLogin: true };

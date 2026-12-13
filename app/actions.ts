@@ -63,6 +63,7 @@ import {
 } from "@/lib/transaction-approval";
 import { isReceiptPathOwnedBy } from "@/lib/receipt-upload";
 import { removeReplacedReceipt, removeUnreferencedReceipt } from "@/lib/receipt-storage";
+import { captureError, reportError } from "@/lib/report-error";
 
 const RECEIPT_PATH_ERROR = "領収書URLの形式が不正です";
 // Shown when the fiscal-year lookup itself fails.
@@ -84,7 +85,7 @@ function fiscalYearFailureMessage(
   if (!fyError || fyError.code === POSTGREST_NO_ROWS_CODE) {
     return FISCAL_YEAR_NOT_FOUND_ERROR;
   }
-  console.error(`[${logLabel}] Fiscal year fetch error:`, fyError);
+  reportError(fyError, `${logLabel} Fiscal year fetch error`);
   return FISCAL_YEAR_LOOKUP_ERROR;
 }
 
@@ -123,7 +124,7 @@ async function checkFilingGroup(
     .maybeSingle();
 
   if (error) {
-    console.error("[checkFilingGroup] Group fetch error:", error);
+    reportError(error, "checkFilingGroup Group fetch error");
     return { ok: false, error: "会計グループの取得に失敗しました" };
   }
   if (!group) {
@@ -179,7 +180,7 @@ async function refuseSubsidyLinkedTransaction(
     .in("role", ["purchase", "grant"])
     .limit(1);
   if (links.error) {
-    console.error(`[${context}] Subsidy links read failed`, links.error);
+    reportError(links.error, `${context} Subsidy links read failed`);
     return { error: "紐付け情報の取得に失敗しました。再読み込みしてください" };
   }
   if (!links.data?.length) return null;
@@ -203,7 +204,7 @@ async function getDefaultCashWalletId(
     .limit(1)
     .maybeSingle();
   if (error) {
-    console.error("[getDefaultCashWalletId] Fetch error:", error);
+    reportError(error, "getDefaultCashWalletId Fetch error");
     return { id: null, error: true };
   }
   return { id: data?.id ?? null, error: false };
@@ -219,7 +220,7 @@ async function isActiveWallet(
     .eq("id", walletId)
     .maybeSingle();
   if (error) {
-    console.error("[isActiveWallet] Fetch error:", error);
+    reportError(error, "isActiveWallet Fetch error");
     return false;
   }
   return data?.is_active === true;
@@ -389,7 +390,7 @@ async function persistTransaction(
     .insert(insertData);
 
   if (insertError) {
-    console.error("[createTransaction] Insert error:", insertError);
+    reportError(insertError, "createTransaction Insert error");
     return { error: "登録に失敗しました" };
   }
 
@@ -419,7 +420,7 @@ async function isCurrentFiscalYear(
     .eq("year", fiscalYearId)
     .maybeSingle();
   if (error) {
-    console.error("[isCurrentFiscalYear] Fetch error:", error);
+    reportError(error, "isCurrentFiscalYear Fetch error");
     return null;
   }
   return data?.is_current === true;
@@ -467,6 +468,9 @@ export async function updateTransactionStatus(
 
   if (txFetchError || !transaction) {
     console.error("[updateTransactionStatus] Fetch error:", txFetchError);
+    if (txFetchError?.code !== POSTGREST_NO_ROWS_CODE) {
+      captureError(txFetchError ?? new Error("Transaction row missing"), "updateTransactionStatus Fetch error");
+    }
     return { error: "対象のデータが見つかりません" };
   }
 
@@ -538,7 +542,7 @@ export async function updateTransactionStatus(
     await updateQuery.select("id");
 
   if (updateError) {
-    console.error("[updateTransactionStatus] Update error:", updateError);
+    reportError(updateError, "updateTransactionStatus Update error");
     return { error: "ステータス更新に失敗しました" };
   }
   if (!updatedRows || updatedRows.length !== 1) {
@@ -591,6 +595,9 @@ export async function updateTransaction(
 
   if (txFetchError || !transaction) {
     console.error("[updateTransaction] Fetch error:", txFetchError);
+    if (txFetchError?.code !== POSTGREST_NO_ROWS_CODE) {
+      captureError(txFetchError ?? new Error("Transaction row missing"), "updateTransaction Fetch error");
+    }
     return { error: "対象のデータが見つかりません" };
   }
 
@@ -864,7 +871,7 @@ export async function updateTransaction(
     await updateQuery.select("id");
 
   if (updateError) {
-    console.error("[updateTransaction] Update error:", updateError);
+    reportError(updateError, "updateTransaction Update error");
     return { error: "更新に失敗しました。しばらくしてから再試行してください。" };
   }
   if (!updatedRows || updatedRows.length !== 1) {
@@ -920,6 +927,9 @@ export async function deleteTransaction(id: string) {
 
   if (txFetchError || !transaction) {
     console.error("[deleteTransaction] Fetch error:", txFetchError);
+    if (txFetchError?.code !== POSTGREST_NO_ROWS_CODE) {
+      captureError(txFetchError ?? new Error("Transaction row missing"), "deleteTransaction Fetch error");
+    }
     return { error: "対象のデータが見つかりません" };
   }
 
@@ -944,7 +954,7 @@ export async function deleteTransaction(id: string) {
     .select("id");
 
   if (deleteError) {
-    console.error("[deleteTransaction] Delete error:", deleteError);
+    reportError(deleteError, "deleteTransaction Delete error");
     return { error: "削除に失敗しました。しばらくしてから再試行してください。" };
   }
   // RLS (or a concurrent change) can filter the DELETE to 0 rows.

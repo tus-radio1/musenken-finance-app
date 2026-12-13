@@ -19,6 +19,7 @@ import {
   type ConfirmedPurchaseAllocationRecord,
   type SubsidyItemLinkRecord,
 } from "@/lib/ledger-subsidy";
+import { reportError } from "@/lib/report-error";
 
 /** PostgREST `max_rows` (supabase/config.toml); the size of one page of every paged read. */
 const PAGE_SIZE = 1000;
@@ -212,7 +213,7 @@ export async function readWalletBalances(
     typeof fyYear === "undefined" ? {} : { p_fiscal_year_id: fyYear },
   );
   if (error) {
-    console.error("[readWalletBalances] Wallet balance fetch error:", error);
+    reportError(error, "readWalletBalances Wallet balance fetch error");
     return null;
   }
   return (data ?? []).map((row) => ({
@@ -249,7 +250,7 @@ export async function readLedgerTransactions(
     .maybeSingle();
 
   if (groupError) {
-    console.error("[fetchLedgerTransactions] Group fetch error:", groupError);
+    reportError(groupError, "fetchLedgerTransactions Group fetch error");
   }
   if (!canViewGroup(access, groupError ? null : groupInfo)) {
     return { error: "アクセス権限がありません" as const };
@@ -288,16 +289,16 @@ export async function readLedgerTransactions(
     ]);
 
   if (txResult.error) {
-    console.error("[fetchLedgerTransactions] Transaction fetch error:", txResult.error);
+    reportError(txResult.error, "fetchLedgerTransactions Transaction fetch error");
     return { error: "データの取得に失敗しました" as const };
   }
   // Missing subsidy rows or links would silently change the totals: fail closed.
   if (subsidyResult.error) {
-    console.error("[fetchLedgerTransactions] Subsidy fetch error:", subsidyResult.error);
+    reportError(subsidyResult.error, "fetchLedgerTransactions Subsidy fetch error");
     return { error: "データの取得に失敗しました" as const };
   }
   if (linksResult.error) {
-    console.error("[fetchLedgerTransactions] Subsidy link fetch error:", linksResult.error);
+    reportError(linksResult.error, "fetchLedgerTransactions Subsidy link fetch error");
     return { error: "データの取得に失敗しました" as const };
   }
   const subsidyLinks = summarizeTransactionSubsidyLinks(linksResult.data);
@@ -305,7 +306,7 @@ export async function readLedgerTransactions(
   const linkedItemIds = [...new Set(linksResult.data.map((link) => link.subsidy_item_id))];
   const confirmedTotalsResult = await readConfirmedPurchaseAllocationTotals(auth.supabase, linkedItemIds);
   if (confirmedTotalsResult.error) {
-    console.error("[fetchLedgerTransactions] Confirmed subsidy allocation total fetch error:", confirmedTotalsResult.error);
+    reportError(confirmedTotalsResult.error, "fetchLedgerTransactions Confirmed subsidy allocation total fetch error");
   } else {
     const txRowsById = new Map((txResult.data ?? []).map((row) => [row.id, row]));
     for (const [transactionId, link] of subsidyLinks) {

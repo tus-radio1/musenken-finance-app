@@ -9,6 +9,7 @@ import {
   getQueueRowMode,
   type QueueRow,
 } from "@/lib/approval-queue";
+import { reportError } from "@/lib/report-error";
 
 const ACCOUNTING_DISPLAY_NAME = "会計";
 const UNKNOWN_APPLICANT_NAME = "不明";
@@ -76,7 +77,7 @@ export async function readApprovalQueue(ctx: Context): Promise<ApprovalQueueResu
     .order("created_at", { ascending: true })
     .limit(QUEUE_LIMIT);
   if (error) {
-    console.error("[ApprovalQueueError]", error);
+    reportError(error, "ApprovalQueueError");
     return { ...EMPTY_APPROVAL_QUEUE, loadError: true };
   }
   const txRows = data ?? [];
@@ -104,8 +105,8 @@ export async function readApprovalQueue(ctx: Context): Promise<ApprovalQueueResu
   ]);
 
   const linkError = !!linkResult.error;
-  if (linkError) console.error("[ApprovalQueueLinkError]", linkResult.error);
-  if (profileResult.error) console.error("[ApprovalQueueProfileError]", profileResult.error);
+  if (linkError) reportError(linkResult.error, "ApprovalQueueLinkError");
+  if (profileResult.error) reportError(profileResult.error, "ApprovalQueueProfileError");
 
   const linkedIds = new Set((linkResult.data ?? []).map((link) => link.transaction_id));
   const names = new Map<string, string>(
@@ -169,7 +170,7 @@ export async function readPendingSubsidyCount(
   }
   const { count, error } = await query;
   if (error) {
-    console.error("[PendingSubsidyCountError]", error);
+    reportError(error, "PendingSubsidyCountError");
     return null;
   }
   return count ?? 0;

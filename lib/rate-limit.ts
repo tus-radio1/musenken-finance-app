@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/utils/supabase/server";
+import { captureError } from "@/lib/report-error";
 
 interface RateLimiterOptions {
   maxRequests: number;
@@ -37,6 +38,7 @@ export function createRateLimiter(
       // Supabase Auth retains its own limits. Never log IPs/account keys or
       // RPC error details, which may contain the request payload.
       console.error(`[rate-limit] ${name}: RPC failed; allowing request`);
+      captureError(new Error("RPC failed; allowing request"), `rate-limit ${name}`);
       return {
         success: true,
         remaining: options.maxRequests,

@@ -26,6 +26,7 @@ import {
   isTier7,
 } from "@/lib/roles/permissions";
 import { readLedgerTransactions, readWalletBalances } from "@/lib/ledger-data";
+import { captureError, reportError } from "@/lib/report-error";
 
 // Raised by the transfer RPCs when no fiscal year covers the date (Issue #66).
 const TRANSFER_NO_FISCAL_YEAR_MESSAGE = "No fiscal year covers the transfer date";
@@ -140,7 +141,7 @@ export async function fetchFinancialAccounts() {
     .order("display_order");
 
   if (error) {
-    console.error("[fetchFinancialAccounts] Error:", error);
+    reportError(error, "fetchFinancialAccounts Error");
     return { error: "財布データの取得に失敗しました" as const };
   }
 
@@ -197,7 +198,10 @@ export async function createTransfer(params: {
       code: rpcError.code,
       message: rpcError.message,
     });
-    return mapTransferRpcError(rpcError, "create") ?? { error: "資金移動の作成に失敗しました" };
+    const mapped = mapTransferRpcError(rpcError, "create");
+    if (mapped) return mapped;
+    captureError(rpcError, "createTransfer RPC error");
+    return { error: "資金移動の作成に失敗しました" };
   }
 
   revalidatePath("/ledger");
@@ -253,7 +257,10 @@ export async function updateTransfer(params: {
       code: rpcError.code,
       message: rpcError.message,
     });
-    return mapTransferRpcError(rpcError, "change") ?? { error: "資金移動の更新に失敗しました" };
+    const mapped = mapTransferRpcError(rpcError, "change");
+    if (mapped) return mapped;
+    captureError(rpcError, "updateTransfer RPC error");
+    return { error: "資金移動の更新に失敗しました" };
   }
 
   revalidatePath("/ledger");
@@ -294,7 +301,10 @@ export async function deleteTransfer(params: {
       code: rpcError.code,
       message: rpcError.message,
     });
-    return mapTransferRpcError(rpcError, "change") ?? { error: "資金移動の削除に失敗しました" };
+    const mapped = mapTransferRpcError(rpcError, "change");
+    if (mapped) return mapped;
+    captureError(rpcError, "deleteTransfer RPC error");
+    return { error: "資金移動の削除に失敗しました" };
   }
 
   revalidatePath("/ledger");

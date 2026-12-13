@@ -12,6 +12,13 @@ import {
   isAllowedReceiptMimeType,
   isReceiptPathOwnedBy,
 } from "@/lib/receipt-upload";
+import { reportError } from "@/lib/report-error";
+
+function isNotFoundError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const { status, statusCode } = error as { status?: unknown; statusCode?: unknown };
+  return status === 404 || statusCode === "404";
+}
 
 type ReceiptMimeType = keyof typeof RECEIPT_MIME_EXTENSIONS;
 
@@ -80,9 +87,13 @@ export async function createReceiptUploadUrlAction(input: unknown) {
     const { data, error } = await createAdminClient()
       .storage.from("receipts")
       .createSignedUploadUrl(filePath, { upsert: false });
-    if (error || !data?.token) return { error: RECEIPT_UPLOAD_ERROR };
+    if (error || !data?.token) {
+      reportError(error ?? new Error("Signed upload URL has no token"), "createReceiptUploadUrl");
+      return { error: RECEIPT_UPLOAD_ERROR };
+    }
     return { success: true as const, filePath, token: data.token };
-  } catch {
+  } catch (error) {
+    reportError(error, "createReceiptUploadUrl");
     return { error: RECEIPT_UPLOAD_ERROR };
   }
 }
@@ -111,7 +122,11 @@ export async function completeReceiptUploadAction(input: unknown) {
   try {
     const admin = createAdminClient();
     const { data, error } = await admin.storage.from("receipts").info(filePath);
-    if (error || !data) return { error: RECEIPT_VERIFY_ERROR };
+    if (error || !data) {
+      // A missing object (404) means the upload did not happen: a user condition.
+      if (error && !isNotFoundError(error)) reportError(error, "completeReceiptUpload");
+      return { error: RECEIPT_VERIFY_ERROR };
+    }
 
     const { size, contentType } = data;
     const metadataMatches = typeof size === "number"
@@ -132,7 +147,8 @@ export async function completeReceiptUploadAction(input: unknown) {
     }
 
     return { success: true as const, filePath };
-  } catch {
+  } catch (error) {
+    reportError(error, "completeReceiptUpload");
     return { error: RECEIPT_VERIFY_ERROR };
   }
 }

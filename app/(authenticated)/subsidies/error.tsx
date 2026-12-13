@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { ErrorState } from "@/components/feedback/error-state";
+import { reportBoundaryError } from "@/lib/report-error";
 
 export default function SubsidiesError({
   error,
@@ -11,7 +12,7 @@ export default function SubsidiesError({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error("[SubsidiesError]", error);
+    reportBoundaryError(error, "SubsidiesError");
   }, [error]);
 
   return (

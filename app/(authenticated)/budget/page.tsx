@@ -29,6 +29,7 @@ import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { AccessDenied } from "@/components/feedback/access-denied";
 import { FiscalYearSelector } from "@/components/fiscal-year-selector";
+import { reportError } from "@/lib/report-error";
 
 const BudgetOverview = dynamic(
   () =>
@@ -113,11 +114,11 @@ export default async function BudgetPage({
   }
 
   if (budgetsError) {
-    console.error("budgets取得エラー:", budgetsError);
+    reportError(budgetsError, "budgets取得エラー");
   }
 
   if (usageError) {
-    console.error("get_budget_usage RPCエラー:", usageError);
+    reportError(usageError, "get_budget_usage RPCエラー");
   }
 
   type AccountingGroupCached = { id: string; name: string; is_active: boolean; type: string | null };

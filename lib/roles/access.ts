@@ -11,6 +11,7 @@ import "server-only";
 import type { AuthContext } from "@/lib/auth/types";
 import { buildRoleAccess, hasMalformedRoleJoin, parseRoleAssignments } from "./parse";
 import type { RoleAccessContext } from "./types";
+import { reportError } from "@/lib/report-error";
 
 export type RoleAccessResult =
   | { ok: true; access: RoleAccessContext }
@@ -29,12 +30,12 @@ export async function getUserRoleAccess(
     .eq("user_id", auth.profileId);
 
   if (error) {
-    console.error("[getUserRoleAccess] Role lookup error:", error);
+    reportError(error, "getUserRoleAccess Role lookup error");
     return { ok: false };
   }
 
   if (hasMalformedRoleJoin(data)) {
-    console.error("[getUserRoleAccess] Malformed role lookup result");
+    reportError(new Error("Malformed role lookup result"), "getUserRoleAccess");
     return { ok: false };
   }
 

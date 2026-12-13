@@ -26,6 +26,7 @@ import {
   isActiveSubsidyStatus,
   isTerminalSubsidyStatus,
 } from "@/lib/status-display";
+import { reportError } from "@/lib/report-error";
 
 export default async function Home() {
   const auth = await getCurrentUser();
@@ -174,7 +175,7 @@ export default async function Home() {
     subList.reduce((sum, s) => sum + Number(s.requested_amount), 0);
 
   if (txError || subError) {
-    console.error("[HomeDataError]", {
+    reportError(txError ?? subError, "HomeDataError", {
       transactionError: txError,
       subsidyError: subError,
     });

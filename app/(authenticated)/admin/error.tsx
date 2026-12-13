@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { ErrorState } from "@/components/feedback/error-state";
+import { reportBoundaryError } from "@/lib/report-error";
 
 export default function AdminError({
   error,
@@ -11,7 +12,7 @@ export default function AdminError({
   reset: () => void;
 }) {
   useEffect(() => {
-    console.error("[AdminError]", error);
+    reportBoundaryError(error, "AdminError");
   }, [error]);
 
   return (

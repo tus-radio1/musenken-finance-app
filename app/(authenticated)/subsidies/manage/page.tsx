@@ -18,6 +18,7 @@ import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
 import { AccessDenied } from "@/components/feedback/access-denied";
 import { ErrorState } from "@/components/feedback/error-state";
+import { reportError } from "@/lib/report-error";
 
 export default async function SubsidiesManagePage({
   searchParams,
@@ -155,8 +156,8 @@ async function readLinkedData(
   const ids = items.filter((item) => item.ledger_mode === "linked").map((item) => item.id);
   if (!ids.length) return { details: {}, filings: {} };
   const [details, filings] = await Promise.allSettled([readLinkedItemDetails(auth, ids), readItemFilings(auth, ids)]);
-  if (details.status === "rejected") console.error("[subsidies/manage] Linked purchase read failed", details.reason);
-  if (filings.status === "rejected") console.error("[subsidies/manage] Filing read failed", filings.reason);
+  if (details.status === "rejected") reportError(details.reason, "subsidies/manage Linked purchase read failed");
+  if (filings.status === "rejected") reportError(filings.reason, "subsidies/manage Filing read failed");
   return {
     details: details.status === "fulfilled" ? details.value : null,
     filings: filings.status === "fulfilled" ? filings.value : null,
@@ -181,8 +182,8 @@ async function readGrantData(
       ? Promise.all([readGrantCandidates(auth, { isAdmin: options.isAdmin }), readGrantWallets(auth)])
       : Promise.resolve([[], []] as [GrantCandidate[], GrantWallet[]]),
   ]);
-  if (summaries.status === "rejected") console.error("[subsidies/manage] Grant read failed", summaries.reason);
-  if (registration.status === "rejected") console.error("[subsidies/manage] Grant registration read failed", registration.reason);
+  if (summaries.status === "rejected") reportError(summaries.reason, "subsidies/manage Grant read failed");
+  if (registration.status === "rejected") reportError(registration.reason, "subsidies/manage Grant registration read failed");
   const [candidates, wallets] = registration.status === "fulfilled" ? registration.value : [[], []];
   return {
     summaries: summaries.status === "fulfilled" ? summaries.value : null,
