@@ -543,6 +543,9 @@ isOneToOne: false
               "allowed": boolean,"remaining": number,"reset_at": string
             }[]
                            },
+"readable_group_ids":
+{ Args: Record<PropertyKey, never>; Returns: string[]
+                           },
 "receipt_reference_name":
 { Args: { "p_value": string }; Returns: string
                            },
