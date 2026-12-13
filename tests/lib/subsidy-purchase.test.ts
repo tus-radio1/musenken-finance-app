@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Constants } from "@/lib/database.types";
-import { allocationTotal, purchaseRemainder, isConfirmedPurchase, purchaseAllocationSchema, purchaseSchema, purchaseAllocationsSchema, recordSubsidyPurchaseSchema, updateLinkedPurchaseSchema, decideLinkedPurchaseSchema, purchaseErrorKey, purchaseErrorMessage, PURCHASE_ERROR_MESSAGES, purchaseResultSchema, purchaseExpectations } from "@/lib/subsidy-purchase";
+import { allocationTotal, purchaseRemainder, isConfirmedPurchase, purchaseAllocationSchema, purchaseSchema, purchaseAllocationsSchema, recordSubsidyPurchaseSchema, updateLinkedPurchaseSchema, decideLinkedPurchaseSchema, purchaseErrorKey, purchaseErrorMessage, PURCHASE_ERROR_MESSAGES, purchaseResultSchema, purchaseExpectations, isPurchaseSubmission, purchaseAllocationsSubmittable } from "@/lib/subsidy-purchase";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const other = "22222222-2222-4222-8222-222222222222";
@@ -88,4 +88,34 @@ it("aggregates only confirmed and pending nondeleted purchase allocations", asyn
     { allocated_amount: 1000, approval_status: "accepted" },
     { allocated_amount: 1000, approval_status: "receipt_received", approved_by: id, approved_at: "2026-12-08" },
   ])).toEqual({ confirmed: 15000, pending: 3000 });
+});
+
+describe("submit-time helpers used by the 経費申請 form", () => {
+  it("routes to a purchase only when linked or any allocation exists", () => {
+    expect(isPurchaseSubmission(false, [])).toBe(false); // createTransaction
+    expect(isPurchaseSubmission(false, [allocation])).toBe(true); // recordSubsidyPurchase
+    expect(isPurchaseSubmission(true, [])).toBe(true); // updateLinkedPurchase path
+  });
+
+  it("accepts valid allocations within the receipt amount", () => {
+    expect(purchaseAllocationsSubmittable([allocation], 15000)).toBe(true);
+    expect(purchaseAllocationsSubmittable([allocation], 12000)).toBe(true);
+    expect(purchaseAllocationsSubmittable([allocation, { subsidy_item_id: other, allocated_amount: 3000 }], 15000)).toBe(true);
+  });
+
+  it("blocks a blank (0) amount, which is what a freshly ticked item holds", () => {
+    expect(purchaseAllocationsSubmittable([{ subsidy_item_id: id, allocated_amount: 0 }], 15000)).toBe(false);
+    expect(purchaseAllocationsSubmittable([allocation, { subsidy_item_id: other, allocated_amount: 0 }], 15000)).toBe(false);
+  });
+
+  it("blocks over-allocation, negative, fractional and duplicate rows", () => {
+    expect(purchaseAllocationsSubmittable([allocation], 11999)).toBe(false);
+    expect(purchaseAllocationsSubmittable([{ subsidy_item_id: id, allocated_amount: -5 }], 15000)).toBe(false);
+    expect(purchaseAllocationsSubmittable([{ subsidy_item_id: id, allocated_amount: 1.5 }], 15000)).toBe(false);
+    expect(purchaseAllocationsSubmittable([allocation, allocation], 99999)).toBe(false);
+  });
+
+  it("blocks an empty list (the form never submits it as a purchase without a linked edit)", () => {
+    expect(purchaseAllocationsSubmittable([], 15000)).toBe(false);
+  });
 });
