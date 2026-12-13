@@ -23,9 +23,11 @@
 # Optional:
 #   BACKUP_S3_BUCKET        source bucket (default: receipts)
 #
-# Safety: the copy scripts only ever use `rclone copy --ignore-existing` and
-# `rclone lsf`; deletion and `sync` are not used anywhere (the CI key has no
-# deleteFiles capability either).
+# Safety: the backup only ever uses `rclone copy` (`--ignore-existing` for
+# receipts, `--immutable` for the run directory), `rclone lsf` and
+# `rclone check`; deletion and `sync` are not used anywhere (the CI key has no
+# deleteFiles capability either, and no readFiles: never copy a single file to
+# B2, which HEADs the destination object).
 
 BACKUP_DEFAULT_S3_BUCKET="receipts"
 

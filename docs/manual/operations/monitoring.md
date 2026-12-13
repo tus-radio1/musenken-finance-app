@@ -12,7 +12,7 @@ Healthchecks は、期限までに成功の ping が届かないと「down」に
 
 | チェック名 | 周期（Cron） | タイムゾーン | 猶予（Grace） | ping する側 |
 | --- | --- | --- | --- | --- |
-| `backup-weekly` | `17 3 * * 1` | `Asia/Tokyo` | 1 日 | GitHub Actions の週次バックアップ（PR で導入予定）。URL は GitHub の secret `HEALTHCHECKS_BACKUP_PING_URL` |
+| `backup-weekly` | `17 3 * * 1` | `Asia/Tokyo` | 1 日 | GitHub Actions の週次バックアップ（`.github/workflows/backup.yml`）。URL は GitHub の secret `HEALTHCHECKS_BACKUP_PING_URL` |
 | `fiscal-year-daily` | `0 0 * * *` | `Asia/Tokyo` | 2 時間 | Supabase 本番の pg_cron による年度切替。URL は本番 Vault の secret `healthchecks_fiscal_year_ping_url` |
 
 Cron 形式のチェックに時間帯を指定できるかは、画面で確認する（要確認。S5 の作成時に確認する）。指定できない場合は、UTC の cron に直す（`backup-weekly` は `17 18 * * 0`、`fiscal-year-daily` は `0 15 * * *`）。
@@ -41,7 +41,7 @@ URL を知っていれば、誰でも「成功」を送れる。GitHub の secre
 - ワークフローが実行されなかった（無効になっている、GitHub が実行を落とした）
 - ワークフローが失敗し、`/fail` が送られた（すぐに down になる）
 
-バックアップのジョブは、開始時に `/start`、成功時に成功、いずれかの手順が失敗したときに `/fail` を ping する（PR で導入予定）。
+バックアップのジョブは、開始時に `/start`、成功時に成功、いずれかの手順が失敗したときに `/fail` を ping する。
 
 ### 通知が来たときの最初の対応
 
