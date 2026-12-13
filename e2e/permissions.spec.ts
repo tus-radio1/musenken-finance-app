@@ -154,7 +154,7 @@ test.describe("general member visibility", () => {
     await openLedger(page, groups.open.name);
     const row = transactionRow(page, description);
     await expect(row).toBeVisible();
-    await expect(row).toContainText("処理済(確定)");
+    await expect(row).toContainText("精算済");
     await expect(row.getByRole("button", { name: "メニューを開く", exact: true })).toHaveCount(0);
 
     await page.goto("/ledger");

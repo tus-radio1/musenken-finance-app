@@ -47,6 +47,7 @@ import { TransferForm } from "@/components/transfer-form";
 import { buildTransferPairs } from "@/lib/transfer-pairs";
 import { PageHeader } from "@/components/layout/page-header";
 import { ErrorState } from "@/components/feedback/error-state";
+import { TransactionStatusGuide } from "@/components/transaction/transaction-status-guide";
 import { EmptyState } from "@/components/feedback/empty-state";
 import {
   calculateLedgerTotals,
@@ -352,6 +353,8 @@ export default function LedgerView({
           totals={totals}
         />
       )}
+
+      <TransactionStatusGuide showTransfer />
 
       {/* 取引一覧 */}
       <Card>
