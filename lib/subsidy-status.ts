@@ -77,7 +77,15 @@ export function getLinkedSubsidyStatusTargetRestriction(
   if (from === "paid") return PAID_RETURN_TARGETS.includes(to) ? null : "consult";
   if (context.filingLocked && PRE_APPROVAL_STATUSES.includes(to)) return "consult";
   if (PRE_APPROVAL_STATUSES.includes(from) && RECEIPT_STAGE_STATUSES.includes(to)) return "consult";
-  if (to === "pending" && (context.hasPurchaseLinks || context.hasGrantLinks)) return "consult";
+  // O6: back to 受付中 with grant history is always a consult; with purchase links
+  // only it is a consult except from 受付済 / 申請中 (issue #215, warn + reason in SQL).
+  if (
+    to === "pending" &&
+    (context.hasGrantLinks ||
+      (context.hasPurchaseLinks && from !== "accounting_received" && from !== "application_in_progress"))
+  ) {
+    return "consult";
+  }
   if (from === "receipt_submitted" && PRE_APPROVAL_STATUSES.includes(to)) return "consult";
   return null;
 }

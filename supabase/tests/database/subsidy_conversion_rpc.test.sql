@@ -377,7 +377,9 @@ FROM (VALUES
   ('public.set_subsidy_status(uuid,public.subsidy_status,integer,public.subsidy_status,text,integer,boolean,boolean)', 'f60f287dc1f2d7b68af7cb190286df8c', 'set_subsidy_status body is unchanged'),
   ('public.get_budget_usage(integer)', 'a71e75d0d2c5125748b17913e75073e8', 'get_budget_usage body is unchanged'),
   ('public.record_subsidy_purchase(uuid,jsonb,jsonb,jsonb)', 'cfaa357e69fa8fcaf9ace9d2afc5a448', 'record_subsidy_purchase body is unchanged'),
-  ('public.link_existing_subsidy_purchase(uuid,integer,jsonb,jsonb)', 'ffad93623decc07963ad174cb07591a4', 'link_existing_subsidy_purchase body is unchanged'),
+  -- #215 (20261216100000) deliberately adds the applicant branch; the pin moved
+  -- from ffad93623decc07963ad174cb07591a4 and PR8 itself still leaves it alone.
+  ('public.link_existing_subsidy_purchase(uuid,integer,jsonb,jsonb)', 'c9dadd3ff303a4b8dccd29104decb8da', 'link_existing_subsidy_purchase body is the #215 version'),
   ('public.update_linked_purchase(uuid,integer,jsonb,jsonb,jsonb,text)', '9b1bd118cd9aa42bcff7b4645a7eb3d7', 'update_linked_purchase body is unchanged'),
   ('public.delete_linked_purchase(uuid,integer,jsonb,text)', 'ff6143335750fd3002d176d1fda5d421', 'delete_linked_purchase body is unchanged'),
   ('public.decide_linked_purchase(uuid,integer,text,uuid,jsonb,jsonb,text)', 'e3511b976a876e3683ebec81b7fe6afb', 'decide_linked_purchase body is unchanged'),
