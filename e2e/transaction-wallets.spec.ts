@@ -140,6 +140,8 @@ test.describe("admin approval wallet correction", () => {
     const dialog = page.getByRole("alertdialog");
     await chooseWallet(page, dialog, "銀行口座");
     await dialog.getByRole("button", { name: "承認する", exact: true }).click();
+    await expect(page.getByText("承認しました", { exact: true })).toBeVisible();
+    await expect(dialog).toBeHidden();
     await expect(record).toContainText("承認済");
 
     const { data, error } = await admin.from("transactions")
@@ -198,6 +200,8 @@ test.describe("admin approval wallet correction", () => {
     await chooseWallet(page, dialog, "金庫");
     await expect(approve).toBeEnabled();
     await approve.click();
+    await expect(page.getByText("承認しました", { exact: true })).toBeVisible();
+    await expect(dialog).toBeHidden();
     await expect(record).toContainText("承認済");
 
     const { data, error } = await admin.from("transactions")
