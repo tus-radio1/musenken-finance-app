@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { withSentryConfig } from "@sentry/nextjs/config";
 
 const isVercelDeployment = process.env.VERCEL === "1";
 const supabaseOrigin = (() => {
@@ -10,6 +11,25 @@ const supabaseOrigin = (() => {
     return "";
   }
 })();
+
+// Sentry ingest origin derived from the DSN (no tunnel route). Empty without a
+// DSN, and for anything that is not an https URL. `URL.origin` drops the
+// public key (userinfo) and the project path.
+const sentryOrigin = (() => {
+  try {
+    const dsn = process.env.NEXT_PUBLIC_SENTRY_DSN;
+    if (!dsn) return "";
+    const url = new URL(dsn);
+    return url.protocol === "https:" ? url.origin : "";
+  } catch {
+    return "";
+  }
+})();
+
+// Source maps are uploaded only when a build has an auth token, so CI and E2E
+// builds (which have none) make no network call to Sentry.
+const sentryAuthToken = process.env.SENTRY_AUTH_TOKEN;
+const canUploadToSentry = Boolean(sentryAuthToken);
 
 const nextConfig: NextConfig = {
   async headers() {
@@ -64,6 +84,7 @@ const nextConfig: NextConfig = {
                   ? ["http://127.0.0.1:54321"]
                   : []),
                 supabaseOrigin,
+                sentryOrigin,
               ].filter(Boolean).join(" "),
               "frame-ancestors 'none'",
               "base-uri 'self'",
@@ -88,4 +109,10 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+export default withSentryConfig(nextConfig, {
+  authToken: sentryAuthToken,
+  telemetry: false,
+  silent: true,
+  sourcemaps: { upload: canUploadToSentry, injectDebugIds: canUploadToSentry },
+  release: { create: canUploadToSentry, finalize: canUploadToSentry },
+});
