@@ -30,6 +30,7 @@ import {
   memberIdSchema,
   validateInput,
 } from "@/lib/validations";
+import { captureError, reportError } from "@/lib/report-error";
 
 // GoTrue (Supabase Auth) may reject supplementary Unicode characters (U+10000+)
 // in user_metadata. Preserve the original name only in the profiles table.
@@ -62,9 +63,11 @@ async function rollbackCreatedUser(admin: AdminClient, userId: string): Promise<
     const { error } = await admin.auth.admin.deleteUser(userId);
     if (error) {
       console.error("[addMember] rollback failed", { userId, error });
+      captureError(error, "addMember rollback failed");
     }
   } catch (error: unknown) {
     console.error("[addMember] rollback failed", { userId, error });
+    captureError(error, "addMember rollback failed");
   }
 }
 
@@ -79,7 +82,7 @@ async function fetchAssignedRoleIds(
     .select("role_id")
     .eq("user_id", userId);
   if (error) {
-    console.error("[members] Role assignment fetch error:", error);
+    reportError(error, "members Role assignment fetch error");
     return null;
   }
   return (data ?? []).map((row) => row.role_id);
@@ -95,7 +98,7 @@ async function fetchRolesById(
     .select("id, name, type, accounting_group_id")
     .in("id", [...roleIds]);
   if (error) {
-    console.error("[members] Role fetch error:", error);
+    reportError(error, "members Role fetch error");
     return null;
   }
   return Object.fromEntries(
@@ -138,7 +141,7 @@ async function checkUpdateTarget(
     .eq("id", userId)
     .maybeSingle();
   if (targetError) {
-    console.error("[updateMember] Target profile lookup error:", targetError);
+    reportError(targetError, "updateMember Target profile lookup error");
     return { ok: false, error: ROLE_LOOKUP_ERROR };
   }
   if (!target || target.deleted_at !== null) {
@@ -152,7 +155,7 @@ async function checkUpdateTarget(
     .neq("id", userId)
     .limit(1);
   if (holderError) {
-    console.error("[updateMember] Student number lookup error:", holderError);
+    reportError(holderError, "updateMember Student number lookup error");
     return { ok: false, error: ROLE_LOOKUP_ERROR };
   }
   if ((holders ?? []).length > 0) {
@@ -169,12 +172,12 @@ async function fetchAuthEmail(
   try {
     const { data, error } = await admin.auth.admin.getUserById(userId);
     if (error || !data?.user) {
-      console.error("[updateMember] Auth user lookup error:", { userId, error });
+      reportError(error, "updateMember Auth user lookup error", { userId });
       return { ok: false };
     }
     return { ok: true, email: data.user.email ?? null };
   } catch (error: unknown) {
-    console.error("[updateMember] Auth user lookup error:", { userId, error });
+    reportError(error, "updateMember Auth user lookup error", { userId });
     return { ok: false };
   }
 }
@@ -268,6 +271,7 @@ export async function addMember(raw: {
     if (createErr?.code === "email_exists") {
       return { error: STUDENT_NUMBER_TAKEN_ERROR } as const;
     }
+    captureError(createErr ?? new Error("createUser returned no user"), "addMember createUser");
     return { error: "ユーザー作成に失敗しました" } as const;
   }
 
@@ -285,6 +289,13 @@ export async function addMember(raw: {
   );
   if (initializeError || initializedUserId !== userId) {
     console.error("[addMember] Member initialization error:", initializeError);
+    // P0002 (provisional role missing) is mapped to a user-facing message below.
+    if (initializeError?.code !== "P0002") {
+      captureError(
+        initializeError ?? new Error("initialize_member returned an unexpected user id"),
+        "addMember Member initialization error",
+      );
+    }
     await rollbackCreatedUser(admin, userId);
     return {
       error: initializeError?.code === "P0002"
@@ -375,6 +386,9 @@ export async function updateMember(
         error: emailResult.error,
       });
       const code = (emailResult.error as { code?: unknown } | null)?.code;
+      if (code !== "email_exists") {
+        captureError(emailResult.error, "updateMember Auth email update error");
+      }
       return {
         error: code === "email_exists"
           ? STUDENT_NUMBER_TAKEN_ERROR
@@ -402,6 +416,12 @@ export async function updateMember(
       message: updateError?.message,
     });
     const mappedError = mapUpdateMemberRpcError(updateError);
+    if (mappedError === ROLE_UPDATE_ERROR) {
+      captureError(
+        updateError ?? new Error("update_member returned an unexpected user id"),
+        "updateMember RPC error",
+      );
+    }
     if (!emailSync.change || authEmail.email === null) {
       return { error: mappedError } as const;
     }
@@ -411,6 +431,7 @@ export async function updateMember(
         userId,
         error: revertResult.error,
       });
+      captureError(revertResult.error, "updateMember Auth email revert failed");
       return { error: LOGIN_EMAIL_REVERT_ERROR } as const;
     }
     return { error: mappedError } as const;
@@ -425,7 +446,7 @@ export async function updateMember(
     },
   });
   if (authErr) {
-    console.error("[updateMember] Auth metadata update error:", authErr);
+    reportError(authErr, "updateMember Auth metadata update error");
     return {
       error: "部員情報は保存されましたが、Auth のユーザー情報同期に失敗しました。もう一度同じ内容を保存して同期してください",
     } as const;
@@ -471,7 +492,7 @@ export async function retireMember(userId: string) {
     .eq("name", ROLE_NAMES_JA.ALUMNI)
     .maybeSingle();
   if (obRoleFetchErr || !obRole) {
-    console.error("[retireMember] OB role fetch error:", obRoleFetchErr);
+    reportError(obRoleFetchErr, "retireMember OB role fetch error");
     return { error: ROLE_LOOKUP_ERROR } as const;
   }
   if (!actorIsAdmin && !isDelegableRole(toRoleAssignment(obRole))) {
@@ -486,6 +507,7 @@ export async function retireMember(userId: string) {
     console.error("[retireMember] RPC error:", retireError);
     if (retireError?.code === "P0002") return { error: MEMBER_NOT_FOUND_ERROR } as const;
     if (retireError?.code === "42501") return { error: PROTECTED_ROLE_ERROR } as const;
+    captureError(retireError ?? new Error("retire_member returned an unexpected user id"), "retireMember RPC error");
     return { error: "プロフィール更新に失敗しました" } as const;
   }
 
@@ -494,7 +516,7 @@ export async function retireMember(userId: string) {
     user_metadata: { grade: 0 },
   });
   if (authErr) {
-    console.error("[retireMember] Auth metadata update error:", authErr);
+    reportError(authErr, "retireMember Auth metadata update error");
     return { error: "ユーザー情報の更新に失敗しました" } as const;
   }
 
@@ -532,7 +554,7 @@ export async function deleteMember(userId: string) {
   // and atomically removes roles, marks the profile and writes the audit row.
   const { data: deletedId, error } = await auth.supabase.rpc("soft_delete_member", { p_user_id: userId });
   if (error || deletedId !== userId) {
-    console.error("[deleteMember] Soft delete RPC failed:", error);
+    reportError(error, "deleteMember Soft delete RPC failed");
     return { error: "部員の論理削除に失敗しました。再読み込みして確認してください" } as const;
   }
 
@@ -543,7 +565,7 @@ export async function deleteMember(userId: string) {
     const { error: banError } = await admin.auth.admin.updateUserById(userId, { ban_duration: "876000h" });
     if (banError) throw banError;
   } catch (error) {
-    console.error("[deleteMember] Auth ban failed after soft delete:", error);
+    reportError(error, "deleteMember Auth ban failed after soft delete");
     return { error: "部員は論理削除済みですがログインの停止に失敗しました。この画面からもう一度削除を実行してください" } as const;
   }
 
@@ -611,7 +633,7 @@ export async function resetPasswordMember(userId: string) {
   });
 
   if (resetErr) {
-    console.error(resetErr);
+    reportError(resetErr, "resetPasswordMember");
     return { error: "パスワードリセットに失敗しました" } as const;
   }
 

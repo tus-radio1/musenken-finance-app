@@ -13,6 +13,7 @@ import {
   correctLinkedPurchaseAllocationSchema, correctionResultSchema, type CorrectionActionResult,
   type CorrectLinkedPurchaseAllocationInput,
 } from "@/lib/subsidy-purchase";
+import { reportError } from "@/lib/report-error";
 
 type Operation = typeof PURCHASE_OPERATIONS[number];
 async function executePurchase<T extends { transaction_id: string }>(schema: z.ZodType<T>, input: T, operation: Operation): Promise<PurchaseActionResult> {
@@ -28,13 +29,13 @@ async function executePurchase<T extends { transaction_id: string }>(schema: z.Z
     const { data, error } = await auth.supabase.rpc(operation, args as Database["public"]["Functions"][Operation]["Args"]);
     if (error) {
       const key = purchaseErrorKey(error);
-      if (key === "unknown") console.error("[purchase RPC]", operation, error);
+      if (key === "unknown") reportError(error, `purchase RPC ${operation}`);
       // Keep uploads on failure: even a transport failure may follow a commit.
       return { error: purchaseErrorMessage(key), errorKey: key, uncertain: key === "unknown" };
     }
     const result = purchaseResultSchema.safeParse(data);
     if (!result.success || result.data.transaction_id !== input.transaction_id || result.data.operation !== operation) {
-      console.error("[purchase RPC] Invalid result", operation, result.success ? "identity mismatch" : result.error);
+      reportError(result.success ? new Error("identity mismatch") : result.error, `purchase RPC ${operation} Invalid result`);
       return { error: purchaseErrorMessage("unknown"), errorKey: "unknown", uncertain: true };
     }
     if (!result.data.noop && !result.data.replayed) {
@@ -45,7 +46,7 @@ async function executePurchase<T extends { transaction_id: string }>(schema: z.Z
     }
     return { success: true, data: result.data };
   } catch (error) {
-    console.error("[purchase RPC] Request failed", operation, error);
+    reportError(error, `purchase RPC ${operation} Request failed`);
     return { error: purchaseErrorMessage("unknown"), errorKey: "unknown", uncertain: true };
   }
 }
@@ -85,12 +86,12 @@ export async function correctLinkedPurchaseAllocation(input: CorrectLinkedPurcha
     });
     if (error) {
       const key = purchaseErrorKey(error);
-      if (key === "unknown") console.error("[purchase RPC] correct_linked_purchase_allocation", error);
+      if (key === "unknown") reportError(error, "purchase RPC correct_linked_purchase_allocation");
       return { error: purchaseErrorMessage(key), errorKey: key, uncertain: key === "unknown" && !value.dry_run };
     }
     const result = correctionResultSchema.safeParse(data);
     if (!result.success || result.data.transaction_id !== value.transaction_id || result.data.dry_run !== value.dry_run) {
-      console.error("[purchase RPC] Invalid correction result", result.success ? "identity mismatch" : result.error);
+      reportError(result.success ? new Error("identity mismatch") : result.error, "purchase RPC correct_linked_purchase_allocation Invalid result");
       return { error: purchaseErrorMessage("unknown"), errorKey: "unknown", uncertain: !value.dry_run };
     }
     if (result.data.applied && !result.data.noop) {
@@ -98,7 +99,7 @@ export async function correctLinkedPurchaseAllocation(input: CorrectLinkedPurcha
     }
     return { success: true, data: result.data };
   } catch (error) {
-    console.error("[purchase RPC] Correction request failed", error);
+    reportError(error, "purchase RPC correct_linked_purchase_allocation Request failed");
     return { error: purchaseErrorMessage("unknown"), errorKey: "unknown", uncertain: !value.dry_run };
   }
 }

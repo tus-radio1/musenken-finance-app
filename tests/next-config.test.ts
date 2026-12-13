@@ -34,3 +34,43 @@ describe("receipt upload CSP", () => {
     expect(csp).toContain("http://127.0.0.1:54321");
   });
 });
+
+describe("Sentry CSP", () => {
+  const SENTRY_DSN = "https://publickey@o123.ingest.us.sentry.io/456";
+
+  async function loadProductionCsp(dsn: string | undefined): Promise<string> {
+    vi.stubEnv("VERCEL", "1");
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://project-ref.supabase.co");
+    vi.stubEnv("NEXT_PUBLIC_SENTRY_DSN", dsn);
+    return loadConnectSource();
+  }
+
+  it("leaves connect-src unchanged without a DSN", async () => {
+    const csp = await loadProductionCsp(undefined);
+
+    expect(csp).toContain(
+      "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://project-ref.supabase.co;",
+    );
+    expect(csp).not.toContain("sentry");
+  });
+
+  it("adds only the ingest origin from the DSN, without the public key or project path", async () => {
+    const csp = await loadProductionCsp(SENTRY_DSN);
+
+    expect(csp).toContain(
+      "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://project-ref.supabase.co https://o123.ingest.us.sentry.io;",
+    );
+    expect(csp).not.toContain("publickey");
+    expect(csp).not.toContain("/456");
+  });
+
+  it.each(["not a dsn", "http://publickey@o123.ingest.us.sentry.io/456", ""])(
+    "ignores a DSN that is not an https URL (%j)",
+    async (dsn) => {
+      const csp = await loadProductionCsp(dsn);
+
+      expect(csp).not.toContain("sentry");
+    },
+  );
+});

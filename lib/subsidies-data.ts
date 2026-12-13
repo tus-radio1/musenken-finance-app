@@ -5,6 +5,7 @@ import type { RoleAccessContext } from "@/lib/roles/types";
 import { canManageSubsidies, isAdmin } from "@/lib/roles/permissions";
 import { getAccountingUserId } from "@/lib/system-config";
 import type { Database } from "@/lib/database.types";
+import { reportError } from "@/lib/report-error";
 
 export async function readAllSubsidies(auth: AuthContext, access: RoleAccessContext, year?: number) {
   // Role validation: Accounting or Admin only
@@ -36,7 +37,7 @@ export async function readAllSubsidies(auth: AuthContext, access: RoleAccessCont
   });
 
   if (error) {
-    console.error("Fetch all subsidies error:", JSON.stringify(error, null, 2));
+    reportError(error, "fetchAllSubsidies");
     return { error: "支援金申請データの取得に失敗しました", data: [] };
   }
 
@@ -113,7 +114,7 @@ export async function readProfilesList(auth: AuthContext) {
     .order("name");
 
   if (error) {
-    console.error("fetchProfilesList error:", JSON.stringify(error, null, 2));
+    reportError(error, "fetchProfilesList");
     return { error: "ユーザー一覧の取得に失敗しました", data: [] };
   }
 

@@ -7,6 +7,7 @@ import { isSubsidyPurchaseEnabled } from "@/lib/system-config";
 import { readPurchaseLinks } from "@/lib/subsidy-purchase-data";
 import { isConfirmedPurchase } from "@/lib/subsidy-purchase";
 import { getReceiptViewUrl } from "@/lib/receipt-url";
+import { reportError } from "@/lib/report-error";
 
 export async function searchExistingSubsidyPurchases(groupId: string, search: string) {
   const auth = await resolveAuthWithRoles();
@@ -19,10 +20,10 @@ export async function searchExistingSubsidyPurchases(groupId: string, search: st
       .eq("accounting_group_id", groupId).eq("transaction_kind", "expense").lt("amount", 0)
       .is("deleted_at", null).is("subsidy_item_id", null).not("receipt_url", "is", null)
       .ilike("description", `%${search.replace(/[\\%_]/g, "\\$&")}%`).order("date", { ascending: false }).limit(50);
-    if (error) { console.error("[purchase search]", error); return { error: "経費申請の取得に失敗しました" }; }
+    if (error) { reportError(error, "purchase search"); return { error: "経費申請の取得に失敗しました" }; }
     const links = await readPurchaseLinks(auth.context, (data ?? []).map((t) => t.id));
     return { data: (data ?? []).filter((t) => (t.approval_status === "pending" || isConfirmedPurchase(t)) && links.get(t.id)?.role !== "grant").map((t) => ({ ...t, subsidy_link: links.get(t.id), receipt_view_url: getReceiptViewUrl(t.receipt_url) })) };
-  } catch (error) { console.error("[purchase search]", error); return { error: "経費申請の取得に失敗しました" }; }
+  } catch (error) { reportError(error, "purchase search"); return { error: "経費申請の取得に失敗しました" }; }
 }
 
 /** Shared form options for dashboard and ledger entry points as well as applications. */
@@ -35,5 +36,5 @@ export async function fetchSubsidyPurchaseFormOptions(managerContext = false) {
   if (!enabled) return { enabled, items: [] };
   const { readEligibleManagerPurchaseItems, readEligiblePurchaseItems } = await import("@/lib/subsidy-purchase-data");
   try { return { enabled, items: managerContext ? await readEligibleManagerPurchaseItems(auth.context) : await readEligiblePurchaseItems(auth.context) }; }
-  catch (error) { console.error("[purchase form]", error); return { error: "支援金品目の取得に失敗しました" }; }
+  catch (error) { reportError(error, "purchase form"); return { error: "支援金品目の取得に失敗しました" }; }
 }

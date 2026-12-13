@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { resolveAuthWithRoles } from "@/lib/auth/context";
 import { canManageSubsidies } from "@/lib/roles/permissions";
 import { conversionInput, executionInput, conversionResult, conversionErrorMessage } from "@/lib/subsidy-conversion";
+import { reportError } from "@/lib/report-error";
 
 async function convert(raw: unknown, dryRun: boolean) {
   const input = (dryRun ? conversionInput : executionInput).safeParse(raw);
@@ -63,7 +64,10 @@ export async function searchConversionPurchases(groupId: string, search: string)
     .not("receipt_url", "is", null)
     .ilike("description", `%${search.trim().replace(/[\\%_]/g, "\\$&")}%`)
     .order("date", { ascending: false }).limit(50);
-  if (error) return { error: "経費申請を検索できませんでした" };
+  if (error) {
+    reportError(error, "searchConversionPurchases Search failed");
+    return { error: "経費申請を検索できませんでした" };
+  }
   try {
     const links = await readPurchaseLinks(auth, data.map((tx) => tx.id));
     return { data: data.flatMap((tx) => {
@@ -77,7 +81,8 @@ export async function searchConversionPurchases(groupId: string, search: string)
         approval_status: tx.approval_status, description: tx.description, unallocated_amount: capacity,
       }] : [];
     }) };
-  } catch {
+  } catch (error) {
+    reportError(error, "searchConversionPurchases");
     return { error: "経費申請の紐付け情報を取得できませんでした" };
   }
 }

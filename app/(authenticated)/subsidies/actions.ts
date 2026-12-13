@@ -32,6 +32,7 @@ import {
   validateInput,
 } from "@/lib/validations";
 import { getSubsidyItemGuardMessage } from "@/lib/subsidy-status";
+import { captureError, reportError } from "@/lib/report-error";
 
 const SUBSIDY_STALE_ERROR =
   "申請の状態が変更されたため削除できませんでした。再読み込みしてください";
@@ -112,7 +113,7 @@ async function persistSubsidyItem(
   });
 
   if (error) {
-    console.error("Subsidy insert error:", error);
+    reportError(error, "Subsidy insert error");
     return { error: "支援金申請の登録に失敗しました" };
   }
 
@@ -231,10 +232,11 @@ export async function updateMySubsidyItem(
           : RECEIPT_PATH_ERROR_MESSAGE,
       };
     }
+    captureError(updateError, "updateMySubsidyItem RPC error");
     return { error: "申請情報の更新に失敗しました" };
   }
   if (!mutationResult || typeof mutationResult !== "object" || Array.isArray(mutationResult)) {
-    console.error("updateMySubsidyItem RPC returned an invalid result");
+    reportError(new Error("RPC returned an invalid result"), "updateMySubsidyItem");
     return { error: "申請の状態が変更されたため更新できませんでした。再読み込みしてください" };
   }
 
@@ -249,7 +251,7 @@ export async function updateMySubsidyItem(
   // Remove replaced files only after the record points to the new ones.
   // Both old and new paths come from the locked-row RPC result, never input.
   if (paths.id !== id) {
-    console.error("updateMySubsidyItem RPC returned a mismatched id");
+    reportError(new Error("RPC returned a mismatched id"), "updateMySubsidyItem");
     return { error: "申請情報の更新に失敗しました" };
   }
   const cleanupPaths = [
@@ -338,7 +340,9 @@ export async function deleteMySubsidyItem(id: string) {
       "deleteMySubsidyItem error:",
       JSON.stringify(dbError, null, 2),
     );
-    return { error: getSubsidyItemGuardMessage(dbError) ?? "申請の削除に失敗しました" };
+    const guardMessage = getSubsidyItemGuardMessage(dbError);
+    if (!guardMessage) captureError(dbError, "deleteMySubsidyItem error");
+    return { error: guardMessage ?? "申請の削除に失敗しました" };
   }
   if (!affectedRows || affectedRows.length !== 1) {
     return { error: SUBSIDY_STALE_ERROR };

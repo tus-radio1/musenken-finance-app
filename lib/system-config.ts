@@ -3,6 +3,7 @@ import "server-only";
 import { unstable_cache } from "next/cache";
 import { ACCOUNTING_USER_ID_FALLBACK } from "@/lib/system-config.shared";
 import { createAdminClient } from "@/utils/supabase/server";
+import { reportError } from "@/lib/report-error";
 
 export { ACCOUNTING_USER_ID_FALLBACK } from "@/lib/system-config.shared";
 
@@ -42,10 +43,10 @@ export async function isSubsidyPurchaseEnabled(): Promise<boolean> {
   try {
     const { data, error } = await createAdminClient().from("system_config")
       .select("value").eq("key", "subsidy_linked_ledger_enabled").single();
-    if (error) { console.error("[subsidy flag] Read failed", error); return false; }
+    if (error) { reportError(error, "subsidy flag Read failed"); return false; }
     return data?.value === "true";
   } catch (error) {
-    console.error("[subsidy flag] Read failed", error);
+    reportError(error, "subsidy flag Read failed");
     return false;
   }
 }

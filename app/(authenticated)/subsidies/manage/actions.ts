@@ -26,6 +26,7 @@ import {
   getSubsidyStatusErrorKey,
   mapSubsidyStatusError,
 } from "@/lib/subsidy-status";
+import { captureError, reportError } from "@/lib/report-error";
 
 export async function fetchProfilesList() {
   const authResult = await resolveAuthWithRoles();
@@ -87,12 +88,13 @@ export async function updateSubsidyStatus(input: {
       code: error.code,
       key: errorKey,
     });
+    if (errorKey === "unknown") captureError(error, "updateSubsidyStatus RPC error");
     return { error: mapSubsidyStatusError(errorKey), errorKey };
   }
 
   const statusResult = decodeSubsidyStatusResult(data);
   if (!statusResult || statusResult.id !== statusInput.id || statusResult.to !== statusInput.to) {
-    console.error("updateSubsidyStatus RPC returned malformed data");
+    reportError(new Error("RPC returned malformed data"), "updateSubsidyStatus");
     return { error: "ステータスの更新に失敗しました", errorKey: "unknown" as const };
   }
 
@@ -219,7 +221,9 @@ export async function updateSubsidyItem(
 
   if (error) {
     console.error("updateSubsidyItem error:", JSON.stringify(error, null, 2));
-    return { error: getSubsidyItemGuardMessage(error) ?? "申請情報の更新に失敗しました" };
+    const guardMessage = getSubsidyItemGuardMessage(error);
+    if (!guardMessage) captureError(error, "updateSubsidyItem error");
+    return { error: guardMessage ?? "申請情報の更新に失敗しました" };
   }
   if (!updatedRows || updatedRows.length !== 1) {
     return { error: SUBSIDY_NOT_UPDATED_ERROR };
@@ -269,7 +273,9 @@ export async function deleteSubsidyItem(id: string) {
 
   if (error) {
     console.error("deleteSubsidyItem error:", JSON.stringify(error, null, 2));
-    return { error: getSubsidyItemGuardMessage(error) ?? "申請の削除に失敗しました" };
+    const guardMessage = getSubsidyItemGuardMessage(error);
+    if (!guardMessage) captureError(error, "deleteSubsidyItem error");
+    return { error: guardMessage ?? "申請の削除に失敗しました" };
   }
   if (deletedId !== id) {
     return { error: SUBSIDY_NOT_UPDATED_ERROR };

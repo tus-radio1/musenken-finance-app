@@ -17,6 +17,7 @@ import {
   canEditBudget,
   canManageGroups,
 } from "@/lib/roles/permissions";
+import { captureError, reportError } from "@/lib/report-error";
 
 // Group management must not bypass D4 through service-role budget writes.
 async function checkGroupBudgetYear(
@@ -30,7 +31,7 @@ async function checkGroupBudgetYear(
     .eq("year", fiscalYear)
     .maybeSingle();
   if (error) {
-    console.error("[checkGroupBudgetYear] Fiscal year fetch error:", error);
+    reportError(error, "checkGroupBudgetYear Fiscal year fetch error");
     return "会計年度の取得に失敗しました";
   }
   if (!fy) return "会計年度が未設定です";
@@ -69,7 +70,7 @@ export async function upsertBudget(
   ).maybeSingle();
 
   if (fyError) {
-    console.error("[upsertBudget] Fiscal year fetch error:", fyError);
+    reportError(fyError, "upsertBudget Fiscal year fetch error");
     return { error: "会計年度の取得に失敗しました" };
   }
   if (!fy) {
@@ -93,6 +94,7 @@ export async function upsertBudget(
     console.error("[upsertBudget] RPC error:", rpcError);
     if (rpcError?.code === "P0002") return { error: "会計年度が未設定です" };
     if (rpcError?.code === "42501") return { error: "予算の編集権限がありません" };
+    captureError(rpcError ?? new Error("Budget id missing"), "upsertBudget RPC error");
     return { error: "予算の保存に失敗しました" };
   }
 
@@ -137,6 +139,7 @@ export async function createFiscalYearBudgets(
     console.error("[createFiscalYearBudgets] RPC error:", rpcError);
     if (rpcError?.code === "23505") return { error: `${year}年度は既に存在します` };
     if (rpcError?.code === "42501") return { error: "新規年度を作成する権限がありません" };
+    captureError(rpcError ?? new Error("Created year mismatch"), "createFiscalYearBudgets RPC error");
     return { error: "年度または予算の作成に失敗しました" };
   }
 
@@ -172,6 +175,7 @@ export async function toggleAccountingGroupActive(
   if (rpcError || updatedGroupId !== groupId) {
     console.error("[toggleAccountingGroupActive] RPC error:", rpcError);
     if (rpcError?.code === "P0002") return { error: "対象の会計グループが見つかりません" };
+    captureError(rpcError ?? new Error("Updated group mismatch"), "toggleAccountingGroupActive RPC error");
     return { error: "グループの状態更新に失敗しました" };
   }
 
@@ -215,6 +219,7 @@ export async function deleteGroupYearData(
     if (rpcError.code === "23503") {
       return { error: "支援金と結びついた取引があるため削除できません" };
     }
+    captureError(rpcError, "deleteGroupYearData RPC error");
     return { error: "予算データの削除に失敗しました" };
   }
 
@@ -264,6 +269,7 @@ export async function createAccountingGroup(
     }
     if (rpcError?.code === "P0002") return { error: "会計年度が未設定です" };
     if (rpcError?.code === "42501") return { error: "会計グループを作成する権限がありません" };
+    captureError(rpcError ?? new Error("Created group id missing"), "createAccountingGroup RPC error");
     return { error: "会計グループの作成に失敗しました" };
   }
 
