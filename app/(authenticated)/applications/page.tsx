@@ -2,6 +2,7 @@ import { isSubsidyPurchaseEnabled } from "@/lib/system-config";
 import { readApplicantExpenseSubsidyItems, readEligiblePurchaseItems, readPurchaseLinks } from "@/lib/subsidy-purchase-data";
 import { getCurrentUser, getCurrentRoles } from "@/lib/auth/context";
 import { redirect } from "next/navigation";
+import { reportError } from "@/lib/report-error";
 import Link from "next/link";
 import { TransactionForm } from "@/components/transaction-form";
 import { ApplicationsTable } from "@/components/applications-table";
@@ -70,8 +71,16 @@ export default async function ApplicationsPage({
     redirect(buildPageHref(APPLICATIONS_PATH, currentParams, 0));
   }
   const subsidyPurchaseEnabled = await isSubsidyPurchaseEnabled();
-  const [eligiblePurchaseItems, applicantSubsidyItems] = subsidyPurchaseEnabled
-    ? await Promise.all([readEligiblePurchaseItems(auth), readApplicantExpenseSubsidyItems(auth)])
+  // The checklist is supplementary: if its read fails, the page still renders and
+  // the form's own refetch on open reports the problem.
+  const [eligiblePurchaseItems, applicantSubsidyItems] = subsidyPurchaseEnabled && !access.isTier7
+    ? await Promise.all([
+        readEligiblePurchaseItems(auth),
+        readApplicantExpenseSubsidyItems(auth).catch((error: unknown) => {
+          reportError(error, "expense subsidy checklist");
+          return [];
+        }),
+      ])
     : [[], []];
   const links = await readPurchaseLinks(auth, (transactions ?? []).map((t) => t.id));
   const walletAccounts = walletResult.data ?? [];

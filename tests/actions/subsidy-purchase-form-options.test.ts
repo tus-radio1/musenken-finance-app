@@ -38,6 +38,12 @@ describe("fetchSubsidyPurchaseFormOptions", () => {
     expect(await fetchSubsidyPurchaseFormOptions()).toEqual({ enabled: true, items: eligible, expenseItems: checklist });
   });
 
+  it("skips the checklist read for forms that never show it", async () => {
+    authAs({ isTier7: false });
+    expect(await fetchSubsidyPurchaseFormOptions(false, false)).toEqual({ enabled: true, items: eligible, expenseItems: [] });
+    expect(readApplicantExpenseSubsidyItems).not.toHaveBeenCalled();
+  });
+
   it("returns no checklist in the manager context", async () => {
     authAs({ isTier7: false, isAdmin: true, isAccounting: true });
     const result = await fetchSubsidyPurchaseFormOptions(true);

@@ -27,7 +27,8 @@ export async function searchExistingSubsidyPurchases(groupId: string, search: st
 }
 
 /** Shared form options for dashboard and ledger entry points as well as applications. */
-export async function fetchSubsidyPurchaseFormOptions(managerContext = false) {
+/** `includeChecklist` is false for forms that never show the 経費申請 checklist (edits, 「購入を記録」). */
+export async function fetchSubsidyPurchaseFormOptions(managerContext = false, includeChecklist = true) {
   const auth = await resolveAuthWithRoles();
   if (!auth.ok) return { error: auth.error };
   if (auth.access.isTier7) return { enabled: false, items: [], expenseItems: [] };
@@ -37,7 +38,7 @@ export async function fetchSubsidyPurchaseFormOptions(managerContext = false) {
   const { readApplicantExpenseSubsidyItems, readEligibleManagerPurchaseItems, readEligiblePurchaseItems } = await import("@/lib/subsidy-purchase-data");
   try {
     if (managerContext) return { enabled, items: await readEligibleManagerPurchaseItems(auth.context), expenseItems: [] };
-    const [items, expenseItems] = await Promise.all([readEligiblePurchaseItems(auth.context), readApplicantExpenseSubsidyItems(auth.context)]);
+    const [items, expenseItems] = await Promise.all([readEligiblePurchaseItems(auth.context), includeChecklist ? readApplicantExpenseSubsidyItems(auth.context) : []]);
     return { enabled, items, expenseItems };
   }
   catch (error) { reportError(error, "purchase form"); return { error: "支援金品目の取得に失敗しました" }; }

@@ -5,19 +5,28 @@ import type { ExpenseSubsidyItem } from "@/lib/expense-subsidy-items";
 import { SUBSIDY_ACTIVE_STATUSES } from "@/lib/status-display";
 import { summarizeTransactionSubsidyLinks } from "@/lib/ledger-subsidy";
 
-async function readEligibleItems(auth: AuthContext, managerContext: boolean): Promise<EligiblePurchaseItem[]> {
-  let query = auth.supabase.from("subsidy_items")
-    .select("id, name, status, version, accounting_group_id, requested_amount, approved_amount, fiscal_years!inner(is_current)")
-    .eq("ledger_mode", "linked").eq("status", "approved")
-    .eq("filing_locked", false).is("deleted_at", null);
-  // The RPC rejects past-year items for non-admins; 会計/admin keep the full list.
-  if (!managerContext) query = query.eq("applicant_id", auth.profileId).eq("fiscal_years.is_current", true);
-  const { data, error } = await query;
-  if (error) throw new Error("支援金品目の取得に失敗しました");
-  return (data ?? []).flatMap((i) => i.accounting_group_id === null ? [] : [{
+type EligibleRow = Omit<EligiblePurchaseItem, "accounting_group_id"> & { accounting_group_id: string | null };
+
+function toEligibleItems(rows: readonly EligibleRow[] | null): EligiblePurchaseItem[] {
+  return (rows ?? []).flatMap((i) => i.accounting_group_id === null ? [] : [{
     id: i.id, name: i.name, status: i.status, version: i.version,
     accounting_group_id: i.accounting_group_id, requested_amount: i.requested_amount, approved_amount: i.approved_amount,
   }]);
+}
+
+async function readEligibleItems(auth: AuthContext, managerContext: boolean): Promise<EligiblePurchaseItem[]> {
+  // Applicants get only their own current-year items (the RPC rejects past-year items for
+  // non-admins); 会計/admin keep the full RLS-readable list.
+  const { data, error } = managerContext
+    ? await auth.supabase.from("subsidy_items")
+      .select("id, name, status, version, accounting_group_id, requested_amount, approved_amount")
+      .eq("ledger_mode", "linked").eq("status", "approved").eq("filing_locked", false).is("deleted_at", null)
+    : await auth.supabase.from("subsidy_items")
+      .select("id, name, status, version, accounting_group_id, requested_amount, approved_amount, fiscal_years!inner(is_current)")
+      .eq("ledger_mode", "linked").eq("status", "approved").eq("filing_locked", false).is("deleted_at", null)
+      .eq("applicant_id", auth.profileId).eq("fiscal_years.is_current", true);
+  if (error) throw new Error("支援金品目の取得に失敗しました");
+  return toEligibleItems(data);
 }
 
 /** Applicant entry point: only the actor's own approved linked items. */

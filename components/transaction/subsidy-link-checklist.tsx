@@ -63,8 +63,11 @@ export function SubsidyLinkChecklist({ items, allocations, onChange, selectedGro
           {row && <div className="space-y-2 pl-6">
             <label className="block text-sm">内訳金額 (円)
               <Input aria-label={`内訳金額（${item.name}）`} type="number" min="1" step="1" value={row.allocated_amount || ""}
+                required aria-required="true" aria-invalid={row.allocated_amount < 1} aria-describedby={`${checkboxId}-amount-hint`}
                 onChange={(e) => update(item.id, { allocated_amount: Number(e.target.value) })} />
-              <span className="text-xs text-muted-foreground">この品目に実際に支払った金額を入力します（算定額ではありません）</span>
+              <span id={`${checkboxId}-amount-hint`} className={`text-xs ${row.allocated_amount < 1 ? "text-destructive" : "text-muted-foreground"}`}>
+                {row.allocated_amount < 1 ? "実際に支払った金額を入力してください（算定額ではありません）" : "この品目に実際に支払った金額です（算定額ではありません）"}
+              </span>
             </label>
             <details className="text-sm">
               <summary className="cursor-pointer">数量・単価・購入メモ（任意）</summary>
@@ -81,11 +84,11 @@ export function SubsidyLinkChecklist({ items, allocations, onChange, selectedGro
         </li>;
       })}
     </ul>
-    <dl className="text-sm space-y-1">
-      <div>領収書の金額: {yen(Math.abs(receiptAmount || 0))}</div>
-      <div>内訳の合計: {yen(allocationTotal(allocations))}</div>
-      <div>支援金対象外の経費: {yen(remainder)}（部費で負担する部分）</div>
-    </dl>
+    <div className="text-sm space-y-1">
+      <p>領収書の金額: {yen(Math.abs(receiptAmount || 0))}</p>
+      <p>内訳の合計: {yen(allocationTotal(allocations))}</p>
+      <p>支援金対象外の経費: {yen(remainder)}（部費で負担する部分）</p>
+    </div>
     {remainder < 0 && <p role="alert" className="text-destructive">内訳の合計が領収書の金額を超えています</p>}
   </fieldset>;
 }

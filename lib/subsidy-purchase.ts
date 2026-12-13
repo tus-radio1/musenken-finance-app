@@ -102,6 +102,14 @@ export type EligiblePurchaseItem = ExpectedPurchaseItem & {
 export function allocationTotal(rows: readonly Pick<PurchaseAllocation, "allocated_amount">[]): number {
   return Number(rows.reduce((sum, row) => sum + BigInt(Number.isSafeInteger(row.allocated_amount) ? row.allocated_amount : 0), BigInt(0)));
 }
+/** A submission is a purchase (recordSubsidyPurchase / updateLinkedPurchase) when linked or any allocation exists; otherwise a plain expense (createTransaction). */
+export function isPurchaseSubmission(linked: boolean, allocations: readonly unknown[]): boolean {
+  return linked || allocations.length > 0;
+}
+/** Whether the allocations can be sent: every row valid (a blank amount is 0 and fails) and the total within the receipt. */
+export function purchaseAllocationsSubmittable(allocations: readonly PurchaseAllocation[], receiptAmount: number): boolean {
+  return purchaseAllocationsSchema.safeParse(allocations).success && allocationTotal(allocations) <= receiptAmount;
+}
 export function purchaseRemainder(receiptAmount: number, rows: readonly Pick<PurchaseAllocation, "allocated_amount">[]): number {
   return Math.abs(receiptAmount) - allocationTotal(rows);
 }

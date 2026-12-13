@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   EXPENSE_SUBSIDY_BLOCK_MESSAGES,
   classifyExpenseSubsidyItem,
+  shouldShowSubsidyChecklist,
   toggleExpenseSubsidyAllocation,
 } from "@/lib/expense-subsidy-items";
 import { SUBSIDY_STATUS_DISPLAY } from "@/lib/status-display";
@@ -98,5 +99,21 @@ describe("toggleExpenseSubsidyAllocation", () => {
     const next = toggleExpenseSubsidyAllocation(rows, "a", true);
     expect(next).toHaveLength(1);
     expect(rows).toEqual([{ subsidy_item_id: "a", allocated_amount: 5 }]);
+  });
+});
+
+describe("shouldShowSubsidyChecklist", () => {
+  const shown = { isNew: true, hasPreset: false, enabled: true, itemCount: 1 };
+  it("shows on a new expense with items while the flag is on", () => {
+    expect(shouldShowSubsidyChecklist(shown)).toBe(true);
+  });
+  it.each([
+    ["income", { isExpense: false }],
+    ["flag off", { enabled: false }],
+    ["no items (also what Tier 7 and flag off receive)", { itemCount: 0 }],
+    ["an edit form", { isNew: false }],
+    ["「購入を記録」 preset", { hasPreset: true }],
+  ])("hides for %s", (_name, patch) => {
+    expect(shouldShowSubsidyChecklist({ ...shown, ...patch })).toBe(false);
   });
 });

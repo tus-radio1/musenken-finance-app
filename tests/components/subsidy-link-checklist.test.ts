@@ -66,7 +66,7 @@ describe("SubsidyLinkChecklist", () => {
     expect((box("他班の品") as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("keeps a checked item uncheckable and does not change an already chosen group", () => {
+  it("lets a checked item be unchecked and does not change an already chosen group", () => {
     render(createElement(Harness, { initialGroup: teamId }));
     expect((box("他班の品") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(box("測定器"));
@@ -78,7 +78,15 @@ describe("SubsidyLinkChecklist", () => {
   it("shows a blank amount for a checked item and never prefills it", () => {
     render(createElement(Harness));
     fireEvent.click(box("測定器"));
-    expect((screen.getByLabelText("内訳金額（測定器）") as HTMLInputElement).value).toBe("");
+    const amount = screen.getByLabelText("内訳金額（測定器）") as HTMLInputElement;
+    expect(amount.value).toBe("");
+    expect(amount.required).toBe(true);
+    expect(amount.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("実際に支払った金額を入力してください（算定額ではありません）")).toBeTruthy();
+    fireEvent.change(amount, { target: { value: "500" } });
+    expect(amount.getAttribute("aria-invalid")).toBe("false");
+    expect(screen.queryByText(/入力してください/)).toBeNull();
+    fireEvent.change(amount, { target: { value: "" } });
     expect(screen.getByLabelText("数量（測定器）")).toBeTruthy();
     expect(screen.getByLabelText("単価（測定器）")).toBeTruthy();
     expect(screen.getByLabelText("購入メモ（測定器）")).toBeTruthy();

@@ -68,9 +68,21 @@ export function classifyExpenseSubsidyItem(
   // Rejected, unexecuted and paid items are not read into the checklist; guard anyway.
   if (item.status !== "approved") return blocked("unavailable");
   if (item.filing_locked) return blocked("locked");
+  // fileableGroupIds is the form's group options, which also omit inactive groups: stricter than the RPC, deliberately.
   if (fileableGroupIds && !fileableGroupIds.includes(item.accounting_group_id)) return blocked("group_not_fileable");
   if (selectedGroupId && selectedGroupId !== item.accounting_group_id) return blocked("other_group");
   return { linkable: true };
+}
+
+/**
+ * The checklist replaces the generic 内訳 section only on a new expense with no
+ * preset, while the flag is on and the user has at least one active item (the
+ * server returns none for Tier 7 and for the flag off). Income hides it too.
+ */
+export function shouldShowSubsidyChecklist(state: {
+  isNew: boolean; hasPreset: boolean; enabled: boolean; itemCount: number; isExpense?: boolean;
+}): boolean {
+  return state.isNew && !state.hasPreset && state.enabled && state.itemCount > 0 && (state.isExpense ?? true);
 }
 
 /** Checking adds a row with a blank (0) amount — the actual price is never guessed; unchecking removes it. */

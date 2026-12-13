@@ -73,8 +73,8 @@ import { fetchSubsidyPurchaseFormOptions } from "@/app/(authenticated)/subsidies
 import { recordSubsidyPurchase, updateLinkedPurchase } from "@/app/(authenticated)/subsidies/purchase-actions";
 import { SubsidyAllocationFields } from "@/components/transaction/subsidy-allocation-fields";
 import { SubsidyLinkChecklist } from "@/components/transaction/subsidy-link-checklist";
-import type { ExpenseSubsidyItem } from "@/lib/expense-subsidy-items";
-import { isConfirmedPurchase, purchaseExpectations, linkAllocations, purchaseErrorMessage, purchaseAllocationsSchema, type PurchaseAllocation, type EligiblePurchaseItem } from "@/lib/subsidy-purchase";
+import { shouldShowSubsidyChecklist, type ExpenseSubsidyItem } from "@/lib/expense-subsidy-items";
+import { isConfirmedPurchase, purchaseExpectations, linkAllocations, purchaseErrorMessage, isPurchaseSubmission, purchaseAllocationsSubmittable, type PurchaseAllocation, type EligiblePurchaseItem } from "@/lib/subsidy-purchase";
 import type { TransactionSubsidyLink } from "@/lib/ledger";
 
 // ---------------------------------------------------------------------------
@@ -195,14 +195,14 @@ function TransactionFormInner({
   const [options, setOptions] = useState<{ enabled: boolean; items: EligiblePurchaseItem[]; expenseItems: ExpenseSubsidyItem[] }>({ enabled: subsidyPurchaseEnabled, items: eligiblePurchaseItems, expenseItems: applicantSubsidyItems });
   useEffect(() => {
     let active = true;
-    void fetchSubsidyPurchaseFormOptions(purchaseManagerContext).then((result) => {
+    void fetchSubsidyPurchaseFormOptions(purchaseManagerContext, !initialData && !purchasePreset).then((result) => {
       if (active && "enabled" in result && result.enabled !== undefined) setOptions({ enabled: result.enabled, items: result.items ?? [], expenseItems: result.expenseItems ?? [] });
       else if (active && result.error) toast.error(result.error);
     }).catch(() => { if (active) toast.error("支援金品目の取得に失敗しました"); });
     return () => { active = false; };
-  }, [purchaseManagerContext]);
+  }, [purchaseManagerContext, initialData, purchasePreset]);
   const availableItems = options.items;
-  const showSubsidyChecklist = !initialData && !purchasePreset && options.enabled && options.expenseItems.length > 0;
+  const showSubsidyChecklist = shouldShowSubsidyChecklist({ isNew: !initialData, hasPreset: !!purchasePreset, enabled: options.enabled, itemCount: options.expenseItems.length });
 
   const confirmed = !!initialData && isConfirmedPurchase(initialData);
   const refunded = initialData?.approval_status === "refunded";
@@ -284,7 +284,7 @@ function TransactionFormInner({
       }
     }
     await withSubmission(async () => {
-      const isPurchase = !!linked || allocations.length > 0;
+      const isPurchase = isPurchaseSubmission(!!linked, allocations);
       let newlyUploadedReceiptPath: string | null = null;
       let purchaseRequestStarted = false;
       let purchaseRequestResolved = false;
@@ -296,7 +296,7 @@ function TransactionFormInner({
       };
       try {
         if (refunded && linked) { toast.error(purchaseErrorMessage("subsidy_transition_consult_required")); return; }
-        if (isPurchase && (!purchaseAllocationsSchema.safeParse(allocations).success || allocations.reduce((n, a) => n + a.allocated_amount, 0) > values.amount)) {
+        if (isPurchase && !purchaseAllocationsSubmittable(allocations, values.amount)) {
           toast.error("購入内訳の金額・数量を確認してください"); return;
         }
         if (linked && confirmed && !reason.trim()) { toast.error(purchaseErrorMessage("subsidy_reason_required")); return; }
