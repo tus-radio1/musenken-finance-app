@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Constants, type Database } from "@/lib/database.types";
-import { getStatusDisplay } from "@/lib/status-display";
+import { getStatusDisplay, SUBSIDY_PRE_APPROVAL_STATUSES } from "@/lib/status-display";
 
 /**
  * Every warning key `set_subsidy_status` can return: the PR2 legacy keys and
@@ -49,8 +49,9 @@ export type LinkedStatusContext = {
   hasReceivedGrants?: boolean;
 };
 
+/** Before 審査 has decided: the shared registry list plus the two terminal rejections. */
 const PRE_APPROVAL_STATUSES: readonly SubsidyStatus[] = [
-  "pending", "accounting_received", "application_in_progress", "rejected", "application_rejected",
+  ...SUBSIDY_PRE_APPROVAL_STATUSES, "rejected", "application_rejected",
 ];
 const RECEIPT_STAGE_STATUSES: readonly SubsidyStatus[] = ["receipt_received", "receipt_submitted"];
 /** Backward moves from linked 受領済 that keep the received money (spec 6.1). */
@@ -293,6 +294,16 @@ export function linkedStatusChangeNote(from: SubsidyStatus, to: SubsidyStatus, p
     return "紐付いた購入は残り、部費の負担になります";
   }
   return null;
+}
+
+/** The note for a preview; none while the change cannot be executed (it would contradict the blockers). */
+export function previewLinkedStatusChangeNote(
+  from: SubsidyStatus,
+  to: SubsidyStatus,
+  preview: SubsidyStatusResult | null,
+): string | null {
+  if (!preview?.can_execute) return null;
+  return linkedStatusChangeNote(from, to, preview.linked?.purchase_link_count ?? 0);
 }
 
 export function mapSubsidyStatusWarning(warning: SubsidyStatusWarning): string {

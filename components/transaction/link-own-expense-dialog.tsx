@@ -20,6 +20,8 @@ type Props = {
   /** The applicant's own active subsidy items; the checklist classifies each one. */
   items: ExpenseSubsidyItem[];
   groups: { id: string; name: string }[];
+  /** The item read failed: say so instead of showing an empty list. */
+  itemsLoadError?: boolean;
 };
 
 /**
@@ -27,7 +29,7 @@ type Props = {
  * filing (issue #215). The accounting group is the expense's own and cannot be
  * switched here; the RPC re-checks everything on submit.
  */
-export function LinkOwnExpenseDialog({ open, onOpenChange, transaction, items, groups }: Props) {
+export function LinkOwnExpenseDialog({ open, onOpenChange, transaction, items, groups, itemsLoadError = false }: Props) {
   const router = useRouter();
   const [allocations, setAllocations] = useState<PurchaseAllocation[]>([]);
   const [pending, setPending] = useState(false);
@@ -67,7 +69,9 @@ export function LinkOwnExpenseDialog({ open, onOpenChange, transaction, items, g
           「{transaction.description ?? ""}」に含まれる支援金の品目を選び、実際に支払った金額を入力してください。会計グループはこの経費申請と同じものに固定されています。
         </DialogDescription>
       </DialogHeader>
-      {items.length === 0
+      {itemsLoadError
+        ? <p role="alert" className="text-sm text-destructive">支援金品目の取得に失敗しました。再読み込みしてください</p>
+        : items.length === 0
         ? <p className="text-sm text-muted-foreground">紐付けできる支援金の申請がありません</p>
         : <SubsidyLinkChecklist items={items} allocations={allocations} onChange={setAllocations}
           selectedGroupId={groupId} onSelectGroup={() => undefined} groups={groups} receiptAmount={receiptAmount} />}

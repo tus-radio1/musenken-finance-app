@@ -95,6 +95,7 @@ export function ApplicationsTable({
   financialAccountLoadError = false,
   subsidyPurchaseEnabled = false,
   applicantSubsidyItems = [],
+  applicantSubsidyItemsLoadError = false,
 }: {
   /** 条件に合う申請のうち、いま開いているページの行 */
   transactions: Transaction[];
@@ -110,6 +111,8 @@ export function ApplicationsTable({
   subsidyPurchaseEnabled?: boolean;
   /** The actor's own active subsidy items, for the link dialog. */
   applicantSubsidyItems?: ExpenseSubsidyItem[];
+  /** The item read failed; the link dialog reports it instead of an empty list. */
+  applicantSubsidyItemsLoadError?: boolean;
 }) {
   const { values: urlFilters, isPending, setParams, clearParams } =
     useFilterParams(applicationFilterSchema, { mode: "router" });
@@ -139,7 +142,7 @@ export function ApplicationsTable({
   const canLinkSubsidy = (tx: Transaction): boolean =>
     !tx.isReadOnly && canLinkOwnExpenseToSubsidy(access, tx, actorId, { enabled: subsidyPurchaseEnabled });
   const linkSubsidyFor = (tx: Transaction) =>
-    canLinkSubsidy(tx) ? { items: applicantSubsidyItems, groups: accountingGroups } : undefined;
+    canLinkSubsidy(tx) ? { items: applicantSubsidyItems, groups: accountingGroups, itemsLoadError: applicantSubsidyItemsLoadError } : undefined;
 
   const toggleSort = (key: "date" | "amount") =>
     setParams(nextApplicationSortPatch(filters, key));

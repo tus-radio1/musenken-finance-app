@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { getStatusDisplay } from "@/lib/status-display";
 import {
-  linkedStatusChangeNote,
+  previewLinkedStatusChangeNote,
   subsidyStatusBlockerMessage,
   subsidyStatusWarningMessage,
   type SubsidyStatusResult,
@@ -65,7 +65,7 @@ export function StatusChangeDialog({ target, onOpenChange, onDryRun, onExecute, 
   // Filing is irreversible (spec R5): execution needs an explicit confirmation.
   const filingNeedsConfirmation = preview?.effects.filing_snapshot === "created";
   const showPartialCheckbox = showsPartialCheckbox(target, partialPrompted, preview);
-  const linkNote = linkedStatusChangeNote(item.status, status, preview?.linked?.purchase_link_count ?? 0);
+  const linkNote = previewLinkedStatusChangeNote(item.status, status, preview);
 
   const canConfirm = canExecuteStatusChange({
     preview,

@@ -75,7 +75,7 @@ type Props = {
   canSelectFinancialAccount?: boolean;
   financialAccountLoadError?: boolean;
   /** Offer 「支援金品目に紐付け」 for the actor's own pending expense (issue #215). */
-  linkSubsidy?: { items: ExpenseSubsidyItem[]; groups: Category[] };
+  linkSubsidy?: { items: ExpenseSubsidyItem[]; groups: Category[]; itemsLoadError?: boolean };
 };
 
 export function TransactionRowActions({
@@ -192,6 +192,7 @@ export function TransactionRowActions({
           transaction={transaction}
           items={linkSubsidy.items}
           groups={linkSubsidy.groups}
+          itemsLoadError={linkSubsidy.itemsLoadError}
         />
       )}
 

@@ -28,7 +28,7 @@ const items: ExpenseSubsidyItem[] = [
 const transaction = { id: "99999999-9999-4999-8999-999999999999", version: 4, amount: -15000, description: "部品購入", accounting_group_id: groupA };
 
 const onOpenChange = vi.fn();
-const renderDialog = (list = items) => render(createElement(LinkOwnExpenseDialog, { open: true, onOpenChange, transaction, items: list, groups }));
+const renderDialog = (list = items, itemsLoadError = false) => render(createElement(LinkOwnExpenseDialog, { open: true, onOpenChange, transaction, items: list, groups, itemsLoadError }));
 const box = (name: string) => screen.getByRole("checkbox", { name: new RegExp(name) }) as HTMLButtonElement;
 const submitButton = () => screen.getByRole("button", { name: "紐付ける" }) as HTMLButtonElement;
 
@@ -36,6 +36,16 @@ beforeEach(() => { vi.clearAllMocks(); linkExisting.mockResolvedValue({ success:
 afterEach(cleanup);
 
 describe("LinkOwnExpenseDialog", () => {
+  it("says the empty state only when the read succeeded, and reports a read failure otherwise", () => {
+    renderDialog([]);
+    expect(screen.getByText("紐付けできる支援金の申請がありません")).toBeTruthy();
+    cleanup();
+    renderDialog([], true);
+    expect(screen.queryByText("紐付けできる支援金の申請がありません")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe("支援金品目の取得に失敗しました。再読み込みしてください");
+    expect(submitButton().disabled).toBe(true);
+  });
+
   it("fixes the group to the expense's own: items of another group are disabled with the hint", () => {
     renderDialog();
     expect(box("測定器").disabled).toBe(false);

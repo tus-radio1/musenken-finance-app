@@ -8,6 +8,7 @@ import {
   linkedStatusChangeNote,
   mapSubsidyStatusError,
   mapSubsidyStatusWarning,
+  previewLinkedStatusChangeNote,
   subsidyStatusBlockerMessage,
   type SubsidyStatusResult,
 } from "@/lib/subsidy-status";
@@ -105,6 +106,25 @@ describe("issue #215 wording", () => {
   it.each([["accounting_received", "rejected"], ["application_in_progress", "application_rejected"]] as const)("explains that purchases stay as 部費 when %s becomes %s", (from, to) => {
     expect(linkedStatusChangeNote(from, to, 2)).toBe("紐付いた購入は残り、部費の負担になります");
     expect(linkedStatusChangeNote(from, to, 0)).toBeNull();
+  });
+
+  describe("previewLinkedStatusChangeNote", () => {
+    const linked = { purchase_link_count: 1 } as NonNullable<SubsidyStatusResult["linked"]>;
+    const preview = (overrides: Partial<SubsidyStatusResult>): SubsidyStatusResult => ({ ...baseResult, linked, ...overrides });
+
+    it("shows the send-back note on an executable preview", () => {
+      expect(previewLinkedStatusChangeNote("accounting_received", "pending", preview({ can_execute: true })))
+        .toBe(linkedStatusChangeNote("accounting_received", "pending", 1));
+    });
+
+    it("hides the note on a blocked preview so it cannot contradict the blockers", () => {
+      expect(previewLinkedStatusChangeNote("accounting_received", "pending", preview({ can_execute: false, class: "consult" }))).toBeNull();
+    });
+
+    it("has no note before a preview exists or without linked evidence", () => {
+      expect(previewLinkedStatusChangeNote("accounting_received", "pending", null)).toBeNull();
+      expect(previewLinkedStatusChangeNote("accounting_received", "pending", preview({ linked: undefined }))).toBeNull();
+    });
   });
 
   it("has no note for other changes", () => {
