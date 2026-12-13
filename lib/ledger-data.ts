@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { AuthContext } from "@/lib/auth/types";
+import type { Tables } from "@/lib/database.types";
 import type { RoleAccessContext } from "@/lib/roles/types";
 import { canViewClubLedger, canViewGroup, isClubGroup } from "@/lib/roles/permissions";
 import { getAccountingUserId } from "@/lib/system-config";
@@ -19,8 +20,8 @@ import {
   type SubsidyItemLinkRecord,
 } from "@/lib/ledger-subsidy";
 
-/** PostgREST `max_rows` (supabase/config.toml); one page of the links read. */
-const LINKS_PAGE_SIZE = 1000;
+/** PostgREST `max_rows` (supabase/config.toml); the size of one page of every paged read. */
+const PAGE_SIZE = 1000;
 const CONFIRMED_TOTAL_ITEM_BATCH_SIZE = 100;
 
 /**
@@ -36,7 +37,7 @@ export async function readGroupSubsidyLinks(
   fyYear?: number,
 ): Promise<{ data: SubsidyItemLinkRecord[]; error: unknown }> {
   let rows: SubsidyItemLinkRecord[] = [];
-  for (let from = 0; ; from += LINKS_PAGE_SIZE) {
+  for (let from = 0; ; from += PAGE_SIZE) {
     let query = supabase
       .from("subsidy_item_links")
       .select(
@@ -48,12 +49,95 @@ export async function readGroupSubsidyLinks(
     }
     const { data, error } = await query
       .order("id", { ascending: true })
-      .range(from, from + LINKS_PAGE_SIZE - 1);
+      .range(from, from + PAGE_SIZE - 1);
     if (error) return { data: [], error };
 
     const page = (data ?? []) as SubsidyItemLinkRecord[];
     rows = [...rows, ...page];
-    if (page.length < LINKS_PAGE_SIZE) return { data: rows, error: null };
+    if (page.length < PAGE_SIZE) return { data: rows, error: null };
+  }
+}
+
+type GroupTransactionRecord = Pick<
+  Tables<"transactions">,
+  | "id" | "version" | "approved_at" | "date" | "amount" | "description"
+  | "accounting_group_id" | "approval_status" | "receipt_url" | "created_by"
+  | "approved_by" | "rejected_reason" | "remarks" | "subsidy_item_id"
+  | "financial_account_id" | "transaction_kind" | "transfer_id"
+>;
+
+type LegacySubsidyItemRecord = Pick<
+  Tables<"subsidy_items">,
+  | "id" | "name" | "requested_amount" | "approved_amount" | "actual_amount"
+  | "created_at" | "applicant_id" | "receipt_date" | "status" | "ledger_mode"
+>;
+
+/**
+ * Live transactions of the group (Issue #78), read page by page so that rows
+ * beyond PostgREST `max_rows` are never silently dropped from the totals. The
+ * order is `date desc` with `id` as a unique tiebreaker, so no row can be
+ * skipped or repeated across pages. Any page error fails the whole read.
+ */
+export async function readGroupTransactions(
+  supabase: AuthContext["supabase"],
+  groupId: string,
+  fyYear?: number,
+): Promise<{ data: GroupTransactionRecord[]; error: unknown }> {
+  let rows: GroupTransactionRecord[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    let query = supabase
+      .from("transactions")
+      .select(
+        "id, version, approved_at, date, amount, description, accounting_group_id, approval_status, receipt_url, created_by, approved_by, rejected_reason, remarks, subsidy_item_id, financial_account_id, transaction_kind, transfer_id",
+      )
+      .eq("accounting_group_id", groupId)
+      .is("deleted_at", null);
+    if (typeof fyYear !== "undefined") {
+      query = query.eq("fiscal_year_id", fyYear);
+    }
+    const { data, error } = await query
+      .order("date", { ascending: false })
+      .order("id", { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) return { data: [], error };
+
+    const page = data ?? [];
+    rows = [...rows, ...page];
+    if (page.length < PAGE_SIZE) return { data: rows, error: null };
+  }
+}
+
+/**
+ * Legacy virtual subsidy items of the group (Issue #78), paged the same way
+ * as the transactions so none is dropped from the synthesized ledger rows.
+ */
+async function readGroupLegacySubsidyItems(
+  supabase: AuthContext["supabase"],
+  groupId: string,
+  fyYear?: number,
+): Promise<{ data: LegacySubsidyItemRecord[]; error: unknown }> {
+  let rows: LegacySubsidyItemRecord[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    let query = supabase
+      .from("subsidy_items")
+      .select(
+        "id, name, requested_amount, approved_amount, actual_amount, created_at, applicant_id, receipt_date, status, ledger_mode",
+      )
+      .eq("accounting_group_id", groupId)
+      .in("status", [...LEGACY_LEDGER_SUBSIDY_STATUSES])
+      .eq("ledger_mode", "legacy_virtual")
+      .is("deleted_at", null);
+    if (typeof fyYear !== "undefined") {
+      query = query.eq("fiscal_year_id", fyYear);
+    }
+    const { data, error } = await query
+      .order("id", { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) return { data: [], error };
+
+    const page = data ?? [];
+    rows = [...rows, ...page];
+    if (page.length < PAGE_SIZE) return { data: rows, error: null };
   }
 }
 
@@ -70,7 +154,7 @@ async function readConfirmedPurchaseAllocationTotals(
   const rows: ConfirmedPurchaseAllocationRecord[] = [];
   for (let start = 0; start < itemIds.length; start += CONFIRMED_TOTAL_ITEM_BATCH_SIZE) {
     const batch = itemIds.slice(start, start + CONFIRMED_TOTAL_ITEM_BATCH_SIZE);
-    for (let from = 0; ; from += LINKS_PAGE_SIZE) {
+    for (let from = 0; ; from += PAGE_SIZE) {
       const { data, error } = await supabase
         .from("subsidy_item_links")
         .select("subsidy_item_id, allocated_amount, transactions!inner(approval_status, approved_by, approved_at, deleted_at)")
@@ -78,7 +162,7 @@ async function readConfirmedPurchaseAllocationTotals(
         .eq("role", "purchase")
         .is("transactions.deleted_at", null)
         .order("id", { ascending: true })
-        .range(from, from + LINKS_PAGE_SIZE - 1);
+        .range(from, from + PAGE_SIZE - 1);
       if (error) return { data: null, error };
 
       const page = (data ?? []) as unknown as {
@@ -102,7 +186,7 @@ async function readConfirmedPurchaseAllocationTotals(
           approved_at: row.transactions.approved_at,
         });
       }
-      if (page.length < LINKS_PAGE_SIZE) break;
+      if (page.length < PAGE_SIZE) break;
     }
   }
 
@@ -172,32 +256,8 @@ export async function readLedgerTransactions(
   }
 
   // transactions, subsidy_items, profiles, budgets を並列取得 (RLS handles authorization)
-  let txQuery = auth.supabase
-    .from("transactions")
-    .select(
-      "id, version, approved_at, date, amount, description, accounting_group_id, approval_status, receipt_url, created_by, approved_by, rejected_reason, remarks, subsidy_item_id, financial_account_id, transaction_kind, transfer_id",
-    )
-    .eq("accounting_group_id", requestedGroupId)
-    .is("deleted_at", null)
-    .order("date", { ascending: false });
-
-  if (typeof params.fyYear !== "undefined") {
-    txQuery = txQuery.eq("fiscal_year_id", params.fyYear);
-  }
-
-  let subsidyQuery = auth.supabase
-    .from("subsidy_items")
-    .select(
-      "id, name, requested_amount, approved_amount, actual_amount, created_at, applicant_id, receipt_date, status, ledger_mode",
-    )
-    .eq("accounting_group_id", requestedGroupId)
-    .in("status", [...LEGACY_LEDGER_SUBSIDY_STATUSES])
-    .eq("ledger_mode", "legacy_virtual")
-    .is("deleted_at", null);
-
-  if (typeof params.fyYear !== "undefined") {
-    subsidyQuery = subsidyQuery.eq("fiscal_year_id", params.fyYear);
-  }
+  const txQuery = readGroupTransactions(auth.supabase, requestedGroupId, params.fyYear);
+  const subsidyQuery = readGroupLegacySubsidyItems(auth.supabase, requestedGroupId, params.fyYear);
 
   const linksQuery = readGroupSubsidyLinks(auth.supabase, requestedGroupId, params.fyYear);
 
