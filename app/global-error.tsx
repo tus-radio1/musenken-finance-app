@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { reportError } from "@/lib/report-error";
+import { reportBoundaryError } from "@/lib/report-error";
 
 /**
  * ルートレイアウトが壊れたときの最後の砦。レイアウトも globals.css も
@@ -15,7 +15,7 @@ export default function GlobalError({
   reset: () => void;
 }) {
   useEffect(() => {
-    reportError(error, "GlobalLayoutError");
+    reportBoundaryError(error, "GlobalLayoutError");
   }, [error]);
 
   return (

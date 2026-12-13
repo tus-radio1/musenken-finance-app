@@ -6,6 +6,7 @@ import { isAdmin } from "@/lib/roles/permissions";
 import { isSubsidyPurchaseEnabled } from "@/lib/system-config";
 import { readEligibleManagerPurchaseItems } from "@/lib/subsidy-purchase-data";
 import { purchaseErrorMessage, type EligiblePurchaseItem } from "@/lib/subsidy-purchase";
+import { reportError } from "@/lib/report-error";
 
 export type CorrectionCandidates = { addEnabled: boolean; items: EligiblePurchaseItem[] } | { error: string };
 
@@ -23,11 +24,15 @@ export async function fetchCorrectionCandidates(transactionId: string): Promise<
   const auth = authResult.context;
   const { data: tx, error } = await auth.supabase.from("transactions")
     .select("accounting_group_id").eq("id", transactionId).is("deleted_at", null).maybeSingle();
-  if (error || !tx?.accounting_group_id) return { error: purchaseErrorMessage("subsidy_purchase_not_found") };
+  if (error || !tx?.accounting_group_id) {
+    if (error) reportError(error, "fetchCorrectionCandidates Transaction lookup");
+    return { error: purchaseErrorMessage("subsidy_purchase_not_found") };
+  }
   try {
     const items = await readEligibleManagerPurchaseItems(auth);
     return { addEnabled: true, items: items.filter((item) => item.accounting_group_id === tx.accounting_group_id) };
-  } catch {
+  } catch (error) {
+    reportError(error, "fetchCorrectionCandidates");
     return { error: "支援金品目の取得に失敗しました" };
   }
 }

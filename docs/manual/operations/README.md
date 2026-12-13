@@ -18,7 +18,7 @@
 | 年度切替の死活通知（マイグレーション） | 導入済み（`supabase/migrations/20261213100000_fiscal_year_rollover_heartbeat.sql`。本番の Vault に URL を登録するまでは、通知は送られない） |
 | Sentry によるエラー監視 | 導入済みだが、DSN（`NEXT_PUBLIC_SENTRY_DSN`）を設定して再デプロイするまでは何も送らない（monitoring.md の設定 S8）。確認用の画面は `/admin/monitoring` |
 
-外部サービスの準備（backup-restore.md の準備手順）が済んでいないと、週次のバックアップは事前確認で失敗する。Sentry は、DSN を設定するまで、アプリのエラーの通知も来ない。外部サービスの準備は、仕組みの PR の公開前に済ませておく。
+外部サービスの準備（backup-restore.md の準備手順）が済んでいないと、週次のバックアップは事前確認で失敗する。DSN を設定するまでは、Sentry からアプリのエラーの通知は来ない。外部サービスの準備は、仕組みの PR の公開前に済ませておく。
 
 ## 守ること
 

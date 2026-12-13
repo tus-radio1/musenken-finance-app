@@ -159,6 +159,7 @@ let adminDb: ReturnType<typeof createSupabaseMock>;
 // ---------------------------------------------------------------------------
 
 vi.mock("server-only", () => ({}));
+vi.mock("@sentry/nextjs", () => ({ captureException: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: vi.fn(async () => new Headers()) }));
 vi.mock("@/utils/supabase/server", () => ({
@@ -183,6 +184,7 @@ vi.mock("@/lib/auth/context", () => {
   };
 });
 
+const { captureException } = await import("@sentry/nextjs");
 const { updateMember, deleteMember, retireMember } = await import(
   "@/app/(authenticated)/members/manage/actions"
 );
@@ -194,6 +196,7 @@ const { updateMember, deleteMember, retireMember } = await import(
 const BASE_DATA = { name: "Target", student_number: "4623045", grade: 2 };
 
 beforeEach(() => {
+  vi.mocked(captureException).mockClear();
   vi.spyOn(console, "error").mockImplementation(() => {});
   actor = "manager";
   assignments = {
@@ -548,6 +551,29 @@ describe("member writes by a non-admin manager", () => {
     expect(result).toEqual({ error: PROTECTED_ROLE_ERROR });
     expect(adminDb.authAdmin.updateUserById).not.toHaveBeenCalled();
     expect(userDb.client.rpc).toHaveBeenCalledWith("retire_member", { p_user_id: TARGET_ID });
+  });
+
+  it.each([
+    ["P0002", "Member not found"],
+    ["42501", "Protected member requires admin"],
+  ])("retireMember does not report the expected RPC code %s to Sentry", async (code, message) => {
+    retireRpcError = { code, message };
+
+    await retireMember(TARGET_ID);
+
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("retireMember reports an unexpected RPC failure to Sentry", async () => {
+    retireRpcError = { code: "XX000", message: "internal error" };
+
+    const result = await retireMember(TARGET_ID);
+
+    expect(result).toEqual({ error: "プロフィール更新に失敗しました" });
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ message: "retireMember RPC error: XX000 internal error" }),
+      { tags: { error_context: "retireMember RPC error" } },
+    );
   });
 
   it("retireMember stops before Auth when the RPC finds no live profile", async () => {

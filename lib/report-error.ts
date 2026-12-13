@@ -56,3 +56,19 @@ export function reportError(
   }
   captureError(error, context);
 }
+
+/**
+ * error.tsx / global-error.tsx 用。`digest` があるエラーはサーバーで起きたもので、
+ * onRequestError がすでに Sentry へ送っている（ブラウザに届くのは内容を伏せた複製）。
+ * 二重に送って枠を使わないよう、その場合はログだけ残す。
+ */
+export function reportBoundaryError(
+  error: Error & { digest?: string },
+  context: string,
+): void {
+  if (error.digest) {
+    console.error(`[${context}]`, error);
+    return;
+  }
+  reportError(error, context);
+}

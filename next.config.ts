@@ -115,4 +115,11 @@ export default withSentryConfig(nextConfig, {
   silent: true,
   sourcemaps: { upload: canUploadToSentry, injectDebugIds: canUploadToSentry },
   release: { create: canUploadToSentry, finalize: canUploadToSentry },
+  // Errors only: leave tracing and Replay code out of the bundles.
+  bundleSizeOptimizations: {
+    excludeTracing: true,
+    excludeReplayIframe: true,
+    excludeReplayShadowDom: true,
+    excludeReplayWorker: true,
+  },
 });

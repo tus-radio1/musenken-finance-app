@@ -20,11 +20,13 @@ const remove = vi.fn();
 const checkRateLimit = vi.fn();
 const createAdminClient = vi.fn(() => ({ storage: { from: () => ({ createSignedUploadUrl, info, remove }) } }));
 const removeUnreferencedReceipt = vi.fn();
+const reportError = vi.fn();
 
 vi.mock("@/utils/supabase/server", () => ({
   createAdminClient,
 }));
 vi.mock("@/lib/receipt-storage", () => ({ removeUnreferencedReceipt }));
+vi.mock("@/lib/report-error", () => ({ reportError }));
 vi.mock("@/lib/auth/context", () => ({
   resolveAuthWithRoles: () => Promise.resolve(state.auth),
 }));
@@ -120,6 +122,26 @@ describe("createReceiptUploadUrlAction", () => {
     expect(result).toEqual({ error: "アップロードに失敗しました" });
     expect(JSON.stringify(result)).not.toContain("private signing detail");
   });
+
+  it("reports signing failures, a missing token and rejections to Sentry without changing the result", async () => {
+    createSignedUploadUrl.mockResolvedValueOnce({ data: null, error: { message: "storage down" } });
+    await createReceiptUploadUrlAction({ size: 1, mimeType: "application/pdf" });
+    createSignedUploadUrl.mockResolvedValueOnce({ data: {}, error: null });
+    await createReceiptUploadUrlAction({ size: 1, mimeType: "application/pdf" });
+    createSignedUploadUrl.mockRejectedValueOnce(new Error("network"));
+    await createReceiptUploadUrlAction({ size: 1, mimeType: "application/pdf" });
+
+    expect(reportError).toHaveBeenCalledTimes(3);
+    expect(reportError).toHaveBeenNthCalledWith(1, { message: "storage down" }, "createReceiptUploadUrl");
+    expect(reportError).toHaveBeenNthCalledWith(2, expect.any(Error), "createReceiptUploadUrl");
+  });
+
+  it("does not report a rate-limit denial", async () => {
+    state.rateLimit = { success: false, resetAt: Date.now() + 60_000 };
+    await createReceiptUploadUrlAction({ size: 1, mimeType: "application/pdf" });
+
+    expect(reportError).not.toHaveBeenCalled();
+  });
 });
 
 describe("completeReceiptUploadAction", () => {
@@ -154,6 +176,20 @@ describe("completeReceiptUploadAction", () => {
     info.mockRejectedValueOnce(new Error("network details"));
     expect(await completeReceiptUploadAction({ filePath: OWNED_PDF })).toEqual({ error: "アップロードした書類を確認できませんでした" });
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("reports unexpected Storage failures but not a missing object (404)", async () => {
+    info.mockResolvedValueOnce({ data: null, error: { message: "Object not found", statusCode: "404" } });
+    await completeReceiptUploadAction({ filePath: OWNED_PDF });
+    expect(reportError).not.toHaveBeenCalled();
+
+    info.mockResolvedValueOnce({ data: null, error: { message: "storage down", statusCode: "500" } });
+    await completeReceiptUploadAction({ filePath: OWNED_PDF });
+    info.mockRejectedValueOnce(new Error("network details"));
+    await completeReceiptUploadAction({ filePath: OWNED_PDF });
+
+    expect(reportError).toHaveBeenCalledTimes(2);
+    expect(reportError).toHaveBeenCalledWith(expect.anything(), "completeReceiptUpload");
   });
 
   it("fails closed on malformed metadata including absent, zero, fractional, or string sizes and missing MIME", async () => {

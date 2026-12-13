@@ -257,6 +257,14 @@ describe("addMember", () => {
     expect(userDb.calls.filter((call) => call.op === "rpc")).toHaveLength(1);
   });
 
+  it("does not report a missing provisional role (P0002) to Sentry", async () => {
+    initializeError = { code: "P0002", message: "No matching provisional role" };
+
+    await addMember(VALID_MEMBER);
+
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
   it("rolls back the Auth user when provisional-role insertion fails inside the RPC", async () => {
     initializeError = { code: "P0001", message: "provisional role assignment insert failed" };
 

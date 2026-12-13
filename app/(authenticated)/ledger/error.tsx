@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { ErrorState } from "@/components/feedback/error-state";
-import { reportError } from "@/lib/report-error";
+import { reportBoundaryError } from "@/lib/report-error";
 
 export default function LedgerError({
   error,
@@ -12,7 +12,7 @@ export default function LedgerError({
   reset: () => void;
 }) {
   useEffect(() => {
-    reportError(error, "LedgerError");
+    reportBoundaryError(error, "LedgerError");
   }, [error]);
 
   return (

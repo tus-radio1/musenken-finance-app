@@ -5,6 +5,7 @@ import {
   maskSensitiveText,
   scrubBreadcrumb,
   scrubEvent,
+  withoutSessionIntegrations,
 } from "@/lib/sentry-options";
 
 afterEach(() => {
@@ -100,7 +101,8 @@ describe("createSentryOptions", () => {
     expect(options.dsn).toBe(DSN);
     expect(options.environment).toBe("production");
     expect(options.sendDefaultPii).toBe(false);
-    expect(options.tracesSampleRate).toBe(0);
+    expect(options).not.toHaveProperty("tracesSampleRate");
+    expect(options.tracePropagationTargets).toEqual([]);
   });
 
   it("ignores ResizeObserver noise and aborted fetches", () => {
@@ -120,6 +122,14 @@ describe("createSentryOptions", () => {
 
     expect(options.beforeSend).toBe(scrubEvent);
     expect(options.beforeBreadcrumb).toBe(scrubBreadcrumb);
+  });
+
+  it("removes only the browser session integration from the defaults", () => {
+    const { integrations } = createSentryOptions(DSN, "production");
+    const defaults = [{ name: "BrowserSession" }, { name: "Dedupe" }, { name: "GlobalHandlers" }];
+
+    expect(integrations(defaults)).toEqual([{ name: "Dedupe" }, { name: "GlobalHandlers" }]);
+    expect(withoutSessionIntegrations([{ name: "Dedupe" }])).toEqual([{ name: "Dedupe" }]);
   });
 });
 
@@ -191,18 +201,27 @@ describe("scrubEvent", () => {
     expect(Object.keys(result.contexts ?? {}).sort()).toEqual(["browser", "os", "runtime"]);
   });
 
-  it("drops breadcrumb data and masks breadcrumb messages", () => {
+  it("keeps only the kind and time of breadcrumbs, never message or data", () => {
     const result = scrubEvent(buildEvent());
 
     expect(result.breadcrumbs).toEqual([
-      {
-        type: "http",
-        category: "fetch",
-        level: "info",
-        message: "POST /api for [student-number]",
-        timestamp: 1_700_000_001,
-      },
+      { type: "http", category: "fetch", level: "info", timestamp: 1_700_000_001 },
     ]);
+  });
+
+  it("drops console and ui breadcrumbs from an event", () => {
+    const result = scrubEvent(
+      buildEvent({
+        breadcrumbs: [
+          { category: "console", message: "Failing row contains (山田太郎)" },
+          { category: "ui.click", message: 'div > button[title="山田太郎"]' },
+          { category: "navigation", message: "/members", timestamp: 1 },
+        ],
+      }),
+    );
+
+    expect(result.breadcrumbs).toEqual([{ category: "navigation", timestamp: 1 }]);
+    expect(JSON.stringify(result)).not.toContain("山田太郎");
   });
 
   it("masks e-mail addresses and student numbers in every kept string", () => {
@@ -283,16 +302,41 @@ describe("scrubEvent", () => {
 });
 
 describe("scrubBreadcrumb", () => {
-  it("drops data and masks the message", () => {
+  it("drops a console breadcrumb that carries a serialized database error with row values", () => {
+    const message = JSON.stringify({
+      code: "23514",
+      details: "Failing row contains (1, 山田太郎, remarks)",
+    });
+
+    expect(scrubBreadcrumb({ category: "console", level: "error", message })).toBeNull();
+  });
+
+  it("drops a ui.click breadcrumb whose message holds an element title", () => {
+    const breadcrumb = {
+      category: "ui.click",
+      message: 'div > button[title="山田太郎"]',
+    };
+
+    expect(scrubBreadcrumb(breadcrumb)).toBeNull();
+    expect(scrubBreadcrumb({ category: "ui.input", message: "input[name=memo]" })).toBeNull();
+  });
+
+  it("keeps only type, category, level and timestamp of a navigation breadcrumb", () => {
     const result = scrubBreadcrumb({
+      type: "navigation",
       category: "navigation",
+      level: "info",
+      timestamp: 1_700_000_000,
       message: "to /members/1234567 for a.b@example.com",
+      event_id: "abc",
       data: { from: "/a?email=a.b@example.com", to: "/b" },
     });
 
     expect(result).toEqual({
+      type: "navigation",
       category: "navigation",
-      message: "to /members/[student-number] for [email]",
+      level: "info",
+      timestamp: 1_700_000_000,
     });
   });
 });

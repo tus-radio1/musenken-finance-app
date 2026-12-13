@@ -288,7 +288,14 @@ export async function addMember(raw: {
     },
   );
   if (initializeError || initializedUserId !== userId) {
-    reportError(initializeError, "addMember Member initialization error");
+    console.error("[addMember] Member initialization error:", initializeError);
+    // P0002 (provisional role missing) is mapped to a user-facing message below.
+    if (initializeError?.code !== "P0002") {
+      captureError(
+        initializeError ?? new Error("initialize_member returned an unexpected user id"),
+        "addMember Member initialization error",
+      );
+    }
     await rollbackCreatedUser(admin, userId);
     return {
       error: initializeError?.code === "P0002"
@@ -497,9 +504,10 @@ export async function retireMember(userId: string) {
     { p_user_id: userId },
   );
   if (retireError || retiredUserId !== userId) {
-    reportError(retireError, "retireMember RPC error");
+    console.error("[retireMember] RPC error:", retireError);
     if (retireError?.code === "P0002") return { error: MEMBER_NOT_FOUND_ERROR } as const;
     if (retireError?.code === "42501") return { error: PROTECTED_ROLE_ERROR } as const;
+    captureError(retireError ?? new Error("retire_member returned an unexpected user id"), "retireMember RPC error");
     return { error: "プロフィール更新に失敗しました" } as const;
   }
 

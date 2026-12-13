@@ -6,7 +6,18 @@ import { sentryOptions } from "@/lib/sentry-options";
  */
 export function register(): void {
   if (!sentryOptions.dsn) return;
-  if (process.env.NEXT_RUNTIME === "nodejs" || process.env.NEXT_RUNTIME === "edge") {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    Sentry.init({
+      ...sentryOptions,
+      // Next.js が入れる http 連携を、セッション送信だけ止めて入れ直す（エラーだけを送る方針）。
+      integrations: (defaults) => [
+        ...sentryOptions.integrations(defaults).filter((integration) => integration.name !== "Http"),
+        Sentry.httpIntegration({ disableIncomingRequestSpans: true, sessions: false }),
+      ],
+    });
+    return;
+  }
+  if (process.env.NEXT_RUNTIME === "edge") {
     Sentry.init(sentryOptions);
   }
 }

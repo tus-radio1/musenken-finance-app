@@ -11,6 +11,7 @@ import type { Breadcrumb, ErrorEvent } from "@sentry/nextjs";
 const EMAIL_PATTERN = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 // 学籍番号は 7 桁の数字（lib/account.ts の /^\d{7}$/ と同じ形式）
 const STUDENT_NUMBER_PATTERN = /\b\d{7}\b/g;
+const BROWSER_SESSION_INTEGRATION = "BrowserSession";
 const EMAIL_MASK = "[email]";
 const STUDENT_NUMBER_MASK = "[student-number]";
 
@@ -118,16 +119,35 @@ function scrubRequest(request: SentryEvent["request"]): SentryEvent["request"] {
   return Object.keys(kept).length > 0 ? kept : undefined;
 }
 
-export function scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb {
+/** 画面操作とコンソール出力のパンくずは、本文に利用者の入力や画面上の文字列が入るため送らない。 */
+function isDroppedBreadcrumbCategory(category: string | undefined): boolean {
+  return category === "console" || Boolean(category?.startsWith("ui."));
+}
+
+/**
+ * パンくずは「何が起きたか」の種類と時刻だけ残し、本文（message）と data は送らない。
+ * message には、クリックした要素の title や aria-label（氏名など）、console の引数
+ * （DB エラーの details に含まれる行の値など）が入りうる。これらはマスクでは防げない。
+ */
+export function scrubBreadcrumb(breadcrumb: Breadcrumb): Breadcrumb | null {
+  if (isDroppedBreadcrumbCategory(breadcrumb.category)) return null;
   return maskDeep(
     removeUndefined({
       type: breadcrumb.type,
       category: breadcrumb.category,
       level: breadcrumb.level,
-      message: breadcrumb.message,
       timestamp: breadcrumb.timestamp,
     }),
   );
+}
+
+function scrubBreadcrumbs(breadcrumbs: Breadcrumb[]): Breadcrumb[] {
+  return breadcrumbs.flatMap((breadcrumb) => scrubBreadcrumb(breadcrumb) ?? []);
+}
+
+/** ブラウザのセッション送信（ページを開くたびに送られる）を外す。エラーだけを送る方針のため。 */
+export function withoutSessionIntegrations<T extends { name: string }>(integrations: T[]): T[] {
+  return integrations.filter((integration) => integration.name !== BROWSER_SESSION_INTEGRATION);
 }
 
 /**
@@ -158,7 +178,7 @@ export function scrubEvent(event: ErrorEvent): ErrorEvent {
     tags: event.tags ? maskDeep(event.tags) : undefined,
     contexts: scrubContexts(event.contexts),
     request: scrubRequest(event.request),
-    breadcrumbs: event.breadcrumbs?.map(scrubBreadcrumb),
+    breadcrumbs: event.breadcrumbs ? scrubBreadcrumbs(event.breadcrumbs) : undefined,
     debug_meta: event.debug_meta,
   });
   return scrubbed as ErrorEvent;
@@ -169,10 +189,11 @@ export type SentryOptions = {
   enabled: boolean;
   environment: string;
   sendDefaultPii: false;
-  tracesSampleRate: 0;
+  tracePropagationTargets: string[];
   ignoreErrors: string[];
   beforeSend: (event: ErrorEvent) => ErrorEvent;
-  beforeBreadcrumb: (breadcrumb: Breadcrumb) => Breadcrumb;
+  beforeBreadcrumb: (breadcrumb: Breadcrumb) => Breadcrumb | null;
+  integrations: typeof withoutSessionIntegrations;
 };
 
 export function createSentryOptions(
@@ -184,10 +205,12 @@ export function createSentryOptions(
     enabled: Boolean(dsn),
     environment,
     sendDefaultPii: false,
-    tracesSampleRate: 0,
+    // tracesSampleRate は置かない（0 でも「計測あり」と扱われ、トレース用のコードが入るため）。
+    tracePropagationTargets: [],
     ignoreErrors: IGNORED_ERRORS,
     beforeSend: scrubEvent,
     beforeBreadcrumb: scrubBreadcrumb,
+    integrations: withoutSessionIntegrations,
   };
 }
 

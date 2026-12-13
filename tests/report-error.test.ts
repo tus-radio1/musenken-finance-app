@@ -1,6 +1,6 @@
 import * as Sentry from "@sentry/nextjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { captureError, reportError } from "@/lib/report-error";
+import { captureError, reportBoundaryError, reportError } from "@/lib/report-error";
 
 vi.mock("@sentry/nextjs", () => ({ captureException: vi.fn() }));
 
@@ -90,5 +90,31 @@ describe("captureError", () => {
     expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
       tags: { error_context: "updateMember RPC error" },
     });
+  });
+});
+
+describe("reportBoundaryError", () => {
+  it("logs and sends a client-side error that has no digest", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const error = new Error("render failed");
+
+    reportBoundaryError(error, "LedgerError");
+
+    expect(log).toHaveBeenCalledExactlyOnceWith("[LedgerError]", error);
+    expect(captureException).toHaveBeenCalledExactlyOnceWith(error, {
+      tags: { error_context: "LedgerError" },
+    });
+  });
+
+  it("only logs an error with a digest, because the server already reported it", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const error = Object.assign(new Error("An error occurred in the Server Components render."), {
+      digest: "1234567890",
+    });
+
+    reportBoundaryError(error, "LedgerError");
+
+    expect(log).toHaveBeenCalledExactlyOnceWith("[LedgerError]", error);
+    expect(captureException).not.toHaveBeenCalled();
   });
 });
