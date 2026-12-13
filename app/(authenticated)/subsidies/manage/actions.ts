@@ -27,6 +27,7 @@ import {
   mapSubsidyStatusError,
 } from "@/lib/subsidy-status";
 import { captureError, reportError } from "@/lib/report-error";
+import { isPreApprovalSubsidyStatus } from "@/lib/status-display";
 
 export async function fetchProfilesList() {
   const authResult = await resolveAuthWithRoles();
@@ -105,6 +106,7 @@ export async function updateSubsidyStatus(input: {
 }
 
 type ItemLockFacts = {
+  status?: string | null;
   filing_locked?: boolean | null;
   ledger_mode?: string | null;
   accounting_group_id?: string | null;
@@ -117,7 +119,9 @@ const LINKED_CONTENT_FIELDS = ["accounting_group_id", "applicant_id", "requested
 /**
  * Early refusal mirroring the PR6 DB guards (the DB stays authoritative):
  * a filed item accepts only 備考, and a linked item with purchase links keeps
- * its group, applicant and requested amount.
+ * its group, applicant and requested amount once the 審査 has passed. Before that
+ * the requested amount stays editable (issue #215); an unknown status keeps it
+ * locked.
  */
 async function checkLinkedItemEdit(
   supabase: AuthContext["supabase"],
@@ -133,8 +137,9 @@ async function checkLinkedItemEdit(
     return null;
   }
   if (item.ledger_mode !== "linked") return null;
+  const amountEditable = typeof item.status === "string" && isPreApprovalSubsidyStatus(item.status);
   const changesLinkedContent = LINKED_CONTENT_FIELDS.some(
-    (key) => updates[key] !== undefined && updates[key] !== item[key],
+    (key) => !(key === "requested_amount" && amountEditable) && updates[key] !== undefined && updates[key] !== item[key],
   );
   if (!changesLinkedContent) return null;
   const { data: links, error } = await supabase
@@ -191,7 +196,7 @@ export async function updateSubsidyItem(
   // plus the PR6 lock facts so a refused edit gets an early, specific message.
   const { data: item, error: fetchError } = await auth.supabase
     .from("subsidy_items")
-    .select("receipt_url, evidence_url, filing_locked, ledger_mode, accounting_group_id, applicant_id, requested_amount")
+    .select("status, receipt_url, evidence_url, filing_locked, ledger_mode, accounting_group_id, applicant_id, requested_amount")
     .eq("id", id)
     .is("deleted_at", null)
     .single();

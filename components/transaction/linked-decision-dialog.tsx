@@ -4,7 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { decideLinkedPurchase } from "@/app/(authenticated)/subsidies/purchase-actions";
-import { purchaseExpectations } from "@/lib/subsidy-purchase";
+import { PRE_APPROVAL_LINK_NOTICE, linkHasPreApprovalItem, purchaseExpectations } from "@/lib/subsidy-purchase";
+import { SUBSIDY_STATUS_DISPLAY, isPreApprovalSubsidyStatus } from "@/lib/status-display";
 import type { TransactionSubsidyLink } from "@/lib/ledger";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -79,8 +80,9 @@ export function LinkedReceiptConfirmations({ link, confirmations, partial, pendi
   link: TransactionSubsidyLink; confirmations: Record<string, boolean>; partial: Record<string, boolean>; pending: boolean;
   onConfirmationsChange: (next: Record<string, boolean>) => void; onPartialChange: (next: Record<string, boolean>) => void;
 }) {
-  return <>{link.items.map((item) => <div key={item.id} className="space-y-2 border-t pt-2">
-            <p>{item.name ?? "閲覧できない項目"} / 申請額 ¥{item.requested_amount?.toLocaleString() ?? "未取得"} / {item.confirmed_allocation_total !== undefined
+  return <>{linkHasPreApprovalItem(link) && <p role="note" className="rounded-md border border-warning/50 bg-warning px-3 py-2 text-sm text-warning-foreground">{PRE_APPROVAL_LINK_NOTICE}</p>}
+    {link.items.map((item) => <div key={item.id} className="space-y-2 border-t pt-2">
+            <p>{item.name ?? "閲覧できない項目"}{item.status && isPreApprovalSubsidyStatus(item.status) ? `（${SUBSIDY_STATUS_DISPLAY[item.status as keyof typeof SUBSIDY_STATUS_DISPLAY].label}）` : ""} / 申請額 ¥{item.requested_amount?.toLocaleString() ?? "未取得"} / {item.confirmed_allocation_total !== undefined
               ? `承認後の確認済み配分合計 ¥${BigInt(item.confirmed_allocation_total).toLocaleString("ja-JP")}`
               : `この取引での配分額 ¥${item.allocated_amount?.toLocaleString() ?? "未取得"}`}</p>
             {item.status === "approved" && <>

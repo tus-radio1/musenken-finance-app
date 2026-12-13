@@ -4,8 +4,11 @@ import {
   getSubsidyItemGuardMessage,
   getSubsidyStatusErrorKey,
   getSubsidyStatusTargetRestriction,
+  LINKED_CONTENT_LOCKED_MESSAGE,
+  linkedStatusChangeNote,
   mapSubsidyStatusError,
   mapSubsidyStatusWarning,
+  previewLinkedStatusChangeNote,
   subsidyStatusBlockerMessage,
   type SubsidyStatusResult,
 } from "@/lib/subsidy-status";
@@ -84,5 +87,56 @@ describe("status dropdown hard stops", () => {
     expect(getSubsidyStatusTargetRestriction("pending", "accounting_received", "linked")).toBe("consult");
     expect(getSubsidyStatusTargetRestriction("pending", "pending", "linked")).toBeNull();
     expect(getSubsidyStatusTargetRestriction("pending", "accounting_received", "legacy_virtual")).toBeNull();
+  });
+});
+
+describe("issue #215 wording", () => {
+  it("maps the linked-content lock to a message that keeps 申請額 editable before the review", () => {
+    const error = { code: "42501", message: "subsidy_item_linked_content_locked" };
+    expect(mapSubsidyStatusError(getSubsidyStatusErrorKey(error))).toBe(LINKED_CONTENT_LOCKED_MESSAGE);
+    expect(getSubsidyItemGuardMessage(error)).toBe(LINKED_CONTENT_LOCKED_MESSAGE);
+    expect(LINKED_CONTENT_LOCKED_MESSAGE).toBe("購入が紐付いている申請は、会計グループ・申請者・年度を変更できません。申請額は審査通過前のみ変更できます");
+  });
+
+  it.each(["accounting_received", "application_in_progress"] as const)("explains the send-back of a linked %s item to 受付中", (from) => {
+    expect(linkedStatusChangeNote(from, "pending", 1)).toBe("紐付いた購入はそのまま残ります。受付中の間、申請者は申請額などを編集できます（会計グループは変更できません）");
+    expect(linkedStatusChangeNote(from, "pending", 0)).toBeNull();
+  });
+
+  it.each([["accounting_received", "rejected"], ["application_in_progress", "application_rejected"]] as const)("explains that purchases stay as 部費 when %s becomes %s", (from, to) => {
+    expect(linkedStatusChangeNote(from, to, 2)).toBe("紐付いた購入は残り、部費の負担になります");
+    expect(linkedStatusChangeNote(from, to, 0)).toBeNull();
+  });
+
+  describe("previewLinkedStatusChangeNote", () => {
+    const linked = { purchase_link_count: 1 } as NonNullable<SubsidyStatusResult["linked"]>;
+    const preview = (overrides: Partial<SubsidyStatusResult>): SubsidyStatusResult => ({ ...baseResult, linked, ...overrides });
+
+    it("shows the send-back note on an executable preview", () => {
+      expect(previewLinkedStatusChangeNote("accounting_received", "pending", preview({ can_execute: true })))
+        .toBe(linkedStatusChangeNote("accounting_received", "pending", 1));
+    });
+
+    it("hides the note on a blocked preview so it cannot contradict the blockers", () => {
+      expect(previewLinkedStatusChangeNote("accounting_received", "pending", preview({ can_execute: false, class: "consult" }))).toBeNull();
+    });
+
+    it("has no note before a preview exists or without linked evidence", () => {
+      expect(previewLinkedStatusChangeNote("accounting_received", "pending", null)).toBeNull();
+      expect(previewLinkedStatusChangeNote("accounting_received", "pending", preview({ linked: undefined }))).toBeNull();
+    });
+  });
+
+  it("has no note for other changes", () => {
+    expect(linkedStatusChangeNote("pending", "accounting_received", 1)).toBeNull();
+    expect(linkedStatusChangeNote("approved", "pending", 1)).toBeNull();
+  });
+
+  it("offers the send-back 受付済/申請中 → 受付中 as a selectable target for a linked item with purchases", () => {
+    const context = { filingLocked: false, hasPurchaseLinks: true, hasGrantLinks: false };
+    expect(getSubsidyStatusTargetRestriction("accounting_received", "pending", "linked", context)).toBeNull();
+    expect(getSubsidyStatusTargetRestriction("application_in_progress", "pending", "linked", context)).toBeNull();
+    expect(getSubsidyStatusTargetRestriction("approved", "pending", "linked", context)).toBe("consult");
+    expect(getSubsidyStatusTargetRestriction("accounting_received", "pending", "linked", { ...context, hasGrantLinks: true })).toBe("consult");
   });
 });

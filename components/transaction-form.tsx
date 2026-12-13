@@ -643,7 +643,7 @@ function TransactionFormInner({
             onSelectGroup={(groupId) => form.setValue("accounting_group_id", groupId, { shouldValidate: true, shouldDirty: true })} />}
           {(linked || (!initialData && !showSubsidyChecklist && options.enabled && watchedType === "expense" && (purchasePreset || availableItems.some((i) => i.accounting_group_id === watchedGroup)))) && <SubsidyAllocationFields
             items={[
-              ...(linked?.items.map((i) => ({ id: i.id, name: i.name ?? "閲覧できない項目", requested_amount: i.requested_amount ?? 0, approved_amount: null })) ?? []),
+              ...(linked?.items.map((i) => ({ id: i.id, name: i.name ?? "閲覧できない項目", status: i.status, requested_amount: i.requested_amount ?? 0, approved_amount: null })) ?? []),
               ...availableItems.filter((i) => i.accounting_group_id === watchedGroup && !linked?.items.some((old) => old.id === i.id)),
               ...(purchasePreset && !availableItems.some((i) => i.id === purchasePreset.id) ? [purchasePreset] : []),
             ]}

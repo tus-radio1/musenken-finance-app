@@ -119,7 +119,11 @@ FROM (VALUES
   (17, 'c5300000-0000-4000-8000-000000000002', 'c5000000-0000-4000-8000-000000000001', 2097, 10000, 'approved', 'linked', false),
   (18, 'c5300000-0000-4000-8000-000000000001', 'c5000000-0000-4000-8000-000000000001', 2097, 10000, 'approved', 'linked', false),
   (19, 'c5300000-0000-4000-8000-000000000001', 'c5000000-0000-4000-8000-000000000001', 2097, 10000, 'approved', 'linked', false),
-  (20, 'c5300000-0000-4000-8000-000000000001', 'c5000000-0000-4000-8000-000000000001', 2097, 10000, 'approved', 'linked', false)
+  (20, 'c5300000-0000-4000-8000-000000000001', 'c5000000-0000-4000-8000-000000000001', 2097, 10000, 'approved', 'linked', false),
+  -- #215: terminal statuses stay closed to purchases (21 and 22 are inserted later).
+  (23, 'c5300000-0000-4000-8000-000000000001', 'c5000000-0000-4000-8000-000000000001', 2097, 10000, 'rejected', 'linked', false),
+  (24, 'c5300000-0000-4000-8000-000000000001', 'c5000000-0000-4000-8000-000000000001', 2097, 10000, 'application_rejected', 'linked', false),
+  (25, 'c5300000-0000-4000-8000-000000000001', 'c5000000-0000-4000-8000-000000000001', 2097, 10000, 'unexecuted', 'linked', false)
 ) AS v(n, grp, applicant, fy, requested, status, mode, locked);
 
 -- Existing expenses (all in G, FY 2097, wallet 01 unless noted).
@@ -127,6 +131,7 @@ FROM (VALUES
 --  04 A income                05 A pending no receipt 06 A pending FY 2096
 --  07 A 'received' expense    08 A accepted without approver
 --  09 grant income for item 12 (received)
+--  12 A approved expense with receipt (#215: applicants cannot attach it)
 INSERT INTO public.transactions (
   id, date, amount, description, accounting_group_id, fiscal_year_id,
   financial_account_id, transaction_kind, approval_status, created_by,
@@ -140,6 +145,7 @@ INSERT INTO public.transactions (
   ('c5600000-0000-4000-8000-000000000006', '2096-06-01', -3000, 'E6', 'c5300000-0000-4000-8000-000000000001', 2096, 'c5700000-0000-4000-8000-000000000001', 'expense', 'pending', 'c5000000-0000-4000-8000-000000000001', NULL, NULL, 'c5000000-0000-4000-8000-000000000001/e6.jpg'),
   ('c5600000-0000-4000-8000-000000000007', '2097-05-07', -3000, 'E7', 'c5300000-0000-4000-8000-000000000001', 2097, 'c5700000-0000-4000-8000-000000000001', 'expense', 'received', 'c5000000-0000-4000-8000-000000000001', 'c5000000-0000-4000-8000-000000000002', '2097-05-08', 'c5000000-0000-4000-8000-000000000001/e7.jpg'),
   ('c5600000-0000-4000-8000-000000000008', '2097-05-08', -3000, 'E8', 'c5300000-0000-4000-8000-000000000001', 2097, 'c5700000-0000-4000-8000-000000000001', 'expense', 'accepted', 'c5000000-0000-4000-8000-000000000001', NULL, NULL, 'c5000000-0000-4000-8000-000000000001/e8.jpg'),
+  ('c5600000-0000-4000-8000-000000000012', '2097-05-12', -3000, 'E12 own approved', 'c5300000-0000-4000-8000-000000000001', 2097, 'c5700000-0000-4000-8000-000000000001', 'expense', 'approved', 'c5000000-0000-4000-8000-000000000001', 'c5000000-0000-4000-8000-000000000002', '2097-05-13', 'c5000000-0000-4000-8000-000000000001/e12.jpg'),
   ('c5600000-0000-4000-8000-000000000009', '2097-05-09', 5000, 'grant', 'c5300000-0000-4000-8000-000000000001', 2097, 'c5700000-0000-4000-8000-000000000001', 'income', 'received', 'c5000000-0000-4000-8000-000000000002', 'c5000000-0000-4000-8000-000000000003', '2097-05-10', NULL);
 INSERT INTO public.subsidy_item_links (subsidy_item_id, transaction_id, role, allocated_amount, created_by)
 VALUES ('c5500000-0000-4000-8000-000000000012', 'c5600000-0000-4000-8000-000000000009', 'grant', 5000, 'c5000000-0000-4000-8000-000000000002');
@@ -416,9 +422,17 @@ SELECT throws_ok($$SELECT pg_temp.try_record(pg_temp.purchase('2097-06-01', 1000
     pg_temp.exp('c5500000-0000-4000-8000-000000000004'))$$,
   '22023', 'subsidy_purchase_state_invalid', 'legacy item cannot receive purchases');
 SELECT throws_ok($$SELECT pg_temp.try_record(pg_temp.purchase('2097-06-01', 1000, 'c5300000-0000-4000-8000-000000000001', 'c5000000-0000-4000-8000-000000000001/r.jpg'),
-    jsonb_build_array(pg_temp.alloc('c5500000-0000-4000-8000-000000000005', 500)),
-    pg_temp.exp('c5500000-0000-4000-8000-000000000005'))$$,
-  '22023', 'subsidy_purchase_state_invalid', 'Q2 = A: pre-approval item cannot receive purchases');
+    jsonb_build_array(pg_temp.alloc('c5500000-0000-4000-8000-000000000023', 500)),
+    pg_temp.exp('c5500000-0000-4000-8000-000000000023'))$$,
+  '22023', 'subsidy_purchase_state_invalid', 'terminal item (rejected) cannot receive purchases (#215 keeps this closed)');
+SELECT throws_ok($$SELECT pg_temp.try_record(pg_temp.purchase('2097-06-01', 1000, 'c5300000-0000-4000-8000-000000000001', 'c5000000-0000-4000-8000-000000000001/r.jpg'),
+    jsonb_build_array(pg_temp.alloc('c5500000-0000-4000-8000-000000000024', 500)),
+    pg_temp.exp('c5500000-0000-4000-8000-000000000024'))$$,
+  '22023', 'subsidy_purchase_state_invalid', 'terminal item (application_rejected) cannot receive purchases (#215 keeps this closed)');
+SELECT throws_ok($$SELECT pg_temp.try_record(pg_temp.purchase('2097-06-01', 1000, 'c5300000-0000-4000-8000-000000000001', 'c5000000-0000-4000-8000-000000000001/r.jpg'),
+    jsonb_build_array(pg_temp.alloc('c5500000-0000-4000-8000-000000000025', 500)),
+    pg_temp.exp('c5500000-0000-4000-8000-000000000025'))$$,
+  '22023', 'subsidy_purchase_state_invalid', 'terminal item (unexecuted) cannot receive purchases (#215 keeps this closed)');
 SELECT throws_ok($$SELECT pg_temp.try_record(pg_temp.purchase('2097-06-01', 1000, 'c5300000-0000-4000-8000-000000000001', 'c5000000-0000-4000-8000-000000000001/r.jpg'),
     jsonb_build_array(pg_temp.alloc('c5500000-0000-4000-8000-000000000006', 500)),
     pg_temp.exp('c5500000-0000-4000-8000-000000000006'))$$,
@@ -663,10 +677,17 @@ RESET ROLE;
 -- ---------------------------------------------------------------------------
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.act('c5000000-0000-4000-8000-000000000001');
-SELECT throws_ok($$SELECT public.link_existing_subsidy_purchase('c5600000-0000-4000-8000-000000000001', 2,
+-- #215: an applicant may attach their own pending expense (asserted in
+-- subsidy_issue215_pre_approval_links.test.sql); every other expense shape
+-- stays denied: another member's, and a confirmed one of their own.
+SELECT throws_ok($$SELECT public.link_existing_subsidy_purchase('c5600000-0000-4000-8000-000000000002', 1,
     jsonb_build_array(pg_temp.alloc('c5500000-0000-4000-8000-000000000015', 1000)),
     pg_temp.exp('c5500000-0000-4000-8000-000000000015'))$$,
-  '42501', 'subsidy_purchase_permission_denied', 'applicants cannot attach existing expenses');
+  '42501', 'subsidy_purchase_permission_denied', 'applicants cannot attach another member''s expense');
+SELECT throws_ok($$SELECT public.link_existing_subsidy_purchase('c5600000-0000-4000-8000-000000000012', 1,
+    jsonb_build_array(pg_temp.alloc('c5500000-0000-4000-8000-000000000015', 1000)),
+    pg_temp.exp('c5500000-0000-4000-8000-000000000015'))$$,
+  '42501', 'subsidy_purchase_permission_denied', 'applicants cannot attach their own confirmed expense');
 SELECT pg_temp.act('c5000000-0000-4000-8000-000000000002');
 SELECT throws_ok($$SELECT public.link_existing_subsidy_purchase('c5600000-0000-4000-8000-000000000001', 1,
     jsonb_build_array(pg_temp.alloc('c5500000-0000-4000-8000-000000000015', 1000)),

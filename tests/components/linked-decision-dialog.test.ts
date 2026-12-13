@@ -118,3 +118,23 @@ it("labels the current transaction allocation when confirmed totals are unavaila
   expect(html).toContain("この取引での配分額 ¥12,000");
   expect(html).not.toContain("配分合計");
 });
+
+it("warns about a pre-approval item in the approval confirmations (issue #215)", async () => {
+  const { LinkedReceiptConfirmations } = await import("@/components/transaction/linked-decision-dialog");
+  const mixed = { role: "purchase" as const, items: [
+    { ...link.items[0], name: "品目A", status: "approved" },
+    { ...link.items[0], id: secondItemId, name: "品目B", status: "accounting_received" },
+  ] };
+  const props = { confirmations: {}, partial: {}, pending: false, onConfirmationsChange: vi.fn(), onPartialChange: vi.fn() };
+  const html = renderToStaticMarkup(createElement(LinkedReceiptConfirmations, { ...props, link: mixed }));
+
+  expect(html).toContain("審査前の支援金品目を含みます。支援金が出なかった場合、この購入は部費で負担します");
+  expect(html).toContain("品目B（受付済）");
+  expect(html).not.toContain("品目A（");
+  // Receipt confirmation is offered only for the item whose review passed.
+  expect(html).toContain("領収書を確認済みにする（品目A）");
+  expect(html).not.toContain("領収書を確認済みにする（品目B）");
+
+  const decided = renderToStaticMarkup(createElement(LinkedReceiptConfirmations, { ...props, link }));
+  expect(decided).not.toContain("審査前の支援金品目を含みます");
+});

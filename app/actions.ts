@@ -1,6 +1,6 @@
 "use server";
 
-import { purchaseErrorMessage } from "@/lib/subsidy-purchase";
+import { purchaseErrorKey, purchaseErrorMessage } from "@/lib/subsidy-purchase";
 import { grantErrorMessage } from "@/lib/subsidy-grant";
 
 /**
@@ -542,6 +542,11 @@ export async function updateTransactionStatus(
     await updateQuery.select("id");
 
   if (updateError) {
+    // A purchase link appeared after the pre-check (e.g. the applicant linked
+    // their expense meanwhile, issue #215): the DB guard refuses the direct write.
+    if (purchaseErrorKey(updateError) === "subsidy_purchase_rpc_required") {
+      return { error: purchaseErrorMessage("subsidy_purchase_rpc_required") };
+    }
     reportError(updateError, "updateTransactionStatus Update error");
     return { error: "ステータス更新に失敗しました" };
   }

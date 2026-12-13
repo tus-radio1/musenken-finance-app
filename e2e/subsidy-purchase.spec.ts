@@ -108,11 +108,13 @@ test.describe("subsidy purchase application path", () => {
     const first = uniqueDescription("checklist first");
     const second = uniqueDescription("checklist second");
     const inProgress = uniqueDescription("checklist in progress");
+    const receiptReceived = uniqueDescription("checklist receipt received");
     const otherGroup = uniqueDescription("checklist other group");
     const description = uniqueDescription("checklist receipt");
     const firstId = await seedItem(first);
     const secondId = await seedItem(second);
     await seedItem(inProgress, 15000, { status: "application_in_progress" });
+    await seedItem(receiptReceived, 15000, { status: "receipt_received" });
     await seedItem(otherGroup, 15000, { accounting_group_id: groups.open.id });
     const context = await browser.newContext({ storageState: authPath("memberA") });
     const page = await context.newPage();
@@ -124,11 +126,15 @@ test.describe("subsidy purchase application path", () => {
       const entry = (name: string) => panel.getByRole("listitem").filter({ hasText: name });
       const groupSelect = dialog.getByRole("combobox", { name: "会計グループ", exact: true });
 
-      // Listed before any group is chosen; the 申請中 item is greyed out with the reason.
+      // Listed before any group is chosen. A 申請中 item (before the review) is linkable with a
+      // notice (#215); an item whose receipt was already received is greyed out with the reason.
       await expect(groupSelect).toContainText("グループを選択してください");
       await expect(entry(first).getByRole("checkbox")).toBeEnabled();
-      await expect(entry(inProgress).getByRole("checkbox")).toBeDisabled();
-      await expect(entry(inProgress)).toContainText("審査通過後に紐付けできます");
+      await expect(entry(inProgress).getByRole("checkbox")).toBeEnabled();
+      await expect(entry(inProgress)).toContainText("審査前の品目です。支援金が出なかった場合、この購入は部費で負担します");
+      await expect(entry(first)).not.toContainText("審査前の品目です");
+      await expect(entry(receiptReceived).getByRole("checkbox")).toBeDisabled();
+      await expect(entry(receiptReceived)).toContainText("領収書受領済のため会計に相談してください");
 
       // Ticking an item picks its group; items of the other group become unavailable.
       await entry(first).getByRole("checkbox").check();
@@ -340,6 +346,177 @@ test.describe("subsidy purchase application path", () => {
       await expect(dialog).not.toBeVisible();
       expect((await expectedState(transactionId, itemId)).tx.approval_status).toBe("pending");
     } finally { await context.close(); }
+  });
+
+  // --- Issue #215 PR B1: links before 審査通過 and applicant links after filing ---
+  // Scenarios marked "needs B1 DB" submit a purchase that only the B1 migration
+  // (20261216100000) accepts; they run in CI after `supabase db reset`.
+
+  test("applicant sees the pre-approval notice in the checklist and files a receipt linked to it (needs B1 DB)", async ({ browser }) => {
+    const itemName = uniqueDescription("pre-approval item");
+    const description = uniqueDescription("pre-approval receipt");
+    const itemId = await seedItem(itemName, 15000, { status: "accounting_received", approved_amount: null });
+    const context = await browser.newContext({ storageState: authPath("memberA") });
+    const page = await context.newPage();
+    try {
+      await page.goto("/applications");
+      await page.getByRole("button", { name: "＋ 新規申請", exact: true }).filter({ visible: true }).click();
+      const dialog = page.getByRole("dialog", { name: "新規取引の登録" });
+      const panel = dialog.getByRole("group", { name: "あなたの支援金申請（この領収書に含まれる品目を選択）" });
+      const entry = panel.getByRole("listitem").filter({ hasText: itemName });
+      await expect(entry).toContainText("受付済");
+      await expect(entry).toContainText("審査前の品目です。支援金が出なかった場合、この購入は部費で負担します");
+      await entry.getByRole("checkbox").check();
+      await dialog.getByLabel("金額 (円)", { exact: true }).fill("15000");
+      await dialog.getByLabel("概要", { exact: true }).fill(description);
+      await panel.getByLabel(`内訳金額（${itemName}）`).fill("9000");
+      await dialog.locator('input[type="file"]').setInputFiles("e2e/fixtures/receipt.pdf");
+      await dialog.getByRole("button", { name: "登録する", exact: true }).click();
+      await expect(dialog).not.toBeVisible();
+
+      const { data: tx } = await localAdmin().from("transactions").select("id, approval_status").eq("description", description).single();
+      expect(tx?.approval_status).toBe("pending");
+      const { data: links } = await (await actor("memberA")).from("subsidy_item_links").select("subsidy_item_id, allocated_amount, role").eq("transaction_id", tx!.id);
+      expect(links).toEqual([{ subsidy_item_id: itemId, allocated_amount: 9000, role: "purchase" }]);
+      expect((await localAdmin().from("subsidy_items").select("status").eq("id", itemId).single()).data?.status).toBe("accounting_received");
+    } finally { await context.close(); }
+  });
+
+  async function openRowMenu(page: Page, description: string, width: number): Promise<void> {
+    if (width > 1000) {
+      await transactionRow(page, description).getByRole("button", { name: "メニューを開く" }).click();
+      return;
+    }
+    const card = page.locator('[data-slot="collapsible"]').filter({ hasText: description });
+    await card.getByRole("button", { name: "詳細" }).click();
+    await card.getByRole("button", { name: "メニューを開く" }).click();
+  }
+
+  for (const viewport of [{ width: 1440, height: 1000 }, { width: 412, height: 915 }]) {
+    test(`applicant opens 支援金品目に紐付け for an own pending expense with the group fixed at width ${viewport.width}`, async ({ browser }) => {
+      const itemName = uniqueDescription(`row action item ${viewport.width}`);
+      const otherGroupName = uniqueDescription(`row action other group ${viewport.width}`);
+      const description = uniqueDescription(`row action expense ${viewport.width}`);
+      await seedItem(itemName, 15000, { status: "accounting_received", approved_amount: null });
+      await seedItem(otherGroupName, 15000, { accounting_group_id: groups.open.id });
+      const txId = await seedExpense("memberA", description, groups.team.id, -5000);
+      const metadata = await setupMetadata();
+      const { error } = await localAdmin().from("transactions").update({ receipt_url: `${metadata.userIds.memberA}/${randomUUID()}.pdf` }).eq("id", txId);
+      expect(error).toBeNull();
+      const context = await browser.newContext({ storageState: authPath("memberA"), viewport });
+      const page = await context.newPage();
+      try {
+        await page.goto("/applications");
+        await openRowMenu(page, description, viewport.width);
+        await page.getByRole("menuitem", { name: /支援金品目に紐付け/ }).click();
+        const dialog = page.getByRole("dialog", { name: "支援金品目に紐付け" });
+        await expect(dialog).toBeVisible();
+        const entry = (name: string) => dialog.getByRole("listitem").filter({ hasText: name });
+        await expect(entry(itemName).getByRole("checkbox")).toBeEnabled();
+        await expect(entry(itemName)).toContainText("審査前の品目です");
+        // The group is the expense's own and cannot be switched here.
+        await expect(entry(otherGroupName).getByRole("checkbox")).toBeDisabled();
+        await expect(entry(otherGroupName)).toContainText("会計グループが違うため別の経費申請に分けてください");
+        await expect(dialog.getByRole("button", { name: "紐付ける", exact: true })).toBeDisabled();
+        await entry(itemName).getByRole("checkbox").check();
+        await dialog.getByLabel(`内訳金額（${itemName}）`).fill("3000");
+        await expect(dialog.getByText("支援金対象外の経費:", { exact: false })).toContainText("2,000");
+        await expect(dialog.getByRole("button", { name: "紐付ける", exact: true })).toBeEnabled();
+        await dialog.getByRole("button", { name: "キャンセル" }).click();
+        await expect(dialog).not.toBeVisible();
+        expect((await (await actor("memberA")).from("subsidy_item_links").select("id").eq("transaction_id", txId)).data).toHaveLength(0);
+      } finally { await context.close(); }
+    });
+  }
+
+  test("the row action is disabled without a receipt and absent for approved or linked expenses", async ({ browser }) => {
+    const noReceipt = uniqueDescription("row action no receipt");
+    const approved = uniqueDescription("row action approved");
+    const linked = uniqueDescription("row action linked");
+    await seedExpense("memberA", noReceipt);
+    const approvedId = await seedExpense("memberA", approved);
+    const metadata = await setupMetadata();
+    const { error } = await localAdmin().from("transactions").update({
+      receipt_url: `${metadata.userIds.memberA}/${randomUUID()}.pdf`, approval_status: "approved",
+      approved_by: metadata.userIds.accounting, approved_at: new Date().toISOString(),
+    }).eq("id", approvedId);
+    expect(error).toBeNull();
+    await createPurchase(linked);
+    const context = await browser.newContext({ storageState: authPath("memberA") });
+    const page = await context.newPage();
+    try {
+      await page.goto("/applications");
+      await transactionRow(page, noReceipt).getByRole("button", { name: "メニューを開く" }).click();
+      const action = page.getByRole("menuitem", { name: /支援金品目に紐付け/ });
+      await expect(action).toHaveAttribute("aria-disabled", "true");
+      await expect(action).toContainText("領収書を添付してから紐付けてください");
+      await page.keyboard.press("Escape");
+      await transactionRow(page, linked).getByRole("button", { name: "メニューを開く" }).click();
+      await expect(page.getByRole("menuitem", { name: /支援金品目に紐付け/ })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      // An approved own expense has no actions at all for a member.
+      await expect(transactionRow(page, approved).getByRole("button", { name: "メニューを開く" })).toHaveCount(0);
+    } finally { await context.close(); }
+  });
+
+  test("applicant links an own pending expense to a pre-approval item afterwards, and 会計 sees the notice when approving (needs B1 DB)", async ({ browser, page }) => {
+    const itemName = uniqueDescription("link later item");
+    const description = uniqueDescription("link later expense");
+    const itemId = await seedItem(itemName, 15000, { status: "application_in_progress", approved_amount: null });
+    const txId = await seedExpense("memberA", description, groups.team.id, -5000);
+    const metadata = await setupMetadata();
+    const { error } = await localAdmin().from("transactions").update({ receipt_url: `${metadata.userIds.memberA}/${randomUUID()}.pdf` }).eq("id", txId);
+    expect(error).toBeNull();
+    const context = await browser.newContext({ storageState: authPath("memberA") });
+    const memberPage = await context.newPage();
+    try {
+      await memberPage.goto("/applications");
+      await transactionRow(memberPage, description).getByRole("button", { name: "メニューを開く" }).click();
+      await memberPage.getByRole("menuitem", { name: /支援金品目に紐付け/ }).click();
+      const dialog = memberPage.getByRole("dialog", { name: "支援金品目に紐付け" });
+      const entry = dialog.getByRole("listitem").filter({ hasText: itemName });
+      await expect(entry).toContainText("審査前の品目です");
+      await entry.getByRole("checkbox").check();
+      await dialog.getByLabel(`内訳金額（${itemName}）`).fill("3000");
+      await dialog.getByRole("button", { name: "紐付ける", exact: true }).click();
+      await expect(dialog).not.toBeVisible();
+      await expect(transactionRow(memberPage, description)).toContainText(`支援金: ${itemName}`);
+      const { data: links } = await (await actor("memberA")).from("subsidy_item_links").select("subsidy_item_id, allocated_amount, role").eq("transaction_id", txId);
+      expect(links).toEqual([{ subsidy_item_id: itemId, allocated_amount: 3000, role: "purchase" }]);
+      expect((await localAdmin().from("transactions").select("approval_status").eq("id", txId).single()).data?.approval_status).toBe("pending");
+      // A second link attempt is not offered: the expense already has a purchase link.
+      await memberPage.reload();
+      await transactionRow(memberPage, description).getByRole("button", { name: "メニューを開く" }).click();
+      await expect(memberPage.getByRole("menuitem", { name: /支援金品目に紐付け/ })).toHaveCount(0);
+    } finally { await context.close(); }
+
+    await openLedger(page, groups.team.name);
+    await transactionRow(page, description).getByRole("button", { name: "承認する", exact: true }).click();
+    const approval = page.getByRole("dialog", { name: "支援金の購入を承認" });
+    await expect(approval).toContainText("審査前の支援金品目を含みます。支援金が出なかった場合、この購入は部費で負担します");
+    await expect(approval).toContainText(`${itemName}（申請中）`);
+  });
+
+  test("会計 sends a linked 受付済 item to 却下 and the purchase is badged as excluded", async ({ page }) => {
+    const name = uniqueDescription("reject linked item");
+    const { transactionId, itemId } = await createPurchase(name);
+    // createPurchase links an approved item; the pre-approval state is set directly (service role) for the status flow.
+    const { error } = await localAdmin().from("subsidy_items").update({ status: "accounting_received", approved_amount: null }).eq("id", itemId);
+    expect(error).toBeNull();
+    await page.goto("/subsidies/manage");
+    const row = page.getByRole("row").filter({ hasText: name });
+    await row.getByRole("combobox").click();
+    await page.getByRole("option", { name: "却下", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: `「${name}」の状況を変更` });
+    await dialog.getByLabel("変更理由", { exact: false }).fill("支援課へ申請できない品目のため");
+    await dialog.getByRole("button", { name: "変更内容を確認" }).click();
+    await expect(dialog).toContainText("紐付いた購入は残り、部費の負担になります");
+    await dialog.getByRole("button", { name: "変更する", exact: true }).click();
+    await expect(dialog).not.toBeVisible();
+    expect((await localAdmin().from("subsidy_items").select("status").eq("id", itemId).single()).data?.status).toBe("rejected");
+    expect((await (await actor("accounting")).from("subsidy_item_links").select("id").eq("transaction_id", transactionId)).data).toHaveLength(1);
+    await openLedger(page, groups.team.name);
+    await expect(transactionRow(page, name)).toContainText("支援金対象外（却下）", { timeout: 20_000 });
   });
 
   test("flag-off keeps legacy creation and existing purchase maintenance", async ({ page }) => {

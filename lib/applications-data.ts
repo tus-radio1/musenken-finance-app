@@ -23,7 +23,7 @@ export async function readApplications(
   let query = supabase
     .from("transactions")
     .select(
-      "id, version, approved_by, approved_at, date, amount, description, transaction_kind, approval_status, rejected_reason, accounting_group_id, accounting_groups(name, type), financial_account_id, financial_accounts(name, is_active), receipt_url, remarks, created_by",
+      "id, version, approved_by, approved_at, date, amount, description, transaction_kind, approval_status, rejected_reason, accounting_group_id, accounting_groups(name, type), financial_account_id, financial_accounts(name, is_active), receipt_url, remarks, created_by, subsidy_item_id, fiscal_years(is_current)",
       { count: "exact" },
     )
     .eq("created_by", userId)

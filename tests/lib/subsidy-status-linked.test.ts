@@ -160,12 +160,27 @@ describe("linked status hint mirrors the evidence-independent PR6 matrix", () =>
     expect(matrixFor(none)).toEqual(BASE_MATRIX);
   });
 
-  it("makes every move into 受付中 a consult once purchases are linked (Q3 = A)", () => {
+  // Issue #215 narrows Q3 = A: 受付済 (row A) and 申請中 (row I) may return to 受付中
+  // with purchase links (warn + reason in SQL); every other source stays consult.
+  it("makes a move into 受付中 a consult once purchases are linked, except from 受付済 and 申請中 (#215)", () => {
     const rows = matrixFor({ ...none, hasPurchaseLinks: true });
     rows.forEach((row, index) => {
-      const expectedRow = index === 0 ? BASE_MATRIX[0] : `c${BASE_MATRIX[index].slice(1)}`;
+      const sendBackAllowed = index === 1 || index === 2;
+      const expectedRow = index === 0 || sendBackAllowed ? BASE_MATRIX[index] : `c${BASE_MATRIX[index].slice(1)}`;
       expect(row).toBe(expectedRow);
     });
+  });
+
+  it("allows the send-back to 受付中 with purchase links only without grant history (#215)", () => {
+    const purchaseOnly = { ...none, hasPurchaseLinks: true };
+    expect(getLinkedSubsidyStatusTargetRestriction("accounting_received", "pending", purchaseOnly)).toBeNull();
+    expect(getLinkedSubsidyStatusTargetRestriction("application_in_progress", "pending", purchaseOnly)).toBeNull();
+    const withGrantHistory = { ...purchaseOnly, hasGrantLinks: true };
+    expect(getLinkedSubsidyStatusTargetRestriction("accounting_received", "pending", withGrantHistory)).toBe("consult");
+    expect(getLinkedSubsidyStatusTargetRestriction("application_in_progress", "pending", withGrantHistory)).toBe("consult");
+    for (const from of ["approved", "receipt_received", "unexecuted", "rejected", "application_rejected"] as const) {
+      expect(getLinkedSubsidyStatusTargetRestriction(from, "pending", purchaseOnly)).toBe("consult");
+    }
   });
 
   it("keeps a filed item out of the pre-approval states (O2)", () => {

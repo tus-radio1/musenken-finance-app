@@ -39,6 +39,7 @@ import { StatusChangeDialog, type StatusChangeTarget } from "./_components/statu
 import { LinkedItemDetail } from "./_components/linked-item-detail";
 import type { ItemFiling, LinkedItemDetail as LinkedItemDetailData } from "@/lib/subsidy-filing-data";
 import type { LinkedStatusContext } from "@/lib/subsidy-status";
+import { isPreApprovalSubsidyStatus } from "@/lib/status-display";
 import { GrantHistory } from "@/components/subsidy/grant-history";
 import { GrantEntryDialog } from "@/components/subsidy/grant-entry-dialog";
 import { GrantConfirmDialog } from "@/components/subsidy/grant-confirm-dialog";
@@ -601,6 +602,7 @@ export function SubsidiesManageClientPage({
         isAdmin={isAdmin}
         isLinked={editingItem?.ledger_mode === "linked"}
         linkedContentLocked={editingItem ? hasItemLinks(editingItem) : false}
+        requestedAmountLocked={editingItem ? hasItemLinks(editingItem) && !isPreApprovalSubsidyStatus(editingItem.status) : false}
         memberOptions={memberOptions}
         accountingGroups={accountingGroups}
         file={file}

@@ -2,10 +2,12 @@
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { EXPENSE_SUBSIDY_NOTICE_MESSAGES } from "@/lib/expense-subsidy-items";
+import { isPreApprovalSubsidyStatus } from "@/lib/status-display";
 import { allocationTotal, purchaseRemainder, type EligiblePurchaseItem, type PurchaseAllocation } from "@/lib/subsidy-purchase";
 
 export function SubsidyAllocationFields({ items, allocations, onChange, receiptAmount, allowAdd = true }: {
-  items: Pick<EligiblePurchaseItem, "id" | "name" | "requested_amount" | "approved_amount">[]; allocations: PurchaseAllocation[];
+  items: (Pick<EligiblePurchaseItem, "id" | "name" | "requested_amount" | "approved_amount"> & { status?: string | null })[]; allocations: PurchaseAllocation[];
   onChange: (rows: PurchaseAllocation[]) => void; receiptAmount: number; allowAdd?: boolean;
 }) {
   const update = (index: number, patch: Partial<PurchaseAllocation>): void => onChange(allocations.map((row, i) => i === index ? { ...row, ...patch } : row));
@@ -18,7 +20,10 @@ export function SubsidyAllocationFields({ items, allocations, onChange, receiptA
           {items.filter((item) => item.id === row.subsidy_item_id || !allocations.some((a) => a.subsidy_item_id === item.id)).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       </label>
-      {items.filter((i) => i.id === row.subsidy_item_id).map((i) => <p key={i.id} className="text-xs text-muted-foreground">申請額: ¥{i.requested_amount.toLocaleString()} / 算定額: {i.approved_amount == null ? "未設定" : `¥${i.approved_amount.toLocaleString()}`}</p>)}
+      {items.filter((i) => i.id === row.subsidy_item_id).map((i) => <div key={i.id}>
+        <p className="text-xs text-muted-foreground">申請額: ¥{i.requested_amount.toLocaleString()} / 算定額: {i.approved_amount == null ? "未設定" : `¥${i.approved_amount.toLocaleString()}`}</p>
+        {i.status && isPreApprovalSubsidyStatus(i.status) && <p className="text-xs text-warning-foreground">{EXPENSE_SUBSIDY_NOTICE_MESSAGES.pre_approval}</p>}
+      </div>)}
       <div className="grid grid-cols-3 gap-2">
         <label>内訳金額 (円)<Input aria-label={`内訳金額 ${index + 1}`} type="number" min="1" step="1" value={row.allocated_amount || ""} onChange={(e) => update(index, { allocated_amount: Number(e.target.value) })} /></label>
         <label>数量<Input aria-label={`数量 ${index + 1}`} type="number" min="0.001" step="0.001" value={row.actual_quantity ?? ""} onChange={(e) => update(index, { actual_quantity: e.target.value === "" ? null : Number(e.target.value) })} /></label>
