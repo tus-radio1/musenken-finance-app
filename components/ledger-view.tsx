@@ -7,7 +7,7 @@
  * 集計は lib/ledger.ts の純粋関数に委譲する (F-1)。
  */
 
-import { useEffect, useMemo, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import {
   Select,
   SelectContent,
@@ -20,6 +20,7 @@ import { fetchLedgerTransactions } from "@/app/(authenticated)/ledger/actions";
 import { ROLE_TYPES } from "@/lib/roles/constants";
 import {
   canCreateClubTransaction,
+  canViewClubLedger,
   isAccounting,
   isAdmin,
   isClubGroup,
@@ -65,6 +66,7 @@ import {
   LedgerMobileCards,
 } from "@/components/ledger";
 import type { Team } from "@/components/ledger";
+import { useClubWalletBalancesRealtime } from "@/components/ledger/use-club-wallet-balances-realtime";
 
 // ---------------------------------------------------------------------------
 // Props
@@ -246,6 +248,17 @@ export default function LedgerView({
       }
     };
   }, [selectedGroup, fyYear, teams, retryKey]);
+
+  // 部全体の財布別残高は全グループの取引の合計なので、班の取引の変更にも追従する (Issue #194)
+  const handleWalletBalances = useCallback(
+    (balances: WalletBalance[]) => setWalletBalances(balances),
+    [],
+  );
+  useClubWalletBalancesRealtime({
+    enabled: isClubWideGroup && canViewClubLedger(access),
+    fyYear,
+    onBalances: handleWalletBalances,
+  });
 
   // --- 集計 (lib/ledger.ts の純粋関数に委譲) ---
   const totals = useMemo(
