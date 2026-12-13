@@ -99,7 +99,7 @@ describe("status display registry", () => {
     );
   });
 
-  it("describes each subsidy status per the spec and marks terminal ones", () => {
+  it("describes each subsidy status per the spec and says where terminal ones end", () => {
     for (const display of Object.values(SUBSIDY_STATUS_DISPLAY)) {
       expect(display.description.length).toBeGreaterThan(0);
     }
@@ -116,8 +116,9 @@ describe("status display registry", () => {
       expect(
         SUBSIDY_STATUS_DISPLAY[status as keyof typeof SUBSIDY_STATUS_DISPLAY]
           .description,
-      ).toContain("終了");
+      ).toContain("申請はここで終わります");
     }
+    expect(SUBSIDY_STATUS_DISPLAY.paid.description).toContain("すべて完了");
   });
 
   it("puts every subsidy status in exactly one of the active and terminal buckets", () => {
@@ -169,7 +170,7 @@ describe("transfer status display (Issue #71)", () => {
   it("keeps the ordinary labels for other rows and never reuses the refunded label", () => {
     expect(getTransactionStatusDisplay("approved", "expense").label).toBe("承認済");
     expect(getTransactionStatusDisplay("approved").label).toBe("承認済");
-    expect(getTransactionStatusDisplay("refunded", null).label).toBe("処理済(確定)");
+    expect(getTransactionStatusDisplay("refunded", null).label).toBe("精算済");
     expect(TRANSFER_STATUS_DISPLAY.label).not.toBe(TRANSACTION_STATUS_DISPLAY.refunded.label);
   });
 });

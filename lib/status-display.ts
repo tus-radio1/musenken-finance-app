@@ -35,9 +35,9 @@ export const TRANSACTION_STATUS_DISPLAY = {
     description: "領収書の提出が確認されました",
   },
   refunded: {
-    label: "処理済(確定)",
+    label: "精算済",
     variant: "neutral",
-    description: "支払処理が確定しました",
+    description: "会計が申請者へ立替金を支払い、精算が終わりました",
   },
   received: {
     label: "受領済",
@@ -85,7 +85,7 @@ export const SUBSIDY_STATUS_DISPLAY = {
   rejected: {
     label: "却下",
     variant: "danger",
-    description: "会計が、支援課へ申請できないと判断しました（終了）",
+    description: "会計が、支援課へ申請できないと判断しました。申請はここで終わります",
   },
   application_in_progress: {
     label: "申請中",
@@ -95,7 +95,7 @@ export const SUBSIDY_STATUS_DISPLAY = {
   application_rejected: {
     label: "申請拒否",
     variant: "danger",
-    description: "支援課が申請を認めませんでした（終了）",
+    description: "支援課が申請を認めませんでした。申請はここで終わります",
   },
   approved: {
     label: "審査通過",
@@ -117,12 +117,12 @@ export const SUBSIDY_STATUS_DISPLAY = {
     label: "未執行",
     variant: "neutral",
     description:
-      "領収書がない、または足りないため、支援金を受け取れません。購入は元の会計グループの出納帳に記録されます（終了）",
+      "領収書がない、または足りないため、支援金を受け取れません。購入は元の会計グループの出納帳に記録され、申請はここで終わります",
   },
   paid: {
     label: "受領済",
     variant: "neutral",
-    description: "支援課から支援金を受け取りました（正常終了）",
+    description: "支援課から支援金を受け取りました。手続きはすべて完了です",
   },
 } as const satisfies Record<string, StatusDisplay>;
 

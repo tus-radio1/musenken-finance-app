@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { getReceiptViewUrl } from "@/lib/receipt-url";
 import { PageShell } from "@/components/layout/page-shell";
 import { PageHeader } from "@/components/layout/page-header";
+import { TransactionStatusGuide } from "@/components/transaction/transaction-status-guide";
 import { readApplications } from "@/lib/applications-data";
 import {
   applicationFilterSchema,
@@ -128,6 +129,8 @@ export default async function ApplicationsPage({
           financialAccountLoadError={canSelectWallet && !!walletResult.error}
         /></div>}
       />
+
+        <TransactionStatusGuide />
 
         <Card>
           <CardHeader>
