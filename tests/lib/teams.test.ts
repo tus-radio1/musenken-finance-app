@@ -16,8 +16,8 @@ const RETIRED = "f6f6f6f6-f6f6-4f6f-8f6f-f6f6f6f6f6f6";
 
 // Ordered by name, as getAccountingGroups returns them.
 const GROUPS = [
-  { id: MINE, name: "A班", is_active: true, type: "leader" },
-  { id: OTHER, name: "B班", is_active: true, type: "leader" },
+  { id: MINE, name: "A班", is_active: true, type: "team" },
+  { id: OTHER, name: "B班", is_active: true, type: "team" },
   { id: OPEN, name: "C全体", is_active: true, type: "general" },
   { id: UNTYPED, name: "D未分類", is_active: true, type: null },
   { id: CLUB, name: "部全体", is_active: true, type: "club" },

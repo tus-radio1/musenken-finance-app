@@ -27,11 +27,14 @@ FROM auth.users AS u
 WHERE u.id::text LIKE 'c1000000-0000-4000-8000-%'
 ON CONFLICT (id) DO NOTHING;
 
+-- accounting_groups_single_club allows one club row: park the seeded club group
+-- so this fixture owns the slot (rolled back with the rest of the test).
+UPDATE public.accounting_groups SET type = 'general' WHERE type = 'club';
 INSERT INTO public.accounting_groups (id, name, type) VALUES
   ('c2000000-0000-4000-8000-000000000001', 'Visibility open', 'general'),
   ('c2000000-0000-4000-8000-000000000002', 'Visibility untyped', NULL),
   ('c2000000-0000-4000-8000-000000000003', 'Visibility team', 'team'),
-  ('c2000000-0000-4000-8000-000000000004', 'Visibility unknown', 'future_type'),
+  ('c2000000-0000-4000-8000-000000000004', 'Visibility unlinked team', 'team'),
   ('c2000000-0000-4000-8000-000000000005', 'Visibility club', 'club');
 INSERT INTO public.fiscal_years (year, start_date, end_date)
 VALUES (2099, DATE '2099-04-01', DATE '2100-03-31');
@@ -122,7 +125,7 @@ SELECT is((SELECT count(*) FROM public.transactions WHERE id = 'c4000000-0000-40
 
 SELECT set_config('request.jwt.claims', '{"sub":"c1000000-0000-4000-8000-000000000005","role":"authenticated"}', true);
 SELECT is((SELECT count(*) FROM public.transactions WHERE id IN ('c4000000-0000-4000-8000-000000000001','c4000000-0000-4000-8000-000000000002','c4000000-0000-4000-8000-000000000003','c4000000-0000-4000-8000-000000000004','c4000000-0000-4000-8000-000000000007','c4000000-0000-4000-8000-000000000011')), 6::bigint, 'linked member reads open rows and all live rows in linked group');
-SELECT is((SELECT count(*) FROM public.transactions WHERE id = 'c4000000-0000-4000-8000-000000000005'), 0::bigint, 'unknown group type is restricted');
+SELECT is((SELECT count(*) FROM public.transactions WHERE id = 'c4000000-0000-4000-8000-000000000005'), 0::bigint, 'unlinked team group is restricted');
 SELECT is((SELECT count(*) FROM public.subsidy_items WHERE id IN ('c5000000-0000-4000-8000-000000000001','c5000000-0000-4000-8000-000000000002','c5000000-0000-4000-8000-000000000003','c5000000-0000-4000-8000-000000000004','c5000000-0000-4000-8000-000000000006')), 5::bigint, 'linked member reads all full subsidy rows in readable groups');
 RESET ROLE;
 DELETE FROM public.user_roles

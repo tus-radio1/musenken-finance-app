@@ -1,7 +1,7 @@
 -- PR-B: actual INSERT / changed-group UPDATE matrix and approval regressions.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
-SELECT plan(194);
+SELECT plan(166);
 
 -- Stable fixture IDs without depending on seeded user/role assignments.
 CREATE TEMP TABLE guard_actors AS
@@ -19,7 +19,7 @@ FROM (VALUES
 CREATE TEMP TABLE guard_groups AS
 SELECT key, md5('prb group ' || key)::uuid AS id, type
 FROM (VALUES ('open', 'general'), ('null', NULL), ('team', 'team'),
-  ('other', 'team'), ('club', 'club'), ('unknown', 'custom')) v(key, type);
+  ('other', 'team'), ('club', 'club')) v(key, type);
 
 INSERT INTO auth.users (id, email)
 SELECT id, 'prb-' || key || '@example.test' FROM guard_actors;
@@ -28,6 +28,9 @@ SELECT id, key, '9987' || row_number() OVER (ORDER BY key), 1 FROM guard_actors
 ON CONFLICT (id) DO NOTHING;
 INSERT INTO public.fiscal_years (year, start_date, end_date)
 VALUES (2098, '2098-04-01', '2099-03-31') ON CONFLICT (year) DO NOTHING;
+-- accounting_groups_single_club allows one club row: park the seeded club group
+-- so this fixture owns the slot (rolled back with the rest of the test).
+UPDATE public.accounting_groups SET type = 'general' WHERE type = 'club';
 INSERT INTO public.accounting_groups (id, name, type, is_active)
 SELECT id, 'prb ' || key, type, key <> 'other' FROM guard_groups;
 INSERT INTO public.roles (id, name, type, accounting_group_id)
@@ -70,7 +73,7 @@ FROM (VALUES ('self', 'accountant', 'pending'), ('other', 'member', 'pending'),
   ('legacy', 'member', 'pending'), ('historical', 'accountant', 'approved'))
   v(key, actor, status) JOIN guard_actors a ON a.key = v.actor;
 
--- 7 actors x 6 destination groups x 2 operations x statement + state = 168.
+-- 7 actors x 5 destination groups x 2 operations x statement + state = 140.
 -- Each actor uses the same set of actual SQL statements under authenticated.
 
 SET LOCAL ROLE authenticated;

@@ -8,6 +8,7 @@
 
 import { z } from "zod";
 import { Constants } from "@/lib/database.types";
+import { GROUP_TYPES } from "@/lib/roles/constants";
 
 // --- Common field schemas ---
 
@@ -210,7 +211,9 @@ export const memberIdSchema = z.object({
 /** createAccountingGroup */
 export const createAccountingGroupSchema = z.object({
   name: z.string().min(1, "グループ名を入力してください").max(100),
-  type: z.string().min(1, "種別を入力してください").max(100),
+  type: z.enum([GROUP_TYPES.GENERAL, GROUP_TYPES.TEAM], {
+    message: "公開範囲を選択してください",
+  }),
 });
 
 /** createTransfer */

@@ -28,6 +28,9 @@ UPDATE public.fiscal_years SET is_current = false WHERE is_current;
 INSERT INTO public.fiscal_years (year, start_date, end_date, is_current) VALUES
   (2098, '2098-04-01', '2099-03-31', false),
   (2099, '2099-04-01', '2100-03-31', true);
+-- accounting_groups_single_club allows one club row: park the seeded club group
+-- so this fixture owns the slot (rolled back with the rest of the test).
+UPDATE public.accounting_groups SET type = 'general' WHERE type = 'club';
 INSERT INTO public.accounting_groups (id, name, type) VALUES
   ('b2300000-0000-4000-8000-000000000001', 'PR2 general group', 'general'),
   ('b2300000-0000-4000-8000-000000000002', 'PR2 club group', 'club');

@@ -201,6 +201,9 @@ INSERT INTO auth.users (id, email)
 VALUES ('13000000-0000-4000-8000-000000000001', 'issue130-admin@example.test');
 INSERT INTO public.profiles (id, name, student_number, grade)
 VALUES ('13000000-0000-4000-8000-000000000001', 'Issue 130 Admin', '9913001', 1);
+-- accounting_groups_single_club allows one club row: park the seeded club group
+-- so this fixture owns the slot (rolled back with the rest of the test).
+UPDATE public.accounting_groups SET type = 'general' WHERE type = 'club';
 INSERT INTO public.accounting_groups (id, name, type)
 VALUES ('13000000-0000-4000-8000-000000000002', 'Issue 130 club', 'club');
 INSERT INTO public.roles (id, name, type)
