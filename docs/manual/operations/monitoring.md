@@ -13,7 +13,7 @@ Healthchecks は、期限までに成功の ping が届かないと「down」に
 | チェック名 | 周期（Cron） | タイムゾーン | 猶予（Grace） | ping する側 |
 | --- | --- | --- | --- | --- |
 | `backup-weekly` | `17 3 * * 1` | `Asia/Tokyo` | 1 日 | GitHub Actions の週次バックアップ（PR で導入予定）。URL は GitHub の secret `HEALTHCHECKS_BACKUP_PING_URL` |
-| `fiscal-year-daily` | `0 0 * * *` | `Asia/Tokyo` | 2 時間 | Supabase 本番の pg_cron による年度切替（PR で導入予定）。URL は本番 Vault の secret `healthchecks_fiscal_year_ping_url` |
+| `fiscal-year-daily` | `0 0 * * *` | `Asia/Tokyo` | 2 時間 | Supabase 本番の pg_cron による年度切替。URL は本番 Vault の secret `healthchecks_fiscal_year_ping_url` |
 
 Cron 形式のチェックに時間帯を指定できるかは、画面で確認する（要確認。S5 の作成時に確認する）。指定できない場合は、UTC の cron に直す（`backup-weekly` は `17 18 * * 0`、`fiscal-year-daily` は `0 15 * * *`）。
 
@@ -87,7 +87,7 @@ B2 の保存量・取引の上限は、無料枠に合わせてある（課金�
 
 年度切替の cron（`update-fiscal-year`）は、**毎日** 00:00（JST）に動く（cron は UTC の `0 15 * * *`）。年 1 回ではない。そのため、関数が「年度を切り替えなかった」ことは、普通の日には正常である。
 
-チェックが判定するのは、実行後の状態である。成功の ping は、**今日の日付（JST）を含む年度がちょうど 1 つあり、それが現行年度（`is_current`）になっている**ときに送られる（PR で導入予定）。
+チェックが判定するのは、実行後の状態である。成功の ping は、**今日の日付（JST）を含む年度がちょうど 1 つあり、それが現行年度（`is_current`）になっている**ときに送られる。
 
 | 状況 | 送られるもの | 結果 |
 | --- | --- | --- |
@@ -118,7 +118,7 @@ B2 の保存量・取引の上限は、無料枠に合わせてある（課金�
 
 ### 本番の Vault に ping URL を登録する（S6）
 
-**本番への書き込みになるため、実行前に承認を得る。** 年度切替の通知の PR（PR で導入予定）が本番に反映されたあとに行う。URL の値はここに書かない。
+**本番への書き込みになるため、実行前に承認を得る。** 年度切替の通知のマイグレーション（`20261213100000_fiscal_year_rollover_heartbeat.sql`）が本番に反映されたあとに行う。Vault に URL が無い間も年度切替は動くが、ping は送られない（ローカル・CI・staging では、これが通常の状態である）。URL の値はここに書かない。
 
 本番の SQL Editor で実行する。
 
