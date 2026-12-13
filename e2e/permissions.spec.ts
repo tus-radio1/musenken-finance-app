@@ -19,6 +19,8 @@ for (const role of ["accounting", "admin"] as const) {
       await expect(approve).toBeVisible();
       await approve.click();
       await page.getByRole("alertdialog").getByRole("button", { name: "承認する", exact: true }).click();
+      await expect(page.getByText("承認しました", { exact: true })).toBeVisible();
+      await expect(page.getByRole("alertdialog")).toBeHidden();
       await expect(row).toContainText("承認済");
       await page.reload();
       await openLedger(page, groups.team.name);
@@ -51,6 +53,8 @@ for (const role of ["accounting", "admin"] as const) {
       await reasonInput.fill(reason);
       await expect(confirm).toBeEnabled();
       await confirm.click();
+      await expect(page.getByText("却下しました", { exact: true })).toBeVisible();
+      await expect(dialog).toBeHidden();
       await expect(row).toContainText("却下");
       await expect(row).toContainText(reason.split("\n")[0]);
 
