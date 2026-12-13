@@ -39,6 +39,26 @@ export const MANAGE_MEMBER_ROLE_NAMES = [
 /** accounting_groups.type values used by the permission rules. */
 export const GROUP_TYPES = {
   GENERAL: "general",
-  LEADER: "leader",
+  TEAM: "team",
   CLUB: "club",
 } as const;
+
+/**
+ * Group types a user may pick when creating an accounting group. `club` is
+ * excluded on purpose: the single club-wide group is seeded, not user-created.
+ */
+export const SELECTABLE_GROUP_TYPES = [
+  {
+    value: GROUP_TYPES.GENERAL,
+    label: "公開",
+    description: "部員全員が閲覧・申請できます",
+  },
+  {
+    value: GROUP_TYPES.TEAM,
+    label: "班メンバー限定",
+    description:
+      "この班に紐づく役職の部員と、部長・副部長・会計だけが閲覧・申請できます",
+  },
+] as const;
+
+export const DEFAULT_GROUP_TYPE = GROUP_TYPES.GENERAL;

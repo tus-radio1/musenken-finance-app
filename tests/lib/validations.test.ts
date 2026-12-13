@@ -362,11 +362,13 @@ describe("createAccountingGroupSchema", () => {
     expect(result.success).toBe(false);
   });
 
-  it("rejects empty type", () => {
-    const result = createAccountingGroupSchema.safeParse({
-      name: "Group",
-      type: "",
-    });
+  it.each(["general", "team"])("accepts type %s", (type) => {
+    const result = createAccountingGroupSchema.safeParse({ name: "Group", type });
+    expect(result.success).toBe(true);
+  });
+
+  it.each(["club", "部門", "General", ""])("rejects type %j", (type) => {
+    const result = createAccountingGroupSchema.safeParse({ name: "Group", type });
     expect(result.success).toBe(false);
   });
 });
@@ -448,8 +450,11 @@ describe("Japanese validation messages", () => {
     expect(messagesOf(addMemberSchema, { name: "", student_number: "1234567", grade: 1 })).toEqual([
       "名前を入力してください",
     ]);
-    expect(messagesOf(createAccountingGroupSchema, { name: "", type: "club" })).toEqual([
+    expect(messagesOf(createAccountingGroupSchema, { name: "", type: "general" })).toEqual([
       "グループ名を入力してください",
+    ]);
+    expect(messagesOf(createAccountingGroupSchema, { name: "Group", type: "club" })).toEqual([
+      "公開範囲を選択してください",
     ]);
   });
 

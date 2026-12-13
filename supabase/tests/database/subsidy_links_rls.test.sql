@@ -25,6 +25,9 @@ ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO public.fiscal_years (year, start_date, end_date, is_current)
 VALUES (2091, DATE '2091-04-01', DATE '2092-03-31', false);
+-- accounting_groups_single_club allows one club row: park the seeded club group
+-- so this fixture owns the slot (rolled back with the rest of the test).
+UPDATE public.accounting_groups SET type = 'general' WHERE type = 'club';
 INSERT INTO public.accounting_groups (id, name, type) VALUES
   ('f9040200-0000-4000-8000-000000000001', 'PR4 RLS open', 'general'),
   ('f9040200-0000-4000-8000-000000000002', 'PR4 RLS team', 'team'),

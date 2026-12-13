@@ -33,8 +33,8 @@ const OTHER_ID = "22222222-2222-4222-8222-222222222222";
 const G1 = "a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1";
 const G2 = "b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2";
 
-const RESTRICTED: GroupRef = { id: G1, type: "leader" };
-const UNRELATED: GroupRef = { id: G2, type: "leader" };
+const RESTRICTED: GroupRef = { id: G1, type: "team" };
+const UNRELATED: GroupRef = { id: G2, type: "team" };
 const GENERAL: GroupRef = { id: "c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3", type: "general" };
 const UNTYPED: GroupRef = { id: "d4d4d4d4-d4d4-4d4d-8d4d-d4d4d4d4d4d4", type: null };
 const CLUB: GroupRef = { id: "e5e5e5e5-e5e5-4e5e-8e5e-e5e5e5e5e5e5", type: "club" };

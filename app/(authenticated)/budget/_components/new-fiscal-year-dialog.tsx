@@ -14,6 +14,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { createFiscalYearBudgets, createAccountingGroup } from "../actions";
+import { GroupTypeSelect } from "./group-type-select";
+import { DEFAULT_GROUP_TYPE } from "@/lib/roles/constants";
 import { useRouter } from "next/navigation";
 import { CalendarPlus, Plus, Trash2 } from "lucide-react";
 import { DIALOG_WIDTH_CLASS } from "@/components/layout/page-shell";
@@ -100,7 +102,7 @@ export function NewFiscalYearDialog({
 
   const handleAddNewGroup = () => {
     const tempId = `new-${Date.now()}`;
-    setNewGroups((prev) => [...prev, { tempId, name: "", type: "" }]);
+    setNewGroups((prev) => [...prev, { tempId, name: "", type: DEFAULT_GROUP_TYPE }]);
     setNewGroupAmounts((prev) => ({ ...prev, [tempId]: "0" }));
     setNewGroupCarryovers((prev) => ({ ...prev, [tempId]: "0" }));
   };
@@ -158,10 +160,6 @@ export function NewFiscalYearDialog({
         setError("追加するグループのグループ名を入力してください");
         return;
       }
-      if (!ng.type.trim()) {
-        setError(`「${ng.name}」の種別を入力してください`);
-        return;
-      }
       const amt = Number(newGroupAmounts[ng.tempId] || 0);
       if (Number.isNaN(amt) || amt < 0) {
         setError(`「${ng.name}」の予算額が不正です`);
@@ -178,7 +176,7 @@ export function NewFiscalYearDialog({
     startTransition(async () => {
       // Create new groups first (without fiscal year, budgets added via createFiscalYearBudgets)
       for (const ng of newGroups) {
-        const result = await createAccountingGroup(ng.name.trim(), ng.type.trim());
+        const result = await createAccountingGroup(ng.name.trim(), ng.type);
         if (result.error && !result.success) {
           setError(result.error);
           return;
@@ -296,12 +294,11 @@ export function NewFiscalYearDialog({
                       />
                     </div>
                     <div className="flex-1 space-y-1">
-                      <Label htmlFor={`fy-group-type-${ng.tempId}`} className="text-xs text-muted-foreground">種別 *</Label>
-                      <Input
+                      <Label htmlFor={`fy-group-type-${ng.tempId}`} className="text-xs text-muted-foreground">公開範囲 *</Label>
+                      <GroupTypeSelect
                         id={`fy-group-type-${ng.tempId}`}
-                        placeholder="例: 部門"
                         value={ng.type}
-                        onChange={(e) => handleNewGroupChange(ng.tempId, "type", e.target.value)}
+                        onChange={(value) => handleNewGroupChange(ng.tempId, "type", value)}
                       />
                     </div>
                   </div>

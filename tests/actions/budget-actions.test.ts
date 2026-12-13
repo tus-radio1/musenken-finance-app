@@ -297,6 +297,20 @@ describe("accounting group management preserves D4", () => {
     });
   });
 
+  it("accepts the team type", async () => {
+    expect(await createAccountingGroup("Team group", "team"))
+      .toEqual({ success: true, groupId: GROUP_ID });
+    expect(userDb.client.rpc).toHaveBeenCalledWith("create_accounting_group", expect.objectContaining({
+      p_type: "team",
+    }));
+  });
+
+  it.each(["club", "部門", ""])("rejects type %j before calling the RPC", async (type) => {
+    expect(await createAccountingGroup("New group", type))
+      .toEqual({ error: "入力データが不正です" });
+    expect(userDb.client.rpc).not.toHaveBeenCalled();
+  });
+
   it("returns an error without partial success when group and budget RPC fails", async () => {
     userDb.client.rpc.mockResolvedValueOnce({
       data: null,

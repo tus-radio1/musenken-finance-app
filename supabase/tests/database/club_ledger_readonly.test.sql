@@ -18,6 +18,9 @@ INSERT INTO public.roles (id, name, type) VALUES
 INSERT INTO public.user_roles (user_id, role_id) VALUES
   ('a8100000-0000-4000-8000-000000000001', 'a8400000-0000-4000-8000-000000000001'),
   ('a8200000-0000-4000-8000-000000000002', 'a8400000-0000-4000-8000-000000000002');
+-- accounting_groups_single_club allows one club row: park the seeded club group
+-- so this fixture owns the slot (rolled back with the rest of the test).
+UPDATE public.accounting_groups SET type = 'general' WHERE type = 'club';
 INSERT INTO public.accounting_groups (id, name, type) VALUES
   ('a8500000-0000-4000-8000-000000000001', 'pgtap club access', 'club'),
   ('a8500000-0000-4000-8000-000000000002', 'pgtap non-club access', 'general');
