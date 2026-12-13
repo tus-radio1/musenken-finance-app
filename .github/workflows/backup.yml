@@ -1,0 +1,195 @@
+name: Backup
+
+# Weekly encrypted backup of the production database and the `receipts` storage
+# bucket (Issue #75). The scripts in scripts/backup/ do the work; this file only
+# orchestrates them. See docs/manual/operations/backup-restore.md.
+#
+# This job holds the production DB connection string, so:
+#   - it only runs on `main` (the `backup` environment also only allows `main`);
+#   - third-party actions are pinned by full commit SHA;
+#   - secrets reach a step only through `env:`, never through `${{ }}` inside
+#     `run:` text, and no command prints a secret or the ping URL;
+#   - no artifacts are uploaded and the public log carries fixed messages and
+#     counts only (the scripts keep child-process output in private files).
+#
+# `environment: backup` is deliberately not `staging` / `production`: deploy-db in
+# ci.yml must stay the only user of those environments (see its INVARIANT).
+# `deployment: false` additionally keeps this job from writing deployment records.
+
+on:
+  schedule:
+    # Sunday 18:17 UTC = Monday 03:17 JST. Off the hour to avoid GitHub's
+    # top-of-hour load. Keep in step with the Healthchecks schedule.
+    - cron: "17 18 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  backup:
+    name: backup
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: backup
+      deployment: false
+    # Non-secret settings (environment variables, not secrets).
+    env:
+      BACKUP_AGE_RECIPIENT: ${{ vars.BACKUP_AGE_RECIPIENT }}
+      BACKUP_B2_BUCKET: ${{ vars.BACKUP_B2_BUCKET }}
+      BACKUP_S3_ENDPOINT: ${{ vars.BACKUP_S3_ENDPOINT }}
+      BACKUP_S3_REGION: ${{ vars.BACKUP_S3_REGION }}
+    steps:
+      - name: Preflight (required secrets and variables)
+        env:
+          BACKUP_DB_URL: ${{ secrets.BACKUP_DB_URL }}
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          BACKUP_B2_KEY_ID: ${{ secrets.BACKUP_B2_KEY_ID }}
+          BACKUP_B2_APPLICATION_KEY: ${{ secrets.BACKUP_B2_APPLICATION_KEY }}
+          BACKUP_RCLONE_CRYPT_PASSWORD: ${{ secrets.BACKUP_RCLONE_CRYPT_PASSWORD }}
+          BACKUP_RCLONE_CRYPT_PASSWORD2: ${{ secrets.BACKUP_RCLONE_CRYPT_PASSWORD2 }}
+          HEALTHCHECKS_BACKUP_PING_URL: ${{ secrets.HEALTHCHECKS_BACKUP_PING_URL }}
+        run: |
+          set -euo pipefail
+          # Names only; a value is never printed.
+          missing=()
+          for name in \
+            BACKUP_DB_URL BACKUP_S3_ACCESS_KEY_ID BACKUP_S3_SECRET_ACCESS_KEY \
+            BACKUP_B2_KEY_ID BACKUP_B2_APPLICATION_KEY \
+            BACKUP_RCLONE_CRYPT_PASSWORD BACKUP_RCLONE_CRYPT_PASSWORD2 \
+            HEALTHCHECKS_BACKUP_PING_URL \
+            BACKUP_AGE_RECIPIENT BACKUP_B2_BUCKET BACKUP_S3_ENDPOINT BACKUP_S3_REGION; do
+            if [ -z "${!name:-}" ]; then
+              missing+=("$name")
+            fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error title=Backup preflight::Empty or missing secrets/variables: ${missing[*]}"
+            exit 1
+          fi
+          # A local destination would back up to the runner's own disk and still
+          # report success.
+          if [ -n "${BACKUP_DEST_LOCAL_DIR:-}" ]; then
+            echo "::error title=Backup preflight::BACKUP_DEST_LOCAL_DIR must be unset"
+            exit 1
+          fi
+          # A fresh directory per run and attempt: a re-run never collides with
+          # a partial upload of an earlier attempt.
+          run_name="$(TZ=Asia/Tokyo date +%F)-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          {
+            echo "BACKUP_RUN_NAME=$run_name"
+            echo "BACKUP_RUN_DIR=$RUNNER_TEMP/backup-run/$run_name"
+          } >>"$GITHUB_ENV"
+          echo "Preflight ok: run directory name is $run_name"
+
+      - name: Ping Healthchecks (start)
+        env:
+          HC_URL: ${{ secrets.HEALTHCHECKS_BACKUP_PING_URL }}
+        run: |
+          set -euo pipefail
+          # Best effort: a Healthchecks outage must not stop the backup itself.
+          if ! curl -fsS -m 10 --retry 5 -o /dev/null "${HC_URL%/}/start"; then
+            echo "::warning title=Healthchecks::Start ping failed"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: 2.120.0
+
+      - name: Install tools (age, rclone)
+        run: scripts/backup/install-tools.sh
+
+      - name: Dump and encrypt the database
+        env:
+          BACKUP_DB_URL: ${{ secrets.BACKUP_DB_URL }}
+        run: scripts/backup/dump-db.sh "$BACKUP_DB_URL" "$BACKUP_RUN_DIR"
+
+      # After the dump (every object it references existed when the copy
+      # started) and before the upload: this step adds the encrypted inventory
+      # and rewrites SHA256SUMS.
+      - name: Copy receipts and write the encrypted inventory
+        env:
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          BACKUP_B2_KEY_ID: ${{ secrets.BACKUP_B2_KEY_ID }}
+          BACKUP_B2_APPLICATION_KEY: ${{ secrets.BACKUP_B2_APPLICATION_KEY }}
+          BACKUP_RCLONE_CRYPT_PASSWORD: ${{ secrets.BACKUP_RCLONE_CRYPT_PASSWORD }}
+          BACKUP_RCLONE_CRYPT_PASSWORD2: ${{ secrets.BACKUP_RCLONE_CRYPT_PASSWORD2 }}
+        run: scripts/backup/copy-receipts.sh "$BACKUP_RUN_DIR"
+
+      - name: Upload the run directory
+        env:
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          BACKUP_B2_KEY_ID: ${{ secrets.BACKUP_B2_KEY_ID }}
+          BACKUP_B2_APPLICATION_KEY: ${{ secrets.BACKUP_B2_APPLICATION_KEY }}
+          BACKUP_RCLONE_CRYPT_PASSWORD: ${{ secrets.BACKUP_RCLONE_CRYPT_PASSWORD }}
+          BACKUP_RCLONE_CRYPT_PASSWORD2: ${{ secrets.BACKUP_RCLONE_CRYPT_PASSWORD2 }}
+        run: |
+          set -euo pipefail
+          source scripts/backup/lib.sh
+          source scripts/backup/rclone-env.sh
+          backup_configure_rclone
+          verify_local_checksums() {
+            (cd "$BACKUP_RUN_DIR" && sha256sum --quiet -c SHA256SUMS)
+          }
+          run_quiet "verify local checksums" verify_local_checksums
+          # --immutable: never overwrite an existing destination file.
+          run_quiet "upload run directory" \
+            rclone copy --immutable "$BACKUP_RUN_DIR" "DBDUMPS:$BACKUP_RUN_NAME/"
+          # Listing-based comparison (names, sizes, hashes); the CI key cannot
+          # read file contents.
+          run_quiet "verify uploaded run directory" \
+            rclone check --one-way "$BACKUP_RUN_DIR" "DBDUMPS:$BACKUP_RUN_NAME/"
+
+      # Last on purpose: only a directory with COMPLETE (and a passing
+      # `sha256sum -c`) is a restore candidate.
+      - name: Upload the COMPLETE marker
+        env:
+          BACKUP_S3_ACCESS_KEY_ID: ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+          BACKUP_S3_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+          BACKUP_B2_KEY_ID: ${{ secrets.BACKUP_B2_KEY_ID }}
+          BACKUP_B2_APPLICATION_KEY: ${{ secrets.BACKUP_B2_APPLICATION_KEY }}
+          BACKUP_RCLONE_CRYPT_PASSWORD: ${{ secrets.BACKUP_RCLONE_CRYPT_PASSWORD }}
+          BACKUP_RCLONE_CRYPT_PASSWORD2: ${{ secrets.BACKUP_RCLONE_CRYPT_PASSWORD2 }}
+        run: |
+          set -euo pipefail
+          source scripts/backup/lib.sh
+          source scripts/backup/rclone-env.sh
+          backup_configure_rclone
+          backup_init_private_dir
+          marker_dir="$BACKUP_PRIVATE_DIR/complete"
+          mkdir -p "$marker_dir"
+          printf '%s\n' "$BACKUP_RUN_NAME" >"$marker_dir/COMPLETE"
+          run_quiet "upload COMPLETE marker" \
+            rclone copy --immutable "$marker_dir/COMPLETE" "DBDUMPS:$BACKUP_RUN_NAME/"
+
+      - name: Ping Healthchecks (success)
+        env:
+          HC_URL: ${{ secrets.HEALTHCHECKS_BACKUP_PING_URL }}
+        run: |
+          set -euo pipefail
+          curl -fsS -m 10 --retry 5 -o /dev/null "${HC_URL%/}"
+
+      - name: Ping Healthchecks (fail)
+        if: failure()
+        env:
+          HC_URL: ${{ secrets.HEALTHCHECKS_BACKUP_PING_URL }}
+        run: |
+          # The job is already failing; a failed ping must not hide the cause.
+          curl -fsS -m 10 --retry 5 -o /dev/null "${HC_URL%/}/fail" || echo "::warning title=Healthchecks::Fail ping failed"
