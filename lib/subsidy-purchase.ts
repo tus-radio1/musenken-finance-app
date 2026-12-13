@@ -2,7 +2,7 @@ import { z } from "zod";
 import { Constants } from "@/lib/database.types";
 import { isValidReceiptPath } from "@/lib/receipt-upload";
 import type { TransactionSubsidyLink } from "@/lib/ledger";
-import { isPreApprovalSubsidyStatus } from "@/lib/status-display";
+import { SUBSIDY_STATUS_DISPLAY, isPreApprovalSubsidyStatus } from "@/lib/status-display";
 import { LINKED_CONTENT_LOCKED_MESSAGE } from "@/lib/subsidy-status";
 
 export const purchaseYenSchema = z.number().int().min(1).max(2147483647);
@@ -44,6 +44,8 @@ export const updateLinkedPurchaseSchema = z.strictObject({
   allocations: purchaseAllocationsSchema.nullable(), reason: z.string().trim().max(1000).nullable(),
 });
 export const deleteLinkedPurchaseSchema = z.strictObject({ ...existing, reason: z.string().trim().max(1000).nullable() });
+/** Issue #215 B2: remove every purchase link of one expense. The reason is required by the RPC for an approved expense only. */
+export const unlinkSubsidyPurchaseSchema = z.strictObject({ ...existing, reason: z.string().trim().max(1000).nullable() });
 export const decideLinkedPurchaseSchema = z.strictObject({
   ...existing, decision: z.enum(["approve", "reject", "refund"]), financial_account_id: uuid.nullable(),
   receipt_confirmations: z.array(z.strictObject({ subsidy_item_id: uuid, partial_purchase_confirmed: z.boolean() }))
@@ -51,7 +53,7 @@ export const decideLinkedPurchaseSchema = z.strictObject({
   reason: z.string().trim().max(1000).nullable(),
 }).refine((v) => v.decision === "approve" || (v.financial_account_id === null && v.receipt_confirmations.length === 0))
   .refine((v) => v.decision !== "reject" || !!v.reason);
-export const PURCHASE_OPERATIONS = ["record_subsidy_purchase", "link_existing_subsidy_purchase", "update_linked_purchase", "delete_linked_purchase", "decide_linked_purchase"] as const;
+export const PURCHASE_OPERATIONS = ["record_subsidy_purchase", "link_existing_subsidy_purchase", "update_linked_purchase", "delete_linked_purchase", "decide_linked_purchase", "unlink_subsidy_purchase"] as const;
 export const purchaseResultSchema = z.strictObject({
   schema_version: z.literal(1), operation: z.enum(PURCHASE_OPERATIONS), transaction_id: uuid,
   transaction_version: version, approval_status: z.enum(Constants.public.Enums.approval_status),
@@ -130,6 +132,24 @@ export const PRE_APPROVAL_LINK_NOTICE = "審査前の支援金品目を含みま
 export function linkHasPreApprovalItem(link: Pick<TransactionSubsidyLink, "items">): boolean {
   return link.items.some((i) => i.status != null && isPreApprovalSubsidyStatus(i.status));
 }
+/**
+ * Item statuses that keep 「支援金の紐付けを外す」 from running (issue #215 B2), with what to do about it.
+ * The RPC is authoritative; this only lets the row menu explain the refusal up front. 提出済 items that are
+ * only filing-locked are not visible here and are refused by the RPC.
+ */
+const UNLINK_ITEM_BLOCK_REASONS: Readonly<Record<string, string>> = {
+  unexecuted: "未執行の品目が含まれています。品目を再開してから外してください",
+  receipt_received: `領収書受領済の品目が含まれています。${SUBSIDY_STATUS_DISPLAY.approved.label}に戻してから外してください`,
+  receipt_submitted: "提出済みまたは受領済みの品目が含まれているため、外せません",
+  paid: "提出済みまたは受領済みの品目が含まれているため、外せません",
+};
+export function unlinkItemBlockReason(link: Pick<TransactionSubsidyLink, "items">): string | null {
+  for (const item of link.items) {
+    const reason = item.status ? UNLINK_ITEM_BLOCK_REASONS[item.status] : undefined;
+    if (reason) return reason;
+  }
+  return null;
+}
 /** Never fabricate an expectation for an RLS-hidden endpoint. */
 export function purchaseExpectations(link: TransactionSubsidyLink): ExpectedPurchaseItem[] | null {
   const parsed = expectedPurchaseItemsSchema.safeParse(link.items.map((i) => ({ id: i.id, status: i.status, version: i.version })));
@@ -172,6 +192,17 @@ export const PURCHASE_ERROR_MESSAGES = {
   subsidy_item_linked_content_locked: LINKED_CONTENT_LOCKED_MESSAGE,
   subsidy_filing_immutable: "提出記録は変更・削除できません",
 } as const;
+/**
+ * Messages for the refusals of unlink_subsidy_purchase that the shared text would blur: the same keys are
+ * used by the other purchase operations, so they are applied only to the unlink action.
+ */
+export const UNLINK_ERROR_MESSAGES: Readonly<Partial<Record<keyof typeof PURCHASE_ERROR_MESSAGES, string>>> = {
+  subsidy_purchase_permission_denied: "この経費申請の紐付けを外す権限がありません。他の人の品目が含まれている場合は会計に依頼してください",
+  subsidy_transition_consult_required: "精算済みの経費申請、または未執行・領収書受領済の品目を含む経費申請は、ここでは紐付けを外せません。会計に相談してください",
+  subsidy_purchase_state_invalid: "却下済みの経費申請などは、紐付けを外せません",
+  subsidy_reason_required: "承認された経費申請から外すには、理由を入力してください",
+  subsidy_purchase_not_found: "対象の経費申請に紐付けはありません。再読み込みしてください",
+};
 export type PurchaseErrorKey = keyof typeof PURCHASE_ERROR_MESSAGES | "invariant" | "unknown";
 export function purchaseErrorKey(error: unknown): PurchaseErrorKey {
   if (!error || typeof error !== "object") return "unknown";

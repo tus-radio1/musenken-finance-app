@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildRoleAccess } from "@/lib/roles/parse";
-import { canDecideLinkedPurchase, canEditLinkedPurchase, canDeleteLinkedPurchase, canLinkExistingPurchase, canLinkOwnExpenseToSubsidy } from "@/lib/roles/permissions";
+import { canDecideLinkedPurchase, canEditLinkedPurchase, canDeleteLinkedPurchase, canLinkExistingPurchase, canLinkOwnExpenseToSubsidy, canUnlinkSubsidyPurchase } from "@/lib/roles/permissions";
 const member = buildRoleAccess([]);
 const accounting = buildRoleAccess([{ name: "会計", type: "accounting", accountingGroupId: null }]);
 const admin = buildRoleAccess([{ name: "Admin", type: "admin", accountingGroupId: null }]);
@@ -68,5 +68,47 @@ describe("canLinkOwnExpenseToSubsidy (issue #215 row action)", () => {
   });
   it("keeps the manager dialog gate unchanged", () => {
     expect(canLinkExistingPurchase(member)).toBe(false);
+  });
+});
+
+describe("canUnlinkSubsidyPurchase (issue #215 B2 row action)", () => {
+  const linked = { created_by: "owner", approval_status: "pending", transaction_kind: "expense", subsidy_link: { role: "purchase", items: [{ id: "i" }] } };
+  it("lets the creator unlink their own pending purchase only", () => {
+    expect(canUnlinkSubsidyPurchase(member, linked, "owner")).toBe(true);
+    expect(canUnlinkSubsidyPurchase(member, linked, "other")).toBe(false);
+    expect(canUnlinkSubsidyPurchase(member, { ...linked, approval_status: "approved" }, "owner")).toBe(false);
+  });
+  it.each([accounting, admin])("lets 会計 / admin unlink a pending or an approved purchase, whoever created it", (access) => {
+    expect(canUnlinkSubsidyPurchase(access, linked, "other")).toBe(true);
+    expect(canUnlinkSubsidyPurchase(access, { ...linked, approval_status: "approved" }, "other")).toBe(true);
+    expect(canUnlinkSubsidyPurchase(access, linked, "owner")).toBe(true);
+  });
+  it("treats a legacy accepted purchase with a recorded approver as confirmed, as the sibling RPCs do", () => {
+    const accepted = { ...linked, approval_status: "accepted", approved_by: "boss", approved_at: "2026-12-01T00:00:00Z" };
+    for (const access of [accounting, admin]) expect(canUnlinkSubsidyPurchase(access, accepted, "other")).toBe(true);
+    expect(canUnlinkSubsidyPurchase(member, accepted, "owner")).toBe(false);
+    for (const access of [accounting, admin]) expect(canUnlinkSubsidyPurchase(access, { ...accepted, approved_by: null }, "other")).toBe(false);
+  });
+  it("hides it from a non-admin for an expense known to be of a past fiscal year", () => {
+    expect(canUnlinkSubsidyPurchase(member, { ...linked, isCurrentFiscalYear: false }, "owner")).toBe(false);
+    expect(canUnlinkSubsidyPurchase(accounting, { ...linked, isCurrentFiscalYear: false }, "other")).toBe(false);
+    expect(canUnlinkSubsidyPurchase(admin, { ...linked, isCurrentFiscalYear: false }, "other")).toBe(true);
+    expect(canUnlinkSubsidyPurchase(member, { ...linked, isCurrentFiscalYear: true }, "owner")).toBe(true);
+    expect(canUnlinkSubsidyPurchase(member, linked, "owner")).toBe(true);
+  });
+  it.each(["refunded", "rejected", "received", "accepted", null])("never offers it for a %s purchase", (status) => {
+    for (const access of [member, accounting, admin]) {
+      expect(canUnlinkSubsidyPurchase(access, { ...linked, approval_status: status }, "owner")).toBe(false);
+    }
+  });
+  it("needs a purchase link with at least one item", () => {
+    for (const subsidy_link of [null, undefined, { role: "grant", items: [{ id: "i" }] }, { role: "purchase", items: [] }]) {
+      expect(canUnlinkSubsidyPurchase(admin, { ...linked, subsidy_link }, "other")).toBe(false);
+    }
+  });
+  it("fails closed for Tier 7, transfers and an unknown actor", () => {
+    expect(canUnlinkSubsidyPurchase(tier7, linked, "other")).toBe(false);
+    expect(canUnlinkSubsidyPurchase(admin, { ...linked, transaction_kind: "transfer" }, "other")).toBe(false);
+    expect(canUnlinkSubsidyPurchase(member, linked, "")).toBe(false);
   });
 });

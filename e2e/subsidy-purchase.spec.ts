@@ -68,6 +68,12 @@ async function approve(transactionId: string, itemId: string): Promise<void> {
   });
   if (error) throw error;
 }
+// subsidy_item_links is readable by API roles only through RLS, so count through a signed-in actor.
+async function purchaseLinkCount(transactionId: string, role: UserRole = "accounting"): Promise<number> {
+  const { data, error } = await (await actor(role)).from("subsidy_item_links").select("id").eq("transaction_id", transactionId);
+  if (error) throw error;
+  return data?.length ?? 0;
+}
 async function editMenu(page: Page, name: string, operation: "編集" | "削除"): Promise<void> {
   await transactionRow(page, name).getByRole("button", { name: "メニューを開く" }).click();
   await page.getByRole("menuitem", { name: operation, exact: true }).click();
@@ -517,6 +523,106 @@ test.describe("subsidy purchase application path", () => {
     expect((await (await actor("accounting")).from("subsidy_item_links").select("id").eq("transaction_id", transactionId)).data).toHaveLength(1);
     await openLedger(page, groups.team.name);
     await expect(transactionRow(page, name)).toContainText("支援金対象外（却下）", { timeout: 20_000 });
+  });
+
+  // --- Issue #215 PR B2: remove every subsidy link ---
+  // Scenarios marked "needs B2 DB" call unlink_subsidy_purchase (migration
+  // 20261217100000); they run in CI after `supabase db reset`. The others only
+  // exercise the row menu and the confirmation dialog.
+
+  test("the unlink confirmation explains the effect and, for an approved purchase, gates on a reason and a confirmation", async ({ browser, page }) => {
+    const name = uniqueDescription("unlink dialog");
+    const { transactionId, itemId } = await createPurchase(name);
+    const context = await browser.newContext({ storageState: authPath("memberA") });
+    const memberPage = await context.newPage();
+    try {
+      await memberPage.goto("/applications");
+      await transactionRow(memberPage, name).getByRole("button", { name: "メニューを開く" }).click();
+      await memberPage.getByRole("menuitem", { name: /支援金の紐付けを外す/ }).click();
+      const dialog = memberPage.getByRole("dialog", { name: "支援金の紐付けをすべて外しますか" });
+      await expect(dialog).toContainText("経費申請は通常の経費（部費で負担）として残ります");
+      await expect(dialog.getByRole("list", { name: "外す紐付け" })).toContainText(name);
+      await expect(dialog.getByLabel("理由")).toHaveCount(0);
+      await expect(dialog.getByRole("button", { name: "紐付けを外す", exact: true })).toBeEnabled();
+      await dialog.getByRole("button", { name: "キャンセル" }).click();
+      await expect(dialog).not.toBeVisible();
+    } finally { await context.close(); }
+    expect((await expectedState(transactionId, itemId)).tx.approval_status).toBe("pending");
+
+    await approve(transactionId, itemId);
+    await openLedger(page, groups.team.name);
+    await transactionRow(page, name).getByRole("button", { name: "メニューを開く" }).click();
+    await page.getByRole("menuitem", { name: /支援金の紐付けを外す/ }).click();
+    const approvedDialog = page.getByRole("dialog", { name: "支援金の紐付けをすべて外しますか" });
+    const submit = approvedDialog.getByRole("button", { name: "紐付けを外す", exact: true });
+    await expect(approvedDialog).toContainText("承認はそのまま保持され");
+    await expect(submit).toBeDisabled();
+    await approvedDialog.getByLabel("理由").fill("申請を取り下げたため");
+    await expect(submit).toBeDisabled();
+    await approvedDialog.getByRole("checkbox", { name: /承認された経費申請から紐付けを外すことを確認しました/ }).check();
+    await expect(submit).toBeEnabled();
+    await approvedDialog.getByRole("button", { name: "キャンセル" }).click();
+    await expect(approvedDialog).not.toBeVisible();
+    expect(await purchaseLinkCount(transactionId)).toBe(1);
+    // A member cannot unlink an approved purchase: no menu at all.
+    const memberContext = await browser.newContext({ storageState: authPath("memberA") });
+    try {
+      const memberPage = await memberContext.newPage();
+      await memberPage.goto("/applications");
+      await expect(transactionRow(memberPage, name).getByRole("button", { name: "メニューを開く" })).toHaveCount(0);
+    } finally { await memberContext.close(); }
+  });
+
+  test("applicant unlinks an own pending 経費申請 and it becomes an ordinary editable expense (needs B2 DB)", async ({ browser }) => {
+    const name = uniqueDescription("unlink own pending");
+    const { transactionId, itemId } = await createPurchase(name);
+    const before = await localAdmin().from("transactions").select("amount, receipt_url, approval_status, financial_account_id").eq("id", transactionId).single();
+    expect(before.error).toBeNull();
+    const context = await browser.newContext({ storageState: authPath("memberA") });
+    const page = await context.newPage();
+    try {
+      await page.goto("/applications");
+      await expect(transactionRow(page, name)).toContainText(`支援金: ${name}`);
+      await transactionRow(page, name).getByRole("button", { name: "メニューを開く" }).click();
+      await page.getByRole("menuitem", { name: /支援金の紐付けを外す/ }).click();
+      const dialog = page.getByRole("dialog", { name: "支援金の紐付けをすべて外しますか" });
+      await dialog.getByRole("button", { name: "紐付けを外す", exact: true }).click();
+      await expect(dialog).not.toBeVisible();
+      await expect(transactionRow(page, name)).not.toContainText(`支援金: ${name}`);
+
+      expect(await purchaseLinkCount(transactionId)).toBe(0);
+      const after = await localAdmin().from("transactions").select("amount, receipt_url, approval_status, financial_account_id").eq("id", transactionId).single();
+      expect(after.data).toEqual(before.data);
+      expect((await localAdmin().from("subsidy_items").select("status").eq("id", itemId).single()).data?.status).toBe("approved");
+      // The unlinked expense offers the ordinary edit and no longer the unlink.
+      await transactionRow(page, name).getByRole("button", { name: "メニューを開く" }).click();
+      await expect(page.getByRole("menuitem", { name: "編集", exact: true })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: /支援金の紐付けを外す/ })).toHaveCount(0);
+    } finally { await context.close(); }
+  });
+
+  test("会計 unlinks an approved 経費申請 with a reason and the approval is kept (needs B2 DB)", async ({ page }) => {
+    const name = uniqueDescription("unlink approved");
+    const { transactionId, itemId } = await createPurchase(name);
+    await approve(transactionId, itemId);
+    const before = await localAdmin().from("transactions").select("amount, approval_status, approved_by, approved_at, financial_account_id").eq("id", transactionId).single();
+    expect(before.data?.approval_status).toBe("approved");
+    await openLedger(page, groups.team.name);
+    await transactionRow(page, name).getByRole("button", { name: "メニューを開く" }).click();
+    await page.getByRole("menuitem", { name: /支援金の紐付けを外す/ }).click();
+    const dialog = page.getByRole("dialog", { name: "支援金の紐付けをすべて外しますか" });
+    await dialog.getByLabel("理由").fill("申請を取り下げたため");
+    await dialog.getByRole("checkbox", { name: /承認された経費申請から紐付けを外すことを確認しました/ }).check();
+    await dialog.getByRole("button", { name: "紐付けを外す", exact: true }).click();
+    await expect(dialog).not.toBeVisible();
+    await expect(transactionRow(page, name)).not.toContainText(`支援金: ${name}`, { timeout: 20_000 });
+
+    expect(await purchaseLinkCount(transactionId)).toBe(0);
+    const after = await localAdmin().from("transactions").select("amount, approval_status, approved_by, approved_at, financial_account_id").eq("id", transactionId).single();
+    expect(after.data).toEqual(before.data);
+    const { data: audit } = await localAdmin().from("audit_logs").select("new_data").eq("record_id", transactionId).eq("source", "db_rpc");
+    const rpc = audit?.map((row) => (row.new_data as { _rpc?: Record<string, unknown> })._rpc).find((entry) => entry?.name === "unlink_subsidy_purchase");
+    expect(rpc).toMatchObject({ approval_preserved: true, actor_scope: "manager", reason: "申請を取り下げたため" });
   });
 
   test("flag-off keeps legacy creation and existing purchase maintenance", async ({ page }) => {
