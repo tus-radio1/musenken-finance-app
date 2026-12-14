@@ -1,18 +1,21 @@
-# Antigravity Delegation Rule
+# Antigravity Delegation Addendum (Cross-Model Second Opinion)
 
-**Antigravity CLI (`agy`, Gemini) is a cross-model second-opinion layer. It is
-not a tier.**
+Fork-local addendum to `.claude/rules/delegation.md` "Antigravity boundaries"
+and `.claude/rules/tiers.md`. Upstream routes Antigravity (`agy`, Gemini)
+through `antigravity-delegate` for exactly three read-only uses (report drafts,
+video reading, Japanese polishing) and states that it does not design software
+or review code. This fork adds **one** more use and nothing else.
 
-Routing between tiers is unchanged (`AGENTS.md`, `.claude/rules/delegation.md`,
-`.claude/rules/tiers.md`): Codex designs, plans, and reviews; Claude subagents
-implement; `fable-advisor` arbitrates rarely. Every one of those is either Claude
-or Codex. Antigravity adds an independent judgment from a **different model
-family** on top of them — it verifies, it does not author, and it examines
-*judgments* (designs, plans, risk assessments), not raw diffs.
+## The Fourth Use: Cross-Model Second Opinion
 
-## When to Use
+**Deliberate exception to upstream's "no design review" line.** Antigravity may
+cross-examine a *judgment* — a high-stakes design, plan, or risk assessment that
+Codex or a Claude agent already produced — because it comes from a different
+model family and has different blind spots. It still never authors the design,
+plans the work, implements, debugs, or reviews raw diffs: those stay with the
+routes in `delegation.md`. It verifies; it does not decide.
 
-Consult Antigravity when **any** of these apply:
+Consult it when **any** of these apply:
 
 - A Codex design or plan is high-stakes (architecture, data model,
   security-sensitive) and should be cross-examined before user approval.
@@ -27,24 +30,23 @@ Consult Antigravity when **any** of these apply:
 - A final gate before shipping a large change, complementing
   `/codex:adversarial-review` with another model family's blind spots.
 
-## When NOT to Use
+Do not use it for routine decisions. **One second opinion per decision** —
+never loop models against each other.
 
-- Planning, design, review, implementation, debugging, research: use the routes
-  in `.claude/rules/delegation.md` (Codex, `general-purpose-sonnet`,
-  `general-purpose-opus`, `codex-debugger`).
-- Read-only consultations that must be confined: the wrapper refuses
-  `--read-only` for Antigravity (headless mode auto-approves every tool call);
-  use Codex with `--sandbox read-only` instead.
-- Routine decisions. **One second opinion per decision** — never loop models
-  against each other.
+## How to Call
 
-## Conflict Resolution
+Always through the shared wrapper, always read-only, with no model pinned (the
+plug-in profile resolves the newest model of its default family on every call;
+`--top` selects the top family only when the user asks for it):
 
-Antigravity's output is one reviewer's opinion. The main agent synthesizes:
-where Codex and Antigravity agree, proceed; where they disagree on a
-high-impact decision that evidence cannot settle, surface both positions to the
-user with a recommendation (or escalate to `fable-advisor`) — never resolve it
-with another model round-trip.
+```bash
+python3 .claude/skills/_shared/cli_consult.py --cli antigravity --read-only \
+  --prompt-file <path> --label second-opinion --caller <your agent name>
+```
+
+`--read-only` runs `agy` in plan mode with session deny rules; a read-only run
+that edits a file is reported as a failure. Prompt templates and result
+handling: `.claude/skills/antigravity-system/references/second-opinion.md`.
 
 ## Prompt Contract (Always Include)
 
@@ -55,16 +57,13 @@ with another model round-trip.
    restate the proposal"
 5. Output format (structured markdown sections)
 
-## How to Consult
+## Conflict Resolution
 
-Always through the shared wrapper with the model pinned:
+Antigravity's output is one reviewer's opinion. The main agent synthesizes:
+where Codex and Antigravity agree, proceed; where they disagree on a
+high-impact decision that evidence cannot settle, surface both positions to the
+user with a recommendation (or escalate to `fable-advisor`) — never resolve it
+with another model round-trip.
 
-```bash
-python3 .claude/skills/_shared/cli_consult.py --cli antigravity \
-  --model "${ANTIGRAVITY_MODEL:-gemini-3.1-pro-high}" \
-  --prompt-file <path> --label second-opinion --caller <your agent name>
-```
-
-Templates and result handling: the `antigravity-system` skill
-(`.claude/skills/antigravity-system/SKILL.md`). Ask Antigravity in English; the
-user-facing report follows `AGENTS.md` `## Language Protocol`.
+Ask Antigravity in English; the user-facing report follows root `AGENTS.md`
+`## Conventions` and `.claude/rules/language.md`.

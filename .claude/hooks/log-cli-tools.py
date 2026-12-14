@@ -2,8 +2,8 @@
 """
 PostToolUse hook: Log cross-CLI subagent calls to a JSONL file.
 
-Wired for both runtimes: Claude Code (`.claude/settings.json`, through the
-post-bash-check.py dispatcher) and a Codex-started session
+Fork: wired for both runtimes -- Claude Code (`.claude/settings.json`, through
+the post-bash-check.py dispatcher) and a Codex-started session
 (`.codex/config.toml` `[[hooks.PostToolUse]]`, which Codex runs only after the
 user trusts it). The two payloads differ only in `tool_response`; see
 `read_tool_response`.
@@ -25,7 +25,7 @@ import json
 import re
 import shlex
 import sys
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 LOG_DIR = Path(__file__).parent.parent / "logs"
@@ -50,7 +50,7 @@ def extract_codex_prompt(command: str) -> str | None:
 
     The prompt is the final positional argument, so the command is tokenized
     and scanned from the end. Matching the first quoted string instead would
-    pick up a flag value such as `--model "gpt-6.1-sol"`.
+    pick up a flag value such as `--model "<model-id>"`.
     """
     if not re.search(r"(^|\s|/)codex\s+exec\b", command):
         return None
@@ -242,7 +242,7 @@ def process_bash(data: dict) -> str | None:
         # verdict; a known non-zero one still overrides it.
         success = bool(result and result.get("ok")) and exit_code in (0, None)
         entry = {
-            "timestamp": datetime.now(UTC).isoformat(),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "tool": cli,
             "via": wrapper_file,
             "model": entry_model,
@@ -265,7 +265,7 @@ def process_bash(data: dict) -> str | None:
         return None
 
     entry = {
-        "timestamp": datetime.now(UTC).isoformat(),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
         "tool": "codex",
         "via": "codex exec (direct; the shared wrapper is the mandated path)",
         "model": extract_model(command),
