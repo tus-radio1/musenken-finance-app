@@ -20,6 +20,17 @@ export const AUDIT_TABLE_LABELS = {
 export const AUDIT_ACTION_LABELS = {
   INSERT: "登録", UPDATE: "更新", DELETE: "削除", SOFT_DELETE: "論理削除",
 } as const;
+/** `new_data.break_glass` value written by private.audit_row_change() (and by legacy app rows). */
+export const AUDIT_BREAK_GLASS_MARKER = "admin_self_row_correction";
+export const AUDIT_FLAG_LABELS = { break_glass: "管理者の自己修正（要確認）" } as const;
+/** Fields shown in the break-glass review summary, in display order. */
+export const AUDIT_APPROVAL_FIELD_LABELS: Record<string, string> = {
+  created_by: "申請者",
+  approval_status: "承認ステータス",
+  approved_by: "承認者",
+  approved_at: "承認日時",
+  rejected_reason: "却下理由",
+};
 
 export function auditActorDisplay(
   actorKind: string,
@@ -40,6 +51,7 @@ export const auditLogParamsSchema = z.object({
   table: optionalParam(z.enum(Object.keys(AUDIT_TABLE_LABELS) as [keyof typeof AUDIT_TABLE_LABELS, ...(keyof typeof AUDIT_TABLE_LABELS)[]])),
   action: optionalParam(z.enum(["INSERT", "UPDATE", "DELETE", "SOFT_DELETE"])),
   actor: optionalParam(z.string().uuid()),
+  flag: optionalParam(z.enum(["break_glass"])),
   from: optionalParam(z.string().date()),
   to: optionalParam(z.string().date()),
 }).refine((value) => !value.from || !value.to || value.from <= value.to, {
@@ -69,6 +81,16 @@ function asRecord(data: Json | undefined): Record<string, Json | undefined> {
   return data && typeof data === "object" && !Array.isArray(data) ? data : {};
 }
 
+/** True when the row carries the admin self-row correction (break-glass) marker. */
+export function isBreakGlassAuditLog(newData: Json): boolean {
+  return asRecord(newData).break_glass === AUDIT_BREAK_GLASS_MARKER;
+}
+
+/** Legacy app rows written before the UPDATE ran: the attempt may have failed. */
+export function isLegacyIntentAuditLog(newData: Json): boolean {
+  return asRecord(newData).phase === "intent";
+}
+
 /** Sort object keys recursively: JSON object key order is not a change. */
 function canonical(value: Json | undefined): string {
   if (value === undefined) return "undefined";
@@ -88,6 +110,13 @@ export function auditChangedFields(oldData: Json, newData: Json): AuditFieldChan
     .filter((key) => key !== "_rpc")
     .filter((key) => canonical(before[key]) !== canonical(after[key]))
     .map((key) => ({ key, before: before[key], after: after[key] }));
+}
+
+/** Changed approval-related fields, in the fixed order of AUDIT_APPROVAL_FIELD_LABELS. */
+export function auditApprovalChanges(oldData: Json, newData: Json): AuditFieldChange[] {
+  const changes = auditChangedFields(oldData, newData);
+  return Object.keys(AUDIT_APPROVAL_FIELD_LABELS).flatMap((key) =>
+    changes.filter((change) => change.key === key));
 }
 
 export function auditValueText(value: Json | undefined): string {

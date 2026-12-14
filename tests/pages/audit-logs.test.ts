@@ -80,6 +80,55 @@ describe("audit logs server page", () => {
     expect(html).toContain("前へ");
     expect(html).toContain("次へ");
   });
+  it("applies the break-glass filter as a JSON equality on new_data", async () => {
+    await render({ actor: ACTOR, flag: "break_glass" });
+    const filters = db.calls.find((call) => call.table === "audit_logs")?.filters ?? [];
+    const actorIndex = filters.findIndex((filter) => filter.args[0] === "changed_by");
+    expect(filters[actorIndex + 1]).toEqual({ method: "eq", args: ["new_data->>break_glass", "admin_self_row_correction"] });
+  });
+  it("does not add the break-glass filter by default", async () => {
+    await render();
+    const filters = db.calls.find((call) => call.table === "audit_logs")?.filters ?? [];
+    expect(filters.some((filter) => filter.args[0] === "new_data->>break_glass")).toBe(false);
+  });
+  it("rejects an unknown flag before querying", async () => {
+    expect(await render({ flag: "x" })).toContain("検索条件が不正です");
+    expect(db.calls).toHaveLength(0);
+  });
+  it("highlights marked rows with a review badge and approval summary", async () => {
+    oldData = { description: "own", approval_status: "pending", approved_by: null, created_by: ACTOR };
+    newData = { description: "own", approval_status: "approved", approved_by: ACTOR, created_by: ACTOR, break_glass: "admin_self_row_correction" };
+
+    const html = await render();
+
+    expect(html).toContain('data-break-glass="true"');
+    expect(html).toContain("要確認：管理者の自己修正");
+    expect(html).toContain("承認ステータス: 受付中 → 承認済");
+    expect(html).toContain("承認者: （なし） → Deleted actor");
+    expect(html).not.toContain("実行前の記録");
+  });
+  it("does not highlight unmarked rows", async () => {
+    const html = await render();
+
+    expect(html).not.toContain("data-break-glass");
+    expect(html).not.toContain("要確認：管理者の自己修正");
+  });
+  it("labels legacy intent rows as 実行前の記録", async () => {
+    oldData = null;
+    newData = { description: "own", break_glass: "admin_self_row_correction", phase: "intent" };
+
+    const html = await render();
+
+    expect(html).toContain("要確認：管理者の自己修正");
+    expect(html).toContain("実行前の記録");
+  });
+  it("renders the 確認対象 filter with the current value selected", async () => {
+    const html = await render({ flag: "break_glass" });
+
+    expect(html).toMatch(/<label[^>]*for="audit-flag"[^>]*>確認対象<\/label>/);
+    expect(html).toContain('<option value="break_glass" selected="">管理者の自己修正（要確認）</option>');
+    expect(await render()).toContain('<option value="break_glass">管理者の自己修正（要確認）</option>');
+  });
   it("keeps the GET form wiring of the actor filter: hidden actor input and the selected label", async () => {
     const all = await render();
     expect(all).toContain('role="combobox"');

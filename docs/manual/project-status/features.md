@@ -68,7 +68,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 予算管理（年度予算・グループ追加・有効/無効・年度データ削除） | `app/(authenticated)/budget/*` | 完了 | 繰入金・収入（carryover）にも対応（`20260426130000_add_carryover_and_income.sql`） |
 | 会計年度の自動切替 | `private.rollover_fiscal_year()` | 完了 | `pg_cron` から SQL を直接実行（`private.run_fiscal_year_rollover()` が内部で呼ぶ）。今日を含む年度がなければ Healthchecks に `/fail` が送られるため、年度を事前作成する |
 | 設定（パスワード変更・テーマ） | `app/(authenticated)/settings/*` | 完了 | |
-| 監査ログ | `lib/audit-log.ts`、`lib/audit-log-display.ts`、`app/(authenticated)/audit-logs/page.tsx` | 完了 | 会計・admin 向け。支援金 RPC 操作は状態遷移・理由・区分を表示し、内部 `_rpc` メタデータを重複した差分項目として表示しない |
+| 監査ログ | DB 行トリガー `private.audit_row_change()`、`lib/audit-log-display.ts`、`app/(authenticated)/audit-logs/page.tsx` | 完了 | 会計・admin 向け。支援金 RPC 操作は状態遷移・理由・区分を表示し、内部 `_rpc` メタデータを重複した差分項目として表示しない。管理者が自分の取引の承認内容を変えた履歴（`break_glass` マーカー、#72）は「確認対象」で絞り込め、強調表示される |
 | 旧 admin 画面 | `app/(authenticated)/admin/users/page.tsx`、`admin/actions.ts`、`admin/create-user.ts` | 廃止 | ページは `notFound()`。`setGlobalAdmin` などの Server Action は `lib/validations.ts` 以外から参照されておらず、デッドコード |
 | Tier 7（仮部員・OB/OG）のアクセス制限 | `lib/roles/permissions.ts`、`supabase/migrations/20261204180000_enforce_read_visibility.sql` | 完了 | `仮部員`・`OB`・`OG`・`OB・OG` は他ロールより優先。共有台帳・部員情報・他人の申請は閲覧不可。自分の既存申請と領収書は閲覧のみで、新規申請や編集は不可。詳細は[閲覧方針](../security/visibility-policy.md) |
 

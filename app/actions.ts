@@ -17,7 +17,8 @@ import { grantErrorMessage } from "@/lib/subsidy-grant";
  *   pending → approved | rejected   (updateTransactionStatus — 管理者・会計)
  *   管理者・会計は updateTransaction で承認ステータスを直接変更できる。
  *   Accounting cannot edit its own or past-year transactions. An admin's self-row approval
- *   correction is recorded by the database row trigger in the mutation transaction.
+ *   correction is recorded by the database row trigger in the mutation transaction and flagged
+ *   `break_glass` for review on /audit-logs (#72).
  *   Transfers are created, edited and deleted as a pair by the transfer RPCs
  *   (ledger/actions.ts); individual legs cannot be changed here or in the database.
  */
