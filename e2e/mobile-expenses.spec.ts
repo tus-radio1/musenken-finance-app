@@ -1,5 +1,5 @@
 import path from "node:path";
-import { test, expect, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "./test";
 import { authPath, groups, localAdmin, setupMetadata, uniqueDescription } from "./support";
 
 // Issue #74: expense submission with a receipt at phone width. playwright.config.ts

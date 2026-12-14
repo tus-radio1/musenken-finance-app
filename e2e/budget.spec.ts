@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./test";
 import { formatCurrency } from "../lib/format";
 import { authPath, localAdmin, setupMetadata, uniqueDescription } from "./support";
 

@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from "node:crypto";
-import { test, expect, type Browser, type BrowserContext } from "@playwright/test";
+import { test, expect, type Browser, type BrowserContext } from "./test";
 import { authPath, localAdmin, uniqueDescription } from "./support";
 
 // Issue #74: 会計 adds a member from /members/manage. This is the only check of

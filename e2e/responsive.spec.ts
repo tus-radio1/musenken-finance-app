@@ -6,7 +6,7 @@
 // Possible follow-up: pixel-diff baselines with `toHaveScreenshot`. They are
 // intentionally not used here because OS-level font rendering differs between
 // developer machines and CI runners, which makes baselines flaky.
-import { test, expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { test, expect, type Locator, type Page, type TestInfo } from "./test";
 import { authPath, groups, openLedger, seedExpense, type UserRole, uniqueDescription } from "./support";
 
 // Tailwind `md`: at or above this width the sidebar is shown, below it the
