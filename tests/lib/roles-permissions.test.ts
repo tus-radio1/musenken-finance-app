@@ -155,6 +155,7 @@ describe("canViewGroup / canFileTransactionInGroup", () => {
       expect(permissions.canSoftDeleteSubsidyItems(result)).toBe(false);
       expect(permissions.canManageMembers(result)).toBe(false);
       expect(permissions.canViewAuditLogs(result)).toBe(false);
+      expect(permissions.canManageCashCounts(result)).toBe(false);
       expect(permissions.canCreateClubTransaction(result)).toBe(false);
       expect(permissions.canManageFinancialAccounts(result)).toBe(false);
       expect(canSelectTransactionWallet(result)).toBe(false);
@@ -356,6 +357,7 @@ describe("delegable roles (S1) add no capability", () => {
       permissions.canDeleteTransaction(a, pendingOf(OTHER_ID), ACTOR_ID),
       permissions.canViewBudgetPage(a),
       permissions.canViewAuditLogs(a),
+      permissions.canManageCashCounts(a),
       permissions.canEditBudget(a, { isCurrent: true }),
       permissions.canCreateFiscalYear(a),
       permissions.canManageGroups(a),
@@ -455,6 +457,13 @@ describe("audit log and transfer permissions", () => {
   ] as const)("gates audit viewing and transfers for $name", (r, expected) => {
     expect(permissions.canViewAuditLogs(access(r))).toBe(expected);
     expect(permissions.canCreateClubTransaction(access(r))).toBe(expected);
+  });
+
+  it.each([
+    [ROLES.admin, true], [ROLES.accounting, true], [ROLES.chair, false],
+    [ROLES.viceChair, false], [ROLES.leaderG1, false], [ROLES.memberG1, false],
+  ] as const)("gates cash-box counts to admin and 会計 for $name", (r, expected) => {
+    expect(permissions.canManageCashCounts(access(r))).toBe(expected);
   });
 
   describe("getTransferRowPermissions (Issue #71)", () => {

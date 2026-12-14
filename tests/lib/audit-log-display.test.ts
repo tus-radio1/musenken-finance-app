@@ -4,8 +4,27 @@ import {
   auditPageHref, auditRecordSummary, auditValueText, formatAuditTimestamp,
   isBreakGlassAuditLog, isLegacyIntentAuditLog,
 } from "@/lib/audit-log-display";
+import { formatCurrency } from "@/lib/format";
 
 const actor = "11111111-1111-4111-8111-111111111111";
+
+describe("cash count audit rows", () => {
+  it("labels the table and accepts it as a filter", () => {
+    expect(AUDIT_TABLE_LABELS.cash_counts).toBe("金庫の枚数");
+    expect(auditLogParamsSchema.parse({ table: "cash_counts" })).toEqual({ page: 1, table: "cash_counts" });
+  });
+  it("summarises a row by its count date and JPY total, ignoring foreign currency", () => {
+    const row = {
+      counted_on: "2026-12-14", yen_10000: 2, yen_1000: 3, yen_5: 4,
+      foreign_items: [{ currency: "USD", denomination: 100, quantity: 9 }],
+    };
+    expect(auditRecordSummary("cash_counts", null, row, "id-1")).toBe(`2026-12-14 / 日本円 ${formatCurrency(23_020)}`);
+  });
+  it("summarises a deleted row from its old data", () => {
+    expect(auditRecordSummary("cash_counts", { counted_on: "2026-12-01", yen_500: 1 }, null, "id-1"))
+      .toBe(`2026-12-01 / 日本円 ${formatCurrency(500)}`);
+  });
+});
 
 describe("audit search params", () => {
   it("defaults to the first page and accepts blank filter controls", () => {
