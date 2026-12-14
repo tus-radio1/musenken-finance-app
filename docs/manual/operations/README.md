@@ -14,11 +14,12 @@
 | 仕組み | 状況 |
 | --- | --- |
 | バックアップ用のスクリプトと CI の確認 | 導入済み（`scripts/backup/`。CI の `db` ジョブで、秘密情報なしで毎回確認する） |
-| 週次のバックアップ用ワークフロー | 導入済みだが、`main` へのリリースと最初の手動実行で動作を確認するまでは、本番のバックアップは取られていない（`.github/workflows/backup.yml`。確認後は、毎週月曜 03:17（JST）に `main` で動く。`workflow_dispatch` で手動実行もできる） |
-| 年度切替の死活通知（マイグレーション） | 導入済み（`supabase/migrations/20261213100000_fiscal_year_rollover_heartbeat.sql`。本番の Vault に URL を登録するまでは、通知は送られない） |
-| Sentry によるエラー監視 | 導入済みだが、DSN（`NEXT_PUBLIC_SENTRY_DSN`）を設定して再デプロイするまでは何も送らない（monitoring.md の設定 S8）。確認用の画面は `/admin/monitoring` |
+| 週次のバックアップ用ワークフロー | 稼働中（`.github/workflows/backup.yml`。毎週月曜 03:17（JST）に `main` で動く。`workflow_dispatch` で手動実行もできる）。2026-12-13 の手動実行と 2026-12-14 の定期実行が成功した |
+| 年度切替の死活通知（マイグレーション） | 稼働中（`supabase/migrations/20261213100000_fiscal_year_rollover_heartbeat.sql`）。本番の Vault に URL を登録済みで、2026-12-14 00:00（JST）の ping が届いた |
+| Sentry によるエラー監視 | 稼働中（本番の DSN を設定済み。ソースマップも Sentry にアップロードする）。確認用の画面は `/admin/monitoring` |
+| 復元テスト | 2026-12-14 に 1 回目を行い、DB と領収書を復元できた（結果は backup-restore.md の「四半期の復元テスト」の表） |
 
-外部サービスの準備（backup-restore.md の準備手順）が済んでいないと、週次のバックアップは事前確認で失敗する。DSN を設定するまでは、Sentry からアプリのエラーの通知は来ない。外部サービスの準備は、仕組みの PR の公開前に済ませておく。
+外部サービスの準備（backup-restore.md の準備手順 S1〜S9）は 2026-12-13 に済んでいる。
 
 ## 守ること
 
