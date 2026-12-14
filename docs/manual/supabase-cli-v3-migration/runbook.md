@@ -52,13 +52,15 @@ git push
 
 v3 は `.env.local` などの環境ファイルの `SUPABASE_*` を、`config.toml` の設定の上書きとして読みます。アプリ用の変数以外があると、ローカルの CLI が失敗したり設定が変わったりします。この確認は、`.env.local` を読めないエージェントの代わりに、あなたが行います。
 
-- [ ] リポジトリのルートで実行する
+- [x] リポジトリのルートで実行する（2026-12-14 確認済み）
 
 ```bash
 grep -o '^SUPABASE_[A-Z_]*' .env.local
 ```
 
-期待する結果: `SUPABASE_URL` と `SUPABASE_SERVICE_ROLE_KEY` だけが出る（または何も出ない）。`SUPABASE_AUTH_...` のような `SUPABASE_<セクション>_<キー>` の形が出たら、その行を削除するか名前を変えます。
+期待する結果: アプリ用の変数だけが出る（または何も出ない）。`SUPABASE_AUTH_...` のような `SUPABASE_<セクション>_<キー>` の形が出たら、その行を削除するか名前を変えます。
+
+2026-12-14 の結果: `SUPABASE_SERVICE_KEY` と `SUPABASE_SERVICE_ROLE_KEY` の 2 つだけでした。`config.toml` に `service` というセクションは無いので、上書きには使われません。ローカルの検証（3.6.0）も、この `.env.local` がある状態で成功しています。
 
 ### 2.3 PR の CI がすべて成功していること
 
@@ -163,7 +165,7 @@ git revert -m 1 <マージコミットの SHA>
 git checkout origin/develop -- supabase/migrations/20261219100000_issue111_cli_v3_deploy_probe.sql
 ```
 
-- [ ] `lib/database.types.ts` が v2 の出力に戻っていることを確認する（revert で戻る）。この PR のあとで型を再生成する PR が入っていた場合は、v2 のピン（`2.122.1`）で再生成する
+- [ ] `lib/database.types.ts` が v2 の出力に戻っていることを確認する（revert で戻る）。この PR のあとで型を再生成する PR が入っていた場合は、CI の `setup-cli` と同じ v2（`2.120.0`）で再生成する: `npx -y supabase@2.120.0 gen types typescript --local > lib/database.types.ts`
 
 期待する結果: PR の CI が緑になる。失敗した `db push` はマイグレーションごとに取り消されるので、原因を直した後に `deploy-db` ジョブを再実行すれば再試行できます。
 
@@ -179,7 +181,7 @@ git checkout origin/develop -- supabase/migrations/20261219100000_issue111_cli_v
 | B3. `db push` が「local stack」を対象にしたというログ | `--remote` が付いていない | `ci.yml` の該当行を直す。本番の `deploy-db` に進む前に必ず直す（staging で気づける） |
 | B4. `db push` がプローブ以外のマイグレーションを適用しようとする | 環境の履歴とファイルが食い違っている | 適用する前に止める。`list_migrations` で環境の履歴と、`supabase/migrations/` の一覧を比べる |
 | B5. `deploy-db` が `deploy-tip-check` で失敗 | 承認を待つ間にブランチが進んだ | `ci.yml` の説明のとおり、先頭の実行の `deploy-db` を再実行する |
-| C1. 手動の `backup.yml` が `supabase db dump` で失敗（接続・証明書） | v3 の CA 固定とセッションプーラーの組み合わせ | ログの `Target:` の行（ホストとポートだけが出て、パスワードは出ない）を確認する。直らなければ、バックアップ側だけ `version: 2.120.0` と `--db-url` に戻す PR を急いで出す（v2 の `db dump` は `--db-url` のまま動く） |
+| C1. 手動の `backup.yml` が `supabase db dump` で失敗（接続・証明書） | v3 の CA 固定とセッションプーラーの組み合わせ | ログの `Target:` の行（ホストとポートだけが出て、パスワードは出ない）を確認する。直らなければ、`backup.yml` の `version` だけを `2.120.0` に戻す PR を急いで出す（`dump-db.sh` は `--db-url` のままなので、v2 でもそのまま動く） |
 | C2. 手動の `backup.yml` が `check-dump.sh` で失敗 | v3 のダンプの形が変わった | `scripts/backup/check-dump.sh` の期待値を、v3 の出力に合わせて見直す。ロールのダンプで `GRANT SET ON PARAMETER "log_min_messages" ...` が無くなるのは想定内（復元には影響しない） |
 | D1. ローカルで `supabase db push` がローカルに適用された | v3 では `--remote` が無いとローカルが対象 | 想定どおりの動き。ホスト側に適用したいときだけ `--remote` を付ける |
 
