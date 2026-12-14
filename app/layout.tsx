@@ -4,7 +4,9 @@ import { headers } from "next/headers";
 import "./globals.css";
 import { Toaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "@/components/theme-provider";
+import { AppSpeedInsights } from "@/components/speed-insights";
 import { NONCE_HEADER } from "@/lib/csp";
+import { isSpeedInsightsEnabled } from "@/lib/speed-insights";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -45,6 +47,7 @@ export default async function RootLayout({
           {children}
           <Toaster />
         </ThemeProvider>
+        {isSpeedInsightsEnabled() ? <AppSpeedInsights /> : null}
       </body>
     </html>
   );

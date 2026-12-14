@@ -208,3 +208,36 @@ Vercel の `NEXT_PUBLIC_SENTRY_DSN` を削除し、再デプロイする。再�
 2. 部員が影響を受けているかを、画面で再現して確認する。
 3. 個人情報（メールアドレス、学籍番号）が Sentry に載っていた場合は、システム担当に伝える。伏せ字の処理を直す。issue の削除も検討する。
 4. 修正は通常の PR で行う。直ったら、Sentry の issue を解決済みにする。
+
+## 5. Vercel Speed Insights
+
+本番の表示速度（Web Vitals: TTFB、FCP、LCP、INP、CLS）を、実際に使っている部員のブラウザで計測する。遅い画面を、推測ではなく計測値で見つけるために使う（Issue #79）。通知は送らない。
+
+### 送るもの・送らないもの
+
+- 送る: Web Vitals の値、URL のパス、ルート名（例: `/ledger`）、端末の種類などの Vercel が集める情報。
+- 送らない: クエリ文字列と `#` 以降。一覧の絞り込み条件（部員名の検索語など）が入るため、送る前に取り除く（`lib/speed-insights.ts` の `dropQueryAndHash`）。Cookie やユーザー情報も送らない。
+- 送信先は同じオリジン（`/_vercel/speed-insights/…`）なので、CSP の変更は要らない。
+
+### 有効にする範囲
+
+- Vercel の **Production だけ**で計測する（`VERCEL_ENV` が `production` のときだけ、`app/layout.tsx` が計測用のコンポーネントを描画する）。Preview・ローカル・CI・E2E では何も読み込まない。
+- コードが入っていても、Vercel の画面で有効にするまでは計測されない（スクリプトが返らない）。
+
+### 枠
+
+プランごとに、計測できるデータ点の数と保持期間に上限がある。有効にするときに、Vercel の画面で上限と料金を確認し、ここに書き足す（要確認）。
+
+### 設定
+
+1. Vercel のプロジェクトを開き、Speed Insights のタブで「Enable」を押す。
+2. 次の本番デプロイのあと、本番の画面を開き、ブラウザの開発者ツールの Network で `/_vercel/speed-insights/script.js` が 200 で返ることを確認する。
+3. 数時間から数日たつと、Speed Insights のタブに値が出る。
+
+### 計測値の記録
+
+`/` と `/ledger` の p50・p95 を、[performance.md](../project-status/performance.md) に記録する。値はデータ点が十分に集まってから読む（少ないと p95 がぶれる）。
+
+### 止めるとき
+
+Vercel の Speed Insights のタブで無効にする。コードはそのままでよい（スクリプトが返らなくなるだけで、画面の動きは変わらない）。
