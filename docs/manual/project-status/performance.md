@@ -30,6 +30,8 @@ SSR はローカルスタックで全ルートを変更前後に計測し、hydr
 
 proxy の `getUser()` は維持しました。`package.json` は supabase-js `^2.86.0`、lockfile の実バージョンは `2.98.0` で `getClaims()` を利用できますが、対称署名鍵では Auth への通信が残ります。本番の署名鍵方式が未確認で、ユーザー削除・無効化時を含む既存の認証確認とリダイレクトを維持するため、今回は切り替えていません。[Supabase の仕様](https://supabase.com/docs/reference/javascript/auth-getclaims) を参照してください。
 
+RLS ポリシーの評価は、マイグレーション `20261222100000_issue79_rls_initplan.sql` で整理しました。Supabase の Performance Advisor が `auth_rls_initplan` として指摘していた 6 ポリシー（`auth.uid()` を直接呼んでいたもの）に加えて、行に依存しないヘルパー（`is_admin()`、`is_accounting_or_admin()`、`is_active_member()`、`has_role('会計')`）の直接呼び出しを持つポリシー（合計 56 件）を `(select …)` で包み、1 回のクエリにつき 1 回だけ評価されるようにしています。`ALTER POLICY` で式だけを差し替えているため、ポリシー名・対象コマンド・ロール・PERMISSIVE / RESTRICTIVE は変わらず、権限の判定結果も変わりません。`is_club_group(accounting_group_id)` のように行ごとに結果が変わる呼び出しは対象外です。回帰防止として `supabase/tests/database/rls_initplan.test.sql` が、未ラップの呼び出しが `public` と `storage` のポリシーに残っていないことを検査します。改善の実測値は別の PR で記録します。
+
 次は Vercel Speed Insights 等で `/ledger` と `/` の TTFB・LCP・INP（特に p50/p95、cold/warm 別）を確認し、プリフェッチと Server Action の通信も分けて計測します。以下の2026-10-22の監査内容は、P2対応前の記録として残しています。
 
 ## 構成の概要
