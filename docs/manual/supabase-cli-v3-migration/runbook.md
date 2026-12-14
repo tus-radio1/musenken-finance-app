@@ -14,7 +14,7 @@ PR で変わるもの:
 - `supabase/config.toml`: `[inbucket]` を `[local_smtp]` に変更（v3 は `[inbucket]` を受け付けません。v2.108.0 以降は `[local_smtp]` を読めます）。
 - `.github/workflows/ci.yml` の `deploy-db`: `db push --dry-run --remote` と `db push --yes --remote` に変更。v3 の `db push` は `--remote` を付けないとローカルのスタックを対象にします。`deploy-db` にはローカルのスタックが無いので、付け忘れると失敗します（黙って別の場所に適用されることはありません）。
 - `lib/database.types.ts`: 3.6.0 で再生成。差分は `v_ledger_transactions` ビューの 1 行（11 列が non-null になる）だけです。
-- `supabase/migrations/20261219100000_issue111_cli_v3_deploy_probe.sql`: 中身が `SELECT 1;` だけの何もしないマイグレーション（以下「プローブ」）。
+- `supabase/migrations/20261221100000_issue111_cli_v3_deploy_probe.sql`: 中身が `SELECT 1;` だけの何もしないマイグレーション（以下「プローブ」）。
 - 手順を書いたドキュメント（`staging-setup.md`、`ci-cd.md`、`testing-ci.md`、`backup-restore.md`）。
 
 プローブを入れる理由: `deploy-db` はマイグレーションが変わったときしか動きません。マイグレーションの無い PR だけでは、v3 の `db push --remote` が staging でも本番でも実行されず、次に本物のマイグレーションが来た時に初めて試されることになります。プローブがあれば、staging（`develop` へのマージ）と本番（`main` へのリリース）の両方で、CI と同じ経路を確かめられます。
@@ -34,13 +34,13 @@ git fetch origin
 git ls-tree --name-only origin/develop supabase/migrations/ | tail -3
 ```
 
-期待する結果: 一覧の最後が、この PR のプローブ `20261219100000_issue111_cli_v3_deploy_probe.sql` より小さい版である（作成時点の最新は `20261218100000`）。
+期待する結果: 一覧の最後が、この PR のプローブ `20261221100000_issue111_cli_v3_deploy_probe.sql` より小さい版である（作成時点の最新は `20261220100000`）。
 
 - [ ] 他の PR が先にマージされ、プローブより大きい版が `develop` に入っていたら、プローブをリネームする
 
 ```bash
 git switch chore/issue-111-supabase-cli-v3
-git mv supabase/migrations/20261219100000_issue111_cli_v3_deploy_probe.sql \
+git mv supabase/migrations/20261221100000_issue111_cli_v3_deploy_probe.sql \
        supabase/migrations/<最新より大きい版>_issue111_cli_v3_deploy_probe.sql
 git commit -m "プローブ用マイグレーションの版を繰り上げる（#111）"
 git push
@@ -82,12 +82,12 @@ grep -o '^SUPABASE_[A-Z_]*' .env.local
 |----------|--------------|
 | `Set up job` / `supabase/setup-cli@v3` | `3.6.0` がインストールされる |
 | `supabase link --project-ref ...` | 成功する（終了コード 0） |
-| `supabase db push --dry-run --remote` | `Target:` の行がホスト側を指す（プロジェクト ref はマスクされて `***` と表示される）。適用予定の一覧は `20261219100000_issue111_cli_v3_deploy_probe.sql` だけ（リネームした場合はその名前） |
+| `supabase db push --dry-run --remote` | `Target:` の行がホスト側を指す（プロジェクト ref はマスクされて `***` と表示される）。適用予定の一覧は `20261221100000_issue111_cli_v3_deploy_probe.sql` だけ（リネームした場合はその名前） |
 | `supabase db push --yes --remote` | `Applying migration ..._issue111_cli_v3_deploy_probe.sql...` の後に成功で終わる |
 
 - [ ] Supabase MCP の `list_migrations` で staging（ref: `gygyuqivcvwgvyuekqvy`）を読み取り、確認する（読み取りだけで、書き込みはしません）
 
-期待する結果: 一覧の最後が `20261219100000`（`issue111_cli_v3_deploy_probe`）で、その前の最新が `20261218100000` のまま。
+期待する結果: 一覧の最後が `20261221100000`（`issue111_cli_v3_deploy_probe`）で、その前の最新が `20261220100000`（#267 の `issue267_cash_counts`）のまま。
 
 ## 4. 本番（`main` へのリリース）
 
@@ -106,7 +106,7 @@ grep -o '^SUPABASE_[A-Z_]*' .env.local
 
 - [ ] Supabase MCP の `list_migrations` で本番（ref: `csphhemmhzayyhlasirc`）を読み取り、確認する
 
-期待する結果: 一覧の最後が `20261219100000`（`issue111_cli_v3_deploy_probe`）。
+期待する結果: 一覧の最後が `20261221100000`（`issue111_cli_v3_deploy_probe`）。
 
 ## 5. 事後
 
@@ -162,7 +162,7 @@ git revert -m 1 <マージコミットの SHA>
 - [ ] プローブのマイグレーションが、いずれかの環境に適用済みなら、revert の結果からそのファイルを残す（revert で消すと、マイグレーション履歴とファイルが食い違い、`db push` と `check-migrations.sh` が失敗する）
 
 ```bash
-git checkout origin/develop -- supabase/migrations/20261219100000_issue111_cli_v3_deploy_probe.sql
+git checkout origin/develop -- supabase/migrations/20261221100000_issue111_cli_v3_deploy_probe.sql
 ```
 
 - [ ] `lib/database.types.ts` が v2 の出力に戻っていることを確認する（revert で戻る）。この PR のあとで型を再生成する PR が入っていた場合は、CI の `setup-cli` と同じ v2（`2.120.0`）で再生成する: `npx -y supabase@2.120.0 gen types typescript --local > lib/database.types.ts`
