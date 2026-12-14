@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  AUDIT_TABLE_LABELS, auditActorDisplay, auditChangedFields, auditDateBounds, auditLogParamsSchema,
+  AUDIT_TABLE_LABELS, auditActorDisplay, auditApprovalChanges, auditChangedFields, auditDateBounds, auditLogParamsSchema,
   auditPageHref, auditRecordSummary, auditValueText, formatAuditTimestamp,
+  isBreakGlassAuditLog, isLegacyIntentAuditLog,
 } from "@/lib/audit-log-display";
 
 const actor = "11111111-1111-4111-8111-111111111111";
@@ -28,6 +29,18 @@ describe("audit search params", () => {
     const params = auditLogParamsSchema.parse({ page: "2", table: "transactions", action: "INSERT", actor, from: "2026-10-25", to: "2026-10-25" });
     const url = new URL(auditPageHref(params, 3), "http://localhost");
     expect(Object.fromEntries(url.searchParams)).toEqual({ ...params, page: "3" });
+  });
+  it("accepts flag=break_glass and treats an empty flag as unset", () => {
+    expect(auditLogParamsSchema.parse({ flag: "break_glass" })).toEqual({ page: 1, flag: "break_glass" });
+    expect(auditLogParamsSchema.parse({ flag: "" })).toEqual({ page: 1 });
+  });
+  it("rejects an unknown flag value", () => {
+    expect(auditLogParamsSchema.safeParse({ flag: "x" }).success).toBe(false);
+  });
+  it("keeps the flag filter when paging", () => {
+    const params = auditLogParamsSchema.parse({ flag: "break_glass" });
+    const url = new URL(auditPageHref(params, 2), "http://localhost");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ flag: "break_glass", page: "2" });
   });
   it("includes the entire end date in JST", () => {
     expect(auditDateBounds({ from: "2026-10-25", to: "2026-10-25" })).toEqual({ from: "2026-10-24T15:00:00.000Z", until: "2026-10-25T15:00:00.000Z" });
@@ -121,5 +134,29 @@ describe("audit summaries", () => {
   });
   it("formats a UTC timestamp in JST across the date boundary", () => {
     expect(formatAuditTimestamp("2026-10-24T15:00:00Z")).toBe("2026/10/25 00:00:00");
+  });
+});
+
+describe("break-glass review helpers", () => {
+  it("isBreakGlassAuditLog returns true only for the admin_self_row_correction marker", () => {
+    expect(isBreakGlassAuditLog({ break_glass: "admin_self_row_correction" })).toBe(true);
+    expect(isBreakGlassAuditLog({ break_glass: "other" })).toBe(false);
+    expect(isBreakGlassAuditLog({ description: "x" })).toBe(false);
+    expect(isBreakGlassAuditLog(null)).toBe(false);
+    expect(isBreakGlassAuditLog(["admin_self_row_correction"])).toBe(false);
+  });
+  it("isLegacyIntentAuditLog detects phase intent", () => {
+    expect(isLegacyIntentAuditLog({ phase: "intent" })).toBe(true);
+    expect(isLegacyIntentAuditLog({ phase: "result" })).toBe(false);
+    expect(isLegacyIntentAuditLog(null)).toBe(false);
+  });
+  it("auditApprovalChanges returns only changed approval fields in fixed order", () => {
+    const before = { approved_by: null, rejected_reason: null, description: "a", approval_status: "pending", created_by: "u1", approved_at: null };
+    const after = { approved_by: "u2", rejected_reason: null, description: "b", approval_status: "approved", created_by: "u2", approved_at: "2026-12-14T00:00:00Z" };
+    expect(auditApprovalChanges(before, after).map((change) => change.key)).toEqual([
+      "created_by", "approval_status", "approved_by", "approved_at",
+    ]);
+    expect(auditApprovalChanges({ description: "a" }, { description: "b" })).toEqual([]);
+    expect(auditApprovalChanges(null, null)).toEqual([]);
   });
 });
