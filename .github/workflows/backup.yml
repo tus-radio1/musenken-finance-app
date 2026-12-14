@@ -109,7 +109,7 @@ jobs:
 
       - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
         with:
-          version: 2.120.0
+          version: 3.6.0
 
       - name: Install tools (age, rclone)
         run: scripts/backup/install-tools.sh

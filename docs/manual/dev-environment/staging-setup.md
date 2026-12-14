@@ -14,9 +14,11 @@
 ```bash
 npx supabase link --project-ref gygyuqivcvwgvyuekqvy      # staging
 cat supabase/.temp/project-ref                             # gygyuqivcvwgvyuekqvy であることを必ず確認
-npx supabase db push --include-seed
+npx supabase db push --include-seed --remote
 npx supabase link --project-ref csphhemmhzayyhlasirc      # production の link に戻す
 ```
+
+CLI v3 では `--remote` を付けないとローカルのスタックに適用されます。確認プロンプトの既定は No なので、適用するときは `y` を入力します。
 
 **production（`csphhemmhzayyhlasirc`）に link した状態では絶対に実行しません。** seed は冪等なので、staging で再実行しても重複は作られません。
 
