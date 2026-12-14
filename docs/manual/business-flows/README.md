@@ -35,7 +35,7 @@
 | 役職（このドキュメントでの呼び名） | 判定方法 | 定義場所 | 主な権限 |
 | --- | --- | --- | --- |
 | 管理者（Admin） | `roles.type = 'admin'`（名前は問わない。seed では `Local Admin`） | `lib/roles/constants.ts:2`、`lib/roles/parse.ts:53`、DB 関数 `is_admin()`、`supabase/seed.sql:25-31` | すべての操作。過年度データの編集、自分の取引の承認ステータス修正（監査ログ必須の非常用手段）、パスワードリセット、保護された役職の付け替えは管理者だけ |
-| 会計 | `roles.name = '会計'`（`type` は `accounting`） | `lib/roles/constants.ts:12`、`lib/roles/parse.ts:54-56`、DB 関数 `has_role('会計')`、`supabase/migrations/20261023110000_set_accounting_role_type.sql`、`supabase/seed.sql:33-39` | 経費の承認・却下、取引の編集・削除、部全体会計の記帳と資金移動、支援金管理、予算管理（現年度）、部員管理（一部）、変更履歴の閲覧 |
+| 会計 | `roles.name = '会計'`（`type` は `accounting`） | `lib/roles/constants.ts:12`、`lib/roles/parse.ts:54-56`、DB 関数 `has_role('会計')`、`supabase/migrations/20261023110000_set_accounting_role_type.sql`、`supabase/seed.sql:33-39` | 経費の承認・却下、取引の編集・削除、部全体会計の記帳と資金移動、支援金管理、予算管理（現年度）、部員管理（一部）、変更履歴の閲覧、金庫の枚数の記録 |
 | 部長・副部長 | `roles.name = '部長'` / `'副部長'` | `lib/roles/constants.ts:13-14`、`lib/roles/permissions.ts:47-56`、DB 関数 `can_view_club_ledger()`（`supabase/migrations/20261022150000_club_ledger_readonly_for_bucho.sql`） | 全グループと部全体会計の出納帳を閲覧（部全体会計は閲覧のみ）、全グループへの経費申請、部員管理（一部） |
 | グループ所属ロール（班長など） | `roles.accounting_group_id` が設定された役職（`type` は `leader` や `general`） | `lib/roles/permissions.ts:58-63`（`hasRoleInGroup`）、DB 関数 `can_file_into_group()`（`supabase/migrations/20261024100000_guard_transaction_approval_and_filing.sql:11-29`） | 所属グループの出納帳の閲覧と、そのグループへの経費申請。`type = 'leader'` であっても承認・予算編集・他人の取引の編集はできない（決定事項 D1・D4・D6） |
 | 仮部員 | `roles.name = '仮部員'` | `lib/roles/constants.ts:15`。部員追加時に自動付与（`app/(authenticated)/members/manage/actions.ts:180-196`） | 権限の判定には使われない（ロールなしと同じ扱い） |
@@ -65,6 +65,7 @@
 | 支援金管理 | `/subsidies/manage` | 操作 | 一部（※5） | 不可 | 不可 | 不可 |
 | 部員管理 | `/members/manage` | 操作 | 一部（※6） | 一部（※6） | 不可 | 不可 |
 | 変更履歴 | `/audit-logs` | 閲覧 | 閲覧 | 不可 | 不可 | 不可 |
+| 金庫の枚数 | `/cash-box` | 操作 | 操作 | 不可 | 不可 | 不可 |
 | 設定 | `/settings` | 操作 | 操作 | 操作 | 操作 | 操作 |
 | 旧ユーザー管理 | `/admin/users` | 不可（404） | 不可（404） | 不可（404） | 不可（404） | 不可（404） |
 

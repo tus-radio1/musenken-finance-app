@@ -232,6 +232,11 @@ export function canViewAuditLogs(access: RoleAccessContext): boolean {
   return isAdminOrAccounting(access);
 }
 
+/** 金庫の枚数（cash_counts）の閲覧・登録・編集・削除。DB の is_accounting_or_admin() と揃える。 */
+export function canManageCashCounts(access: RoleAccessContext): boolean {
+  return isAdminOrAccounting(access);
+}
+
 /** 予算管理ページを開けるか。 */
 export function canViewBudgetPage(access: RoleAccessContext): boolean {
   return isAdminOrAccounting(access);
