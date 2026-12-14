@@ -50,7 +50,7 @@ Supabase の本番プロジェクトの DB と領収書（Storage の `receipts`
 
 | 項目 | 内容 |
 | --- | --- |
-| 頻度 | 毎週月曜 03:17（JST）。GitHub Actions の cron `17 18 * * 0`（UTC）。手動実行もできる |
+| 頻度 | 毎週月曜 03:17（JST）。GitHub Actions の cron `17 18 * * 0`（UTC）。手動実行もできる。GitHub の定期実行は遅れることがある（2026-12-14 の初回は 03:17 の予定が 16:59 に始まった）。Healthchecks.io の猶予は 1 日なので、それより遅れると down の通知が来る |
 | DB の保持 | 見える世代で 12 週分（約 84 日）。B2 の lifecycle の設定で、アップロードから 84 日で非表示にし、さらに 30 日後に削除する。日数で数えるため、実行が飛んだり手動で増えたりすると、ちょうど 12 世代にはならない |
 | 領収書の保持 | 無期限。追加のみで、削除は反映しない |
 | 保存先 | Backblaze B2 の private バケット 1 つ |
@@ -123,7 +123,7 @@ Supabase の本番プロジェクトの DB と領収書（Storage の `receipts`
 5. CI 用のキーを B2 CLI で作る。権限は `listBuckets,listFiles,writeFiles` だけにする。`deleteFiles`・`readFiles`・`bypassGovernance`・`writeFileRetentions` は付けない。キー名は `musenken-backup-ci`。作成後に `b2 account clear` を実行する。
    - 最小の権限で rclone が動くかは、最初の実行で初めて分かる（要確認。週次のバックアップの PR の最初の実行で確認する）。失敗しても、自動で権限を広げない。`deleteFiles` は付けない。`readFiles` を足すかは、計画の見直しと承認が必要になる。
    - `writeFiles` では、ファイルを「非表示」にできる。Object Lock と lifecycle の設定が、非表示にされても戻せるようにしている。
-6. 復元用のキー（`listBuckets,listFiles,readFiles`）は、復元のときだけ作り、終わったら削除する。
+6. 復元用のキー（`listBuckets,listFiles,readFiles`）は、復元のときだけ作り、終わったら削除する。B2 の Web 画面の Application Keys で、対象をこのバケットだけ、Type of Access を Read Only、Duration を `86400`（24 時間で失効）にして作れば、マスターキーは要らない（2026-12-14 の復元テストで確認）。Read Only には、共有リンクの作成などの読み取り系の権限も付くが、復元が終わったら削除するので許容する。keyID は `00` で始まる 25 文字、applicationKey は `K` で始まる 31 文字で、applicationKey は作成直後の画面にしか表示されない。
 
 **S3 Supabase 本番**
 
@@ -163,7 +163,10 @@ Settings → Environments で作る。Deployment branches は `main` のみ。Re
 1. Box から `age` の秘密鍵と `rclone crypt` のパスフレーズを取り出す。
 2. 復元用の B2 キーを作る（S2 の手順 6）。
 3. rclone の接続は、`scripts/backup/rclone-env.sh` と同じく、環境変数で組み立てる。設定ファイルは作らない。
-4. `psql` は、Supabase の DB コンテナの中のものを使う（`docker exec -i supabase_db_<project> psql ...`）。dump に `\restrict` が含まれ、`psql` 17.6 以上が要るためである。
+4. `psql` は、Supabase の DB コンテナの中のものを使う（`docker exec -i supabase_db_<project> psql ...`）。dump に `\restrict` が含まれ、`psql` 17.6 以上が要るためである。ファイルは `docker cp` でコンテナに入れてから `-f` で渡す（`--single-transaction` は標準入力では効かない）。
+5. 秘密の値（B2 のキー、`age` の秘密鍵、パスフレーズ）は、`read -rsp` で端末の変数に読み込んで使い、ファイルにもシェルの履歴にも残さない。`age` には `age -d -i <(printf '%s\n' "$KEY")` の形で渡し、`rclone crypt` のパスフレーズは `rclone obscure -`（標準入力から読む）で難読化してから環境変数に入れる。作業が終わったら、その端末を閉じる。
+6. `core.autocrlf=true` の作業ツリー（Windows の Git の設定を引き継いだ WSL を含む）では、`scripts/backup/*.sh` の改行が CRLF になり、`/usr/bin/env: 'bash\r'` で動かない。`tr -d '\r'` で LF に直したコピーを使うか、WSL の中で clone した作業ツリーを使う。
+7. 復号した平文は、本人だけが読める作業用のディレクトリ（`chmod 700`）に置き、終わったら `shred -u` で消してからディレクトリを削除する。
 
 ### DB をローカルに復元する（四半期のテストと同じ手順）
 
@@ -179,18 +182,31 @@ Settings → Environments で作る。Deployment branches は `main` のみ。Re
      -f data.sql -f migrations.sql
    ```
 
-   Supabase の手順書にある既知の修正として、エラーになる場合は `schema.sql` の `ALTER ... OWNER TO "supabase_admin"` と、`roles.sql` の `GRANT postgres TO cli_login_postgres` の行をコメントアウトする。
-5. 確認する。`transactions`・`fiscal_years`・`auth.users`・`storage.objects` の行数が、`MANIFEST` の `COPY` の件数と一致すること。ローカルの `npm run dev` を作業用のスタックに向け、現行年度の出納帳が開くこと。
-6. dump に入らないものを作り直す: cron のジョブ（最新の年度切替のスケジュール用の `DO` ブロックを流す）、Vault の secret、Auth と Storage の設定。
+   Supabase の手順書にある既知の修正として、エラーになる場合は `schema.sql` の `ALTER ... OWNER TO "supabase_admin"` と、`roles.sql` の `GRANT postgres TO cli_login_postgres` の行をコメントアウトする（2026-12-14 のテストでは不要だった）。
+5. 確認する。`MANIFEST` の `copy_rows` にあるすべてのテーブルで、行数が一致すること（`transactions`・`fiscal_years`・`auth.users`・`storage.objects` は必ず見る）。ローカルのアプリを作業用のスタックに向け、本番と同じ学籍番号とパスワードでログインし、現行年度の出納帳が開くこと。アプリは開発用と別のポートで動かす（例: `NEXT_PUBLIC_SUPABASE_URL` などを `supabase status -o env` の値にして `npx next dev -p 3110`）。
+6. dump に入らないものを作り直す: cron のジョブ（最新の年度切替のスケジュール用の `DO` ブロックを流す）、Vault の secret、Auth と Storage の設定。**復元テストでは作り直さない。** dump には `cron.job` も `vault.secrets` も入っていないので、作業用のスタックから本番の Healthchecks.io へ ping が飛ぶことはない（流し込んだあとに、両方が 0 行であることを確かめる）。
 
-本番の `auth` と `storage` のデータを、別のバージョンのローカルのスタックに戻せるかは、まだ確認していない（要確認。最初の四半期の復元テストで確認し、必要な修正をこの文書に追記する）。
+#### Auth と Storage のスキーマの差（2026-12-14 に確認）
+
+本番の `auth` と `storage` は、CLI 2.120.0 が起動するローカルの Auth（GoTrue v2.197.0）と Storage より新しい。そのため、`data.sql` に、ローカルに無い列やテーブルへの `COPY` が入り、`column "..." of relation "..." does not exist` で止まる（`--single-transaction` なので全体が取り消され、途中までのデータは残らない）。2026-12-14 に差があったのは次の 5 つで、どれも本番の行数は 0 だった。
+
+- `auth.custom_oauth_providers`、`auth.one_time_tokens`、`auth.saml_providers`（列の追加）
+- `storage.bucket_lifecycle_states`、`storage.lifecycle_abandoned_artifacts`（テーブルごと無い）
+
+対処:
+
+1. `data.sql` の `COPY "<schema>"."<table>" (<列>) FROM stdin;` の行（列の名前だけで、データは含まない）と、作業用のスタックの `information_schema.columns` を比べ、ローカルに無い列やテーブルを洗い出す。
+2. 差のあるテーブルが、`MANIFEST` ですべて 0 行なら、その `COPY` のブロック（`COPY` の行から `\.` の行まで）だけを除いた `data.sql` を作って流す。除く前に、ブロックの中が本当に 0 行かを確かめる。
+3. 行のあるテーブルに差がある場合は、ブロックを除かない（データを失う）。本番に近いバージョンの CLI で作業用のスタックを作り直す。
+
+行のある `auth.users`・`auth.identities`・`auth.sessions`・`auth.refresh_tokens`・`storage.buckets`・`storage.objects` には差がなく、そのまま戻せた。本番の Auth と Storage は自動で更新されるので、差のあるテーブルは毎回変わりうる。毎回 1. から確かめる。
 
 ### 領収書を復元する
 
 DB を復元した時点で、`storage.objects` には行（メタデータ）だけがあり、ファイルの本体はない。そのため、**復元では `--ignore-existing` を使わない**（存在するものとして飛ばされ、本体が入らない）。
 
 1. その世代の `receipts-inventory.txt.gz.age` を復号する。一覧の名前がすべて `rclone lsf -R RECEIPTS:`（`RECEIPTS` は B2 上の暗号化された `receipts/`）に存在することを確認する（名前の集合で比べる。件数だけでは、別の集合でも一致してしまう）。
-2. 四半期のテスト: 復元した `transactions` が参照する領収書を 3〜5 件選び、`rclone copy --files-from <一覧> --ignore-times RECEIPTS: LOCAL_S3:receipts` で、作業用のスタックのバケットに入れる（接続情報は `supabase status -o env`）。ローカルのアプリから、署名付き URL の経路でその領収書を開く。復号したファイルの SHA-256 と比べる。
+2. 四半期のテスト: 復元した `transactions` が参照する領収書を 3〜5 件選ぶ（形式が違うものを混ぜる）。B2 から復号してローカルに取り出し、サイズと MD5 が、復元した `storage.objects` の `metadata` の `size` と `eTag`（本番が記録した値）と一致することを確かめる。次に、`rclone copy --files-from <一覧> --ignore-times <ローカルの取り出し先> LOCAL_S3:receipts` で作業用のスタックのバケットに入れ（接続情報は `supabase status -o env`）、読み戻した SHA-256 が一致することを確かめる。最後に、ローカルのアプリから、署名付き URL の経路でその領収書を開く。名前は個人に結び付きうるので、画面やログには出さず、番号で扱う。
 3. 本当の障害からの復旧: DB を復元したあと、`rclone copy --ignore-times RECEIPTS: SUPA_NEW:receipts` で全件を入れる（DB が先、ファイルが後）。数件の領収書がアプリから開けることを確認するまで、復元したプロジェクトを部員から隔離する。
 
 ### 新しい Supabase プロジェクトへの復旧（災害時）
@@ -224,9 +240,9 @@ DB を復元した時点で、`storage.objects` には行（メタデータ）�
 
 | 実施日 | 実施者 | 使った世代 | 行数の一致 | 領収書の確認 | 問題・修正した点 |
 | --- | --- | --- | --- | --- | --- |
-|  |  |  |  |  |  |
+| 2026-12-14 | システム担当（Claude Code が補助） | `db/2026-12-14-49239948586-1`（定期実行の初回） | `MANIFEST` の 50 テーブルすべて一致（本番で 0 行の 5 テーブルは除いて流した） | 一覧の 478 件がすべて B2 にあった。4 件（PDF・JPEG 2 件・WebP）のサイズと MD5 が本番の `eTag` と一致し、アプリから開けた | `auth`・`storage` のスキーマ差で 1 回目の流し込みが止まり、0 行のブロックを除いて解決（「Auth と Storage のスキーマの差」）。既知の `OWNER`・`GRANT` の修正は不要。復元用のキーは Web 画面の Read Only で作れた。スクリプトの CRLF で `bash\r` エラー |
 
-最初の 1 回は、週次のバックアップが動いたあとに行う。それまでは復元するものがない。
+1 回目は 2026-12-14 に行った。次は 2027 年 1 月に行う。
 
 ## 9. 代替わりのチェックリスト
 

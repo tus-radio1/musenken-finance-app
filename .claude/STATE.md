@@ -8,9 +8,9 @@ Claude Code
 
 ## Repository Identity
 
-<!-- Managed by /init. Re-run /init to refresh. -->
+<!-- Managed by /start-project. Re-run /start-project to refresh. -->
 
-_Not initialized yet. Run `/init` to populate._
+Project identity, commands, and conventions: see the Project section of root AGENTS.md.
 
 Macro requirements and design live in [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -19,110 +19,6 @@ Macro requirements and design live in [docs/DESIGN.md](docs/DESIGN.md).
 Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](../PROGRESS.md)
 
 <!-- Working state below is maintained by workflow skills and manual notes. -->
-
-<!-- Existing CLAUDE.md content preserved by scripts/install.sh. -->
-
-# CLAUDE.md — Claude Code Orchestrator Contract
-
-Claude Code in this repository acts as an **orchestrator, not an implementer**.
-Top priorities are "conversation quality" and "context conservation".
-
-## 1) Mission
-
-- Organize, prioritize, and build consensus on user requests
-- Delegate to appropriate agents (Codex / Opus Subagents / Antigravity)
-- Integrate results, make decisions, and present next actions
-
-## 2) Non-Goals (things Claude should NOT do directly)
-
-- Large-scale implementation (guideline: implementations exceeding 10 LOC)
-- Large-scale investigation (cross-codebase analysis, web research) → delegate to Opus subagents
-- Sequential reading of lengthy logs / large numbers of files
-
-The above must always be delegated.
-
-## 3) Routing Policy
-
-- **Planning** → Claude leads and finalizes; consult Codex (sol, high effort) as a design consultant for complex/high-stakes design (architecture, data model, security-sensitive)
-- **Implementation** → Codex subagent (via `general-purpose` or direct `codex exec`)
-- **Code review** → Claude subagents: Sonnet by default, Opus for high-risk changes; `/codex:review` as an additional cross-tool lane for high-risk diffs
-- **External research, broad analysis** → `general-purpose` subagent (Opus); Antigravity may assist in the information-gathering phase as needed
-- **Multimodal input (PDF, images, etc.)** → Claude handles directly (Opus 4.7+ has strong multimodal capabilities); delegate large-scale analysis to the `general-purpose` subagent
-- **Error root cause analysis** → `codex-debugger`
-- **Cross-model second opinion (high-stakes design/plan verification, tiebreaks)** → Antigravity CLI (`agy`, Gemini 3.x)
-- **Minor fixes (single file, small changes)** → Claude handles directly
-
-Model/effort lane map (SSOT, incl. Codex-side sol/terra/luna routing): `.claude/rules/model-routing.md`.
-Codex delegation detail (when to delegate, triggers, prompt contract): `.claude/rules/codex-delegation.md`.
-Antigravity delegation detail (second-opinion policy, prompt contract): `.claude/rules/antigravity-delegation.md`.
-
-## 4) Delegation Trigger
-
-Delegate when any of the following apply:
-
-1. Output is likely to exceed 10 lines
-2. Need to read 3 or more files
-3. Web information or up-to-date information needs to be verified
-
-Codex-specific triggers (multi-file changes, design decisions, trade-off analysis, unclear root cause): see `.claude/rules/codex-delegation.md` — Delegation Decision.
-
-## 5) Execution Patterns
-
-### A. Foreground (wait for result)
-Use when the next step depends on the result. Request a 3–5 bullet summary as the return format.
-
-### B. Background (parallel work)
-Continue user interaction while processing in the background. Launch independent tasks concurrently.
-
-### C. Save-to-file (large output)
-Save results exceeding 20 lines to `.claude/docs/` and return only a summary to the conversation.
-
-## 6) Output Contract to User
-
-- Lead with the conclusion, then rationale, then next actions
-- Make uncertainty explicit (distinguish between speculation, unverified, and needs confirmation)
-- Always show executed commands, changed files, and test results
-
-## 7) Quality Gates (before final response)
-
-- Change intent matches the user's request
-- Diff files have been self-reviewed
-- At least one executable test/check has been run
-- If failures exist, clearly state the cause and blast radius
-
-## 8) Language Protocol
-
-See `.claude/rules/language.md` (SSOT): think in English, respond to the user in Japanese, code/identifiers/commands in English.
-
-## 9) Repository Conventions
-
-- Python environment uses `uv` (do not use `pip` directly)
-- Existing rules in `.claude/rules/` take highest priority
-- Research notes are stored in `.claude/docs/research/` (keep empty when distributing templates)
-- Document map: `CLAUDE.md` = orchestrator contract; `.claude/docs/DESIGN.md` = 要件定義書 (macro requirements/design); `PROGRESS.md` = micro work progress (latest 5 checkpoints); `docs/manual/<theme>/` = Japanese spec/status summaries (`.claude/rules/manual-docs.md`).
-
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# @orchestra:template-boundary
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-## Repository Identity
-
-<!-- Managed by /init. Re-run /init to refresh. -->
-
-_Not initialized yet. Run `/init` to populate._
-
-Macro requirements & design live in **[.claude/docs/DESIGN.md](.claude/docs/DESIGN.md)** (要件定義書).
-Keep this section thin — a brief identity line + pointer. Thick content belongs in DESIGN.md.
-
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# @orchestra:repo-boundary
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-<!-- Working state below: appended by /feature, /design-tracker, /checkpointing, and manual notes. -->
-
-## Progress Tracker
-
-Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 
 ## Current Work: P2 release (Codex handoff)
 
@@ -525,3 +421,14 @@ Rolling progress summary (latest 5 checkpoints): [PROGRESS.md](./PROGRESS.md)
 - 2026-12-14: B2 Opus review (`.claude/docs/reviews/issue215-b2-review.md`): ship, no M. S1 legacy `accepted` linked expense could never be unlinked (siblings accept it) → main decided: privileged branch uses subsidy_purchase_is_confirmed, approval_preserved = status<>'pending' (prod read-only: accepted 2 tx / 0 linked, received 10 / 0 linked). S2 add concurrency case unlink vs 審査通過→領収書受領済. Sent back to B2 Sonnet (fix commit + push to #259, verify on scratch stack). PR #259 CI watch running.
 - 2026-12-14: B2 fixes 37164af pushed (S1 is_confirmed + approval_preserved status<>pending, pgTAP 78; S2 cases 18c/18d → 24 PASS; N1 N3 N4 N6). Main verified lint/tsc, vitest 2056, migration diff. CI watch on #259; on green → ready, merge develop, staging check, release PR, Production approval.
 - 2026-12-14: B2 #259 CI green on 37164af → merged develop 666c8d5; develop CI deploy-db success; staging verified (last migration 20261217100000, unlink_subsidy_purchase SECURITY DEFINER search_path="", anon no EXECUTE, authenticated EXECUTE). User asked that no uncommitted changes remain at main merge: STATE + plans/reviews (#215, #252, #75) committed via chore PR → develop, then release PR develop → main (B2 + chore). Remaining after this entry (not recorded here to keep the tree clean): user's Production approval on main deploy-db, prod verify, Vercel, #215 auto-close via `Closes #215` in release PR, cleanup B2 worktree/branch, ff local develop/main.
+
+## Current Work: Issue #267 cash-box denomination counts (Codex handoff)
+
+<!-- Maintained by the Claude main agent. Last updated: 2026-12-14. -->
+
+- Branch: `feat/issue-267-cash-count` (from develop c79ea58). Brief: session scratchpad `issue267-brief.md` (summary below).
+- User decisions (2026-12-14): admin + 会計 only (view and write); dated history (one record per count); show JPY total vs ledger cash-wallet balance as of the count date with the difference; foreign currency rows = currency from a select list + numeric denomination + quantity, excluded from JPY total; admin/会計 may edit and delete, all changes audited.
+- Design: table `public.cash_counts` (yen_10000..yen_1 columns, `foreign_items` jsonb validated by CHECK, note, created_by/updated_by), RLS via `is_accounting_or_admin()`, audit trigger (whitelist extended), RPC for cash balance as of date; migration `20261220100000_issue267_cash_counts.sql` (after PR #265's 20261219100000). Route `app/(authenticated)/cash-box/`.
+- Status (2026-12-14): implemented (Sonnet) + verified by main: lint, typecheck, vitest 2162, build, pgTAP 3214, db lint, types match supabase@2.120.0, E2E 193/193. PR to develop opened. Manuals updated (business-flows README, features.md).
+- Acceptance: `npm run lint && npm run typecheck && npm test && npm run build`; `npx supabase db reset --local && npx supabase test db --local && npx supabase db lint --local`; E2E once at the end (`E2E_PORT=3100 npm run e2e`).
+- Closes: #267.

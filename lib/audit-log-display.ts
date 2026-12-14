@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Json } from "@/lib/database.types";
 import { formatCurrency } from "@/lib/format";
+import { JPY_DENOMINATIONS, jpyTotal, type JpyQuantities } from "@/lib/cash-count";
 import { getStatusDisplay } from "@/lib/status-display";
 
 export const AUDIT_PAGE_SIZE = 50;
@@ -16,6 +17,7 @@ export const AUDIT_TABLE_LABELS = {
   user_roles: "役職割当",
   financial_accounts: "財布",
   system_config: "システム設定",
+  cash_counts: "金庫の枚数",
 } as const;
 export const AUDIT_ACTION_LABELS = {
   INSERT: "登録", UPDATE: "更新", DELETE: "削除", SOFT_DELETE: "論理削除",
@@ -247,6 +249,11 @@ export function auditRecordSummary(table: string, oldData: Json, newData: Json, 
   if (table === "transactions") {
     return [data.date, data.description, typeof data.amount === "number" ? formatCurrency(data.amount) : undefined]
       .filter((value) => value !== undefined && value !== null && value !== "").join(" / ") || recordId;
+  }
+  if (table === "cash_counts") {
+    const yen = Object.fromEntries(JPY_DENOMINATIONS.map((d) => [d.key, Number(data[d.key]) || 0])) as JpyQuantities;
+    return [typeof data.counted_on === "string" ? data.counted_on : undefined, `日本円 ${formatCurrency(jpyTotal(yen))}`]
+      .filter((value) => value !== undefined).join(" / ");
   }
   return [data.name].filter((value) => typeof value === "string" && value).join(" / ") || recordId;
 }

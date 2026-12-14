@@ -4,8 +4,8 @@ Read this runbook only when the user explicitly asks to change the main agent.
 Claude Code is the initial default, recorded in `.claude/STATE.md` under
 `## Main Agent`. That value is a default, not a lock: each session's main agent
 is decided by its entry point -- `claude` makes Claude Code main, an interactive
-`codex` makes Codex main (root `AGENTS.md` "Codex Sessions: Role by Entry
-Point"). Starting the other runtime needs no change here; this runbook changes
+`codex` makes Codex main (`.claude/rules/codex-main.md` "Role by Entry
+Point", reached from root `AGENTS.md` `## Agent Roles`). Starting the other runtime needs no change here; this runbook changes
 the default.
 
 ## Meaning of Main Agent
@@ -18,12 +18,15 @@ available as executors or advisors when their capabilities fit the task.
 
 - `.claude/` remains the physical source for rules, skills, agent definitions,
   hooks, state, and docs, whichever runtime is main.
-- Root `AGENTS.md` remains the single contract every runtime auto-loads: it
-  carries both the main-agent and the CLI-agent contract. `.agents/AGENTS.md`
-  and `.codex/AGENTS.md` stay short per-runtime adapters. All are real files,
-  and no `CLAUDE.md` exists — Claude Code reads `AGENTS.md` only when none does.
-- Rules, skills, agent definitions, hooks, state, and docs are not copied into
-  `.agents/` or `.codex/`; those directories reference `.claude/` by path.
+- Root `AGENTS.md` remains the single project-owned bootstrap every runtime
+  auto-loads; the main-agent contract is `.claude/rules/orchestration.md` and
+  the caller-side CLI contract is `.claude/rules/cli-contract.md`. All are real
+  files, and no `CLAUDE.md` exists — Claude Code reads `AGENTS.md` only when
+  none does.
+- Only Claude Code auto-loads `.claude/rules/`. A non-Claude main agent must
+  read `orchestration.md` and `cli-contract.md` explicitly.
+- Rules, skills, agent definitions, hooks, state, and docs are never copied
+  into another runtime's native directory; the template ships none.
 - Machine-readable native settings remain in each product's required path and
   are not symlinked across incompatible products.
 - Changing the main agent must not silently broaden permissions or remove a
@@ -35,11 +38,12 @@ available as executors or advisors when their capabilities fit the task.
    default for future installations. Treat an unqualified request as
    repository-only.
 2. Verify that the target runtime is installed and can read root `AGENTS.md`,
-   `.claude/STATE.md`, relevant `.claude/rules/`, and its supported skills.
+   `.claude/STATE.md`, `.claude/rules/orchestration.md`,
+   `.claude/rules/cli-contract.md`, and its supported skills.
 3. Inspect the target runtime's current native discovery/configuration
-   requirements. Add only the minimum native config needed and point it directly
-   to root `AGENTS.md` or `.agents/` where supported; do not invent integration
-   surfaces in advance for runtimes that are not being activated.
+   requirements. Add only the minimum native config needed, in that runtime's
+   documented path, pointing to root `AGENTS.md` or `.claude/` content where
+   supported. That config is project-owned; the template does not ship it.
 4. Update only the `## Main Agent` value in `.claude/STATE.md`.
 5. Map main-agent responsibilities to the target runtime. Keep Claude Code,
    Codex, Antigravity, or any former main available as an executor when its
@@ -47,10 +51,10 @@ available as executors or advisors when their capabilities fit the task.
 6. Translate hooks, model selection, permissions, and sandbox settings only
    where the target runtime requires machine-readable configuration. Preserve
    least privilege and document any unavoidable semantic difference.
-7. Update the default statement in `AGENTS.md`, the `.claude/STATE.md`
-   seed, and installer/updater manifests only when the user requested a new
-   template default. A repository-only switch changes only `.claude/STATE.md`
-   and must survive updates without modifying template-owned bootstrap files.
+7. Update the default statement in `.claude/rules/orchestration.md`, the
+   `.claude/STATE.md` seed, and installer/updater manifests only when the user
+   requested a new template default. A repository-only switch changes only
+   `.claude/STATE.md`, and the project-owned `AGENTS.md` stays untouched.
 8. Record the decision in the appropriate design log and run the validation
    below.
 

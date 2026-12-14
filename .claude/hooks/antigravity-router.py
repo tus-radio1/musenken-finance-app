@@ -87,12 +87,13 @@ def build_context(trigger: str) -> str:
     """Return the additionalContext hint for a detected trigger."""
     return (
         f"[Antigravity] Detected '{trigger}' — a different-model-family opinion "
-        "was requested. Use the antigravity-system skill: write the prompt to a "
-        "file, then `python3 .claude/skills/_shared/cli_consult.py --cli "
-        'antigravity --model "${ANTIGRAVITY_MODEL:-gemini-3.1-pro-high}" '
-        "--prompt-file <path> --label second-opinion`. One opinion per decision; "
-        "policy: .claude/rules/antigravity-delegation.md. For in-family "
-        "arbitration of a stuck decision, use fable-advisor instead."
+        "was requested. Write the prompt to a file, then `python3 "
+        ".claude/skills/_shared/cli_consult.py --cli antigravity --read-only "
+        "--prompt-file <path> --label second-opinion` (no --model: the plug-in "
+        "resolves the newest model). One opinion per decision; policy: "
+        ".claude/rules/antigravity-delegation.md, templates: "
+        ".claude/skills/antigravity-system/references/second-opinion.md. For "
+        "in-family arbitration of a stuck decision, use fable-advisor instead."
     )
 
 

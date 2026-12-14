@@ -5,34 +5,39 @@
 | Directory  | Owns                                                                          |
 |------------|-------------------------------------------------------------------------------|
 | `.claude/` | Main agent runtime: rules, skills, agents, hooks, docs, logs, checkpoints, state, settings |
-| `.agents/` | Antigravity's runtime adapter, and `skills/` links Codex discovers            |
-| `.codex/`  | Codex's native directory: adapter contract and native configuration            |
+| `.claude/skills/` (plug-ins) | Each external CLI as `<cli>-system/`: `SKILL.md` plus `cli.json` profile |
+| `.codex/config.toml`, `.agents/skills` links (fork) | Codex-started mode only: version-free Codex project config and links into `.claude/skills/` |
 
 ## Entries
 
 | Item                          | Status                | Canonical File                                | Notes                              |
 |-------------------------------|-----------------------|-----------------------------------------------|------------------------------------|
-| Root agent contract           | normative             | `AGENTS.md`                                   | Mission, routing, catalogs, execution, quality, language, ownership |
-| CLI agent contract            | normative             | `AGENTS.md`                                   | Same file, second half: response, handoff, cross-CLI invocation, guardrails |
+| Root bootstrap                | project-owned         | `AGENTS.md`                                   | Single always-loaded file: project facts, conventions, agent roles, pointers into `.claude/`; converted once by `/start-project` |
+| Main-agent contract           | normative             | `.claude/rules/orchestration.md`              | Mission, routing, catalogs, execution, quality, language, ownership; main agent only |
+| CLI contract (caller side)    | normative             | `.claude/rules/cli-contract.md`               | Cross-CLI invocation through the wrappers, completion guardrails |
+| Executor contract (callee side) | normative           | `.claude/skills/_shared/executor_contract.md` | Prepended by both consult wrappers with `ORCHESTRA_ROLE=executor`: role, response structure, handoff |
+| Project setup                 | normative             | `.claude/skills/start-project/`               | `/start-project`: converts `AGENTS.md` (`write_agents_md.py`), DESIGN.md, identity pointer |
 | Tier definitions              | normative             | `.claude/rules/tiers.md`                            | 3-tier hierarchy (default/sol/fable) |
-| Delegation-first policy       | normative             | `.claude/rules/delegation.md`                       | Self-handle list, mandatory triggers, route table, subagent prompt contract |
-| Codex sub-lanes (addendum)    | normative             | `.claude/rules/model-routing.md`                    | Tier 2 sol/luna/astra lanes, effort policy, model env vars |
-| Cross-model second opinion    | normative             | `.claude/rules/antigravity-delegation.md`           | When to consult Antigravity (verification layer, not a tier) |
-| Manual docs convention        | normative             | `.claude/rules/manual-docs.md`                      | Japanese spec/status summaries under `docs/manual/` |
-| Antigravity adapter           | normative             | `.agents/AGENTS.md`                           | Headless behaviour, why `--read-only` is refused |
-| Codex adapter                 | normative             | `.codex/AGENTS.md`                            | Codex role by entry point, Codex-only routing, model config, skills |
+| Delegation policy             | normative             | `.claude/rules/delegation.md`                       | When delegation pays, route table, subagent prompt contract, checking results |
+| Codex plug-in                 | normative             | `.claude/skills/`                             | `codex-system`: wrapper policy in `cli.json`, usage in `SKILL.md` |
+| Antigravity plug-in           | normative             | `.claude/skills/`                             | `antigravity-system`: wrapper policy in `cli.json`, usage in `SKILL.md` |
 | Shared rules                  | normative             | `.claude/rules/`                              | Coding, testing, security, routing, and state rules |
 | Shared skills                 | normative             | `.claude/skills/`                             | Workflow and deterministic helper implementations |
 | Agent definitions             | normative             | `.claude/agents/`                             | Model-specific executor definitions |
+| Antigravity delegate          | normative             | `.claude/agents/antigravity-delegate.md`      | Sonnet agent for the three routed Antigravity uses, always `--read-only` |
 | Shared hooks                  | normative             | `.claude/hooks/`                              | Called directly from `.claude/settings.json` |
 | Mutable agent state           | project-owned         | `.claude/STATE.md`                            | Repository identity and cross-session working state |
 | Main-agent change runbook     | normative             | `.claude/docs/change_main.md`                      | On-demand procedure for changing the main runtime |
 | Project documentation        | project-owned         | `.claude/docs/`                               | Design, research, reviews, and library notes |
 | Approved plans                | project-owned         | `.claude/docs/plans/`                         | `/plan` output, consumed by `/team-execute` |
 | Consistency checker           | tooling               | `scripts/check.sh`                            | Validates cross-file coherence     |
+| Codex sub-lanes (fork)        | normative             | `.claude/rules/model-routing.md`              | Sol default, Luna `--family luna`, Astra `--top` (explicit only); effort `high` |
+| Codex-started mode (fork)     | normative             | `.claude/rules/codex-main.md`                 | Role by entry point, executor enforcement, Codex-main routing |
+| Antigravity second opinion (fork) | normative         | `.claude/rules/antigravity-delegation.md`     | Fourth, read-only use: cross-model review of high-stakes designs and plans |
+| Manual docs convention (fork) | normative             | `.claude/rules/manual-docs.md`                | Japanese user-facing summaries under `docs/manual/` |
 
 ## Related Canonical Files (outside .claude/docs/)
 
-- **Model configuration**: `.claude/settings.json` (`env.CODEX_MODEL`, `CODEX_MODEL_LUNA`, `CODEX_MODEL_ASTRA`, `ANTIGRAVITY_MODEL`) and `.codex/config.toml` (`model`)
+- **Model configuration**: version-free policy in each plug-in's `cli.json` (`model_policy`), resolved per call by `.claude/skills/_shared/model_resolver.py`
 - **Claude-to-Codex details**: `.claude/rules/codex-delegation.md`
-- **Root bootstrap**: `AGENTS.md` is the single root contract for both the main agent and every CLI runtime; no `CLAUDE.md` and no symlinks are involved
+- **Root bootstrap**: `AGENTS.md` is the only root instruction file and belongs to the project; there is no `CLAUDE.md` (a `CLAUDE.md` or `CLAUDE.local.md` at the root or above it, or a `CLAUDE.md` inside `.claude/`, makes Claude Code skip `AGENTS.md`); no symlinks are involved

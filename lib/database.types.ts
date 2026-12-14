@@ -77,6 +77,32 @@ isOneToOne: false
       referencedColumns: ["year"]
     }
                   ]
+                },"cash_counts": {
+                  Row: {
+                    "counted_on": string,"created_at": string,"created_by": string,"foreign_items": NonNullable<Json>,"id": string,"note": string | null,"updated_at": string,"updated_by": string | null,"yen_1": number,"yen_10": number,"yen_100": number,"yen_1000": number,"yen_10000": number,"yen_2000": number,"yen_5": number,"yen_50": number,"yen_500": number,"yen_5000": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "counted_on": string,"created_at"?: string,"created_by"?: string,"foreign_items"?: NonNullable<Json>,"id"?: string,"note"?: string | null,"updated_at"?: string,"updated_by"?: string | null,"yen_1"?: number,"yen_10"?: number,"yen_100"?: number,"yen_1000"?: number,"yen_10000"?: number,"yen_2000"?: number,"yen_5"?: number,"yen_50"?: number,"yen_500"?: number,"yen_5000"?: number
+                  }
+                  Update: {
+                    "counted_on"?: string,"created_at"?: string,"created_by"?: string,"foreign_items"?: NonNullable<Json>,"id"?: string,"note"?: string | null,"updated_at"?: string,"updated_by"?: string | null,"yen_1"?: number,"yen_10"?: number,"yen_100"?: number,"yen_1000"?: number,"yen_10000"?: number,"yen_2000"?: number,"yen_5"?: number,"yen_50"?: number,"yen_500"?: number,"yen_5000"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "cash_counts_created_by_fkey"
+      columns: ["created_by"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "cash_counts_updated_by_fkey"
+      columns: ["updated_by"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"financial_accounts": {
                   Row: {
                     "created_at": string,"display_order": number,"id": string,"is_active": boolean,"name": string,"type": string,"updated_at": string
@@ -494,6 +520,11 @@ isOneToOne: false
               "accounting_group_id": string,"expenses": number,"income": number,"pending": number
             }[]
                            },
+"get_cash_balances_as_of":
+{ Args: { "p_dates": (string)[] }; Returns: {
+              "as_of": string,"balance": number
+            }[]
+                           },
 "get_subsidy_conversion_inventory":
 { Args: Record<PropertyKey, never>; Returns: Json
                            },
@@ -531,6 +562,9 @@ isOneToOne: false
                            },
 "is_tier7":
 { Args: Record<PropertyKey, never>; Returns: boolean
+                           },
+"is_valid_cash_foreign_items":
+{ Args: { "p_items": Json }; Returns: boolean
                            },
 "link_existing_subsidy_purchase":
 { Args: { "p_allocations": Json,"p_expected_items": Json,"p_expected_tx_version": number,"p_transaction_id": string }; Returns: Json
