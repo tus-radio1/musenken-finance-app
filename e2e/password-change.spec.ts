@@ -1,5 +1,5 @@
 import { randomBytes, randomInt } from "node:crypto";
-import { test, expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { test, expect, type Browser, type BrowserContext, type Page } from "./test";
 import { authPath, localAdmin, localAnon, setupMetadata, uniqueDescription } from "./support";
 
 const EXPIRED_MESSAGE =

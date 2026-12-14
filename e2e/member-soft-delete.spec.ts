@@ -1,6 +1,6 @@
 import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./test";
 import { authPath, groups, localAdmin, openLedger, setupMetadata, transactionRow, uniqueDescription } from "./support";
 
 test.use({ storageState: authPath("admin") });

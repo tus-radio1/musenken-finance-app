@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./test";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServerClient } from "@supabase/ssr";
