@@ -1,12 +1,11 @@
 ---
 name: codex-system
 description: |
-  Codex CLI handles planning, design, and complex code implementation.
-  Use for: architecture design, implementation planning, complex algorithms,
-  debugging (root cause analysis), trade-off evaluation, code review.
-  External research is NOT Codex's job — use general-purpose-opus instead.
-  Explicit triggers: "plan", "design", "architecture", "think deeper",
-  "analyze", "debug", "complex", "optimize".
+  How to consult Codex CLI through the shared wrapper for planning, design,
+  code review, complex implementation, or a stalled diagnosis: prompt contract,
+  sandbox modes, model policy, and how to verify what comes back. Use when an
+  independent second model is worth the round trip or the user asks for Codex;
+  external research belongs to general-purpose-opus, not Codex.
 metadata:
   short-description: Codex CLI — planning, design, and complex implementation
 ---
@@ -15,7 +14,7 @@ metadata:
 
 **Codex CLI handles planning, design, and complex code implementation.**
 
-> **Preflight (SSOT):** Update CLIs before each session — `claude update && npm install -g @openai/codex@latest`. Releases drift frequently (model names, flags, sandbox semantics). Other skills reference this line instead of repeating it.
+> **CLI version:** an old Codex CLI's catalog does not list newer models, so the resolver would pick an old one. The resolver warns when the installed CLI is older than the latest npm release (see [Model Policy](#model-policy)); when it does, update with `npm install -g @openai/codex@latest`. The update stays manual. Other skills reference this line instead of repeating it.
 > **Delegation policy (when to delegate)**: `.claude/rules/codex-delegation.md`
 
 ## Two Roles of Codex
@@ -36,25 +35,26 @@ metadata:
 
 ## When to Delegate
 
-Delegation policy — when to consult, when NOT to, and trigger criteria — lives in `.claude/rules/codex-delegation.md` (SSOT). This skill covers *how* to consult. The other half of "how" is **how to verify what came back**: root `AGENTS.md` → *Guardrails (Completion Verification)* is mandatory for every write-access call, and [Verify Before Trusting](#verify-before-trusting) below is its executable form. A delegated CLI is never trusted on its self-report.
+When a Codex consultation is worth its round trip, and when to work without it, lives in `.claude/rules/codex-delegation.md`. This skill covers *how* to consult. The other half of "how" is **how to verify what came back**: `.claude/rules/cli-contract.md` → *Guardrails (Completion Verification)* applies to every write-access call, and [Verify Before Trusting](#verify-before-trusting) below is its executable form. A delegated CLI's self-report is not evidence that the work is done.
 
 ## How to Consult
 
 > Invoke Codex through the wrapper — `.claude/skills/_shared/codex_consult.py` — instead of calling `codex exec` directly. `codex exec` itself waits for stdin EOF and hangs indefinitely when stdin is left open (e.g. background shells); the wrapper always runs it with stdin closed, so callers never need `< /dev/null`. It also passes the prompt as a single argv element (no shell, so nested quotes in the prompt body never break it), captures stdout/stderr to timestamped files under `.claude/logs/codex/`, and reports one JSON result instead of silently discarding stderr.
 
 ```
-python3 .claude/skills/_shared/codex_consult.py (--prompt-file PATH | --prompt-stdin) [--label L] [--caller AGENT] [--sandbox {read-only,workspace-write,danger-full-access}] [--model M] [--timeout N] [--cwd DIR] [--project-root DIR] [--skip-git-repo-check] [--config KEY=VALUE]
+python3 .claude/skills/_shared/codex_consult.py (--prompt-file PATH | --prompt-stdin) [--label L] [--caller AGENT] [--sandbox {read-only,workspace-write,danger-full-access}] [--model ID | --family F | --top] [--effort E] [--fast] [--timeout N] [--cwd DIR] [--project-root DIR] [--skip-git-repo-check] [--config KEY=VALUE]
 ```
 
-> **Consulting a peer CLI instead of Codex.** Claude Code and Antigravity go through `.claude/skills/_shared/cli_consult.py --cli {claude,antigravity} --prompt-file PATH`, unrestricted unless `--read-only` — which Antigravity refuses, because its headless mode auto-approves every tool call and the restriction cannot be enforced from the caller (`--resume SESSION` is Claude-only; `--cli-arg` forwards a native flag; default timeout 900 s; same four exit codes as below). Never shell out to a CLI directly — the wrapper-only rule and the per-callee permission mapping live in root `AGENTS.md`. Codex's sandbox and `--config` semantics stay here because they are Codex-specific; everything cross-CLI is in that rule file.
+> **Consulting a peer CLI instead of Codex.** Claude Code and Antigravity go through `.claude/skills/_shared/cli_consult.py --cli {claude,antigravity} --prompt-file PATH`, unrestricted unless `--read-only` (Claude: plan mode; Antigravity: `--mode plan` plus session deny rules for writes, shell, MCP, and URL fetch/execute — plan mode is a policy rather than a sandbox, so any edit it records fails the call; web search stays available). Antigravity's three routed uses (human-facing report drafts, careful video reading, Japanese polishing) go through the `antigravity-delegate` agent, always read-only; pass out-of-repo media with `--add-dir DIR` (`--resume SESSION` is Claude-only, since `agy` does not restore history in print mode; `--cli-arg` forwards a native flag; default timeout 900 s; same four exit codes as below). Never shell out to a CLI directly — the wrapper-only rule and the per-callee permission mapping live in `.claude/rules/cli-contract.md`. Codex's sandbox and `--config` semantics stay here because they are Codex-specific; everything cross-CLI is in that rule file.
 
 - Write the prompt body (Objective / Constraints / Relevant files / Acceptance checks / Output format) to a file and pass it via `--prompt-file`; use `--prompt-stdin` to pipe a short prompt instead. Any path works — the ad-hoc snippets below use `mktemp`, while skills write to `.claude/logs/codex/prompt-{label}.md` so the prompt sits next to the response the wrapper writes for it, which is what makes a disappointing answer diagnosable afterwards.
-- `--sandbox` defaults to `danger-full-access`, matching `.codex/config.toml`. Pass `--sandbox read-only` explicitly for planning and review calls — see Sandbox Modes below.
-- `--model` defaults to `$CODEX_MODEL`, else `gpt-6.1-sol` (sub-lanes: `.claude/rules/model-routing.md`). `--label` is a `[a-z0-9-]+` slug used in the log filenames (default `consult`). `--timeout` defaults to 600 seconds. `--skip-git-repo-check` covers the non-Git working directory case — see `references/troubleshooting.md`.
+- `--sandbox` defaults to the profile's `danger-full-access` (`.claude/skills/codex-system/cli.json`). Pass `--sandbox read-only` explicitly for planning and review calls — see Sandbox Modes below.
+- Model and effort are resolved per call, never pinned — see [Model Policy](#model-policy). `--model ID` is an explicit per-call override; `--family F` picks another family; `--top` picks the profile's top family; `--effort E` overrides the effort. `--label` is a `[a-z0-9-]+` slug used in the log filenames (default `consult`). `--timeout` defaults to 600 seconds and is stated to Codex in the composed prompt, so size it to the task rather than leaving a long task to be cut off. `--skip-git-repo-check` covers the non-Git working directory case — see `references/troubleshooting.md`.
 - `--config KEY=VALUE` (repeatable) forwards a Codex config override, e.g. `--config model_reasoning_effort=low` for a cheap question. Keys naming a sandbox or approval setting are refused: `--sandbox` must stay the single visible statement of what Codex is allowed to touch.
-- The wrapper prints exactly one JSON object: `{ok, exit_code, model, sandbox, write_access, timed_out, duration_sec, response_file, stderr_file, response_chars, response_head, error}`. `response_head` is only a ~400-char preview — read the file at `response_file` for the full response, and `stderr_file` (non-null whenever Codex wrote to stderr) when diagnosing a failure.
-- The callee is always an executor: the wrapper prefixes the prompt with `[orchestra-role: executor]` (persisted with it) and sets `ORCHESTRA_ROLE=executor` in Codex's environment. It also registers the executor guard hook through `--config`, passes `--dangerously-bypass-hook-trust` so `codex exec` runs it, and sets a `shell_environment_policy` override; together they activate the guard (`.claude/hooks/codex-executor-guard.py`: no sub-agent tools, no agent-CLI commands) and stop a nested `codex` / `claude` from starting. `--config` keys naming `hooks` or `shell_environment_policy` are refused like sandbox keys. Run inside an executor, this wrapper and `cli_consult.py` refuse with exit `1` (`orchestra_role.py` holds the shared check and reports the current role).
-- Exit codes: `0` succeeded · `1` bad args, unreadable prompt file, or a refused nested call · `2` `codex` not on PATH · `3` codex exited non-zero or timed out.
+- `--fast` requests Codex's Fast service tier for this call: the wrapper adds `--config service_tier=fast` itself, but only when the model's catalog entry advertises a Fast tier (for `--model` / `CODEX_MODEL`, when the pinned id is listed with one). Otherwise it adds the warning `fast mode skipped: …` and the call runs at the standard tier; it never retries. `--fast` with a caller `--config service_tier=...` is exit `1`; a caller `service_tier` without `--fast` is forwarded as before. Fast costs 2x-2.5x the usage, so it is opt-in per call: when to pass it is `.claude/rules/model-routing.md` "Fast Mode" (latency-critical Luna calls only).
+- The wrapper reads the user's Codex config (`$CODEX_HOME/config.toml`, default `~/.codex/config.toml`) read-only. When it sets a top-level `service_tier` (an interactive `/fast` persists one there) and the call sets none itself, the call inherits that tier, and a warning names the file and the 2x-2.5x cost. The wrapper never edits that file; a missing or invalid file produces no warning.
+- The wrapper prints exactly one JSON object: `{ok, exit_code, model, family, effort, model_source, catalog_source, service_tier, service_tier_source, fast_supported, caller, label, sandbox, write_access, edits, timed_out, duration_sec, prompt_file, response_file, response_verified, stderr_file, response_chars, response_head, artifacts, warnings, error}`. `model_source` is `flag`, `env`, `resolved`, or `cli-default`; read `warnings` for fallbacks. `service_tier` is the tier this call requests (`"fast"` from `--fast`, the caller's `--config` value, or the inherited value) and `service_tier_source` says which (`flag`, `caller-config`, `inherited`), both `null` at the standard tier; `service_tier_source` `flag` or `caller-config` means the wrapper sent it, `inherited` means Codex reads it from the config file. `fast_supported` is whether the model's catalog entry advertises Fast, `null` when the model was not found in a catalog. Neither field proves the server granted the tier (`.claude/rules/model-routing.md` "Fast Mode"). `response_head` is only a ~400-char preview — read the file at `response_file` for the full response, and `stderr_file` (non-null whenever Codex wrote to stderr) when diagnosing a failure.
+- Exit codes: `0` succeeded · `1` bad args (including `--model` with `--family`/`--top`, `--effort` with a caller effort `--config`, or `--fast` with a caller `service_tier` `--config`) or unreadable prompt file · `2` `codex` not on PATH, or the Codex plug-in profile is missing or invalid · `3` codex exited non-zero or timed out, or an explicit `--family` could not be resolved.
 
 ### Subagent Pattern (Recommended)
 
@@ -122,7 +122,7 @@ The call is **not** finished here. Continue with the next section.
 
 ### Verify Before Trusting
 
-Mandatory after every `workspace-write` / `danger-full-access` call (Codex or a peer CLI), per root `AGENTS.md` → *Guardrails*. `ok: true` from the wrapper means only that `codex exec` exited `0`; it says nothing about whether the change is correct, complete, or honest.
+Mandatory after every `workspace-write` / `danger-full-access` call (Codex or a peer CLI), per `.claude/rules/cli-contract.md` → *Guardrails*. `ok: true` from the wrapper means only that `codex exec` exited `0`; it says nothing about whether the change is correct, complete, or honest.
 
 **1. Run the acceptance checks from your own prompt**, plus the project gates:
 
@@ -150,7 +150,7 @@ It reports `deletions`, `placeholders`, `weakened_tests`, `out_of_scope_files`, 
 - stub or placeholder completions where real logic was requested;
 - files changed that the task never mentioned, or unapproved deletions.
 
-**4. On failure, follow the re-delegate-once protocol** (`cli-execution.md` (c)): report the specific failures with evidence, re-delegate **once** with the original prompt plus the failure context appended, and if the second attempt also fails verification, **halt** and require explicit user approval before proceeding. Never patch over a failed delegation silently.
+**4. On failure, follow the re-delegate-once protocol** (`.claude/rules/cli-contract.md` → *Guardrails* (c)): report the specific failures with evidence, re-delegate **once** with the original prompt plus the failure context appended, and if the second attempt also fails verification, **halt** and require explicit user approval before proceeding. Never patch over a failed delegation silently.
 
 ### Sandbox Modes
 
@@ -159,9 +159,56 @@ It reports `deletions`, `placeholders`, `weakened_tests`, `out_of_scope_files`, 
 | Analysis | `read-only` (explicit opt-in) | Design review, debugging, trade-off analysis |
 | Implementation | `danger-full-access` (default) | Implementation, fixes, refactoring |
 
-The wrapper's own default is `danger-full-access`, the same value `.codex/config.toml` sets, so an implementation call needs no flag and an analysis call must pass `--sandbox read-only` explicitly. The wrapper used to default to `read-only` — deliberately stricter than a bare `codex exec` — which meant the access Codex had depended on whether it was reached through the wrapper or directly, and neither call site said so. Aligning the two removes that divergence; what has *not* changed is that the wrapper always sends `--sandbox` explicitly, so the granted access is readable in the command rather than inherited from a config file, and `--config` keys naming a sandbox or approval setting stay refused.
+The wrapper's own default is `danger-full-access`, the same access a bare `codex exec` run by hand is given in this project, so an implementation call needs no flag and an analysis call must pass `--sandbox read-only` explicitly. The wrapper used to default to `read-only` — deliberately stricter than a bare `codex exec` — which meant the access Codex had depended on whether it was reached through the wrapper or directly, and neither call site said so. Aligning the two removes that divergence; what has *not* changed is that the wrapper always sends `--sandbox` explicitly, so the granted access is readable in the command rather than inherited from a config file, and `approval_policy` is not sent because `codex exec` already defaults to `never`, and `--config` keys naming a sandbox or approval setting stay refused.
 
 Because the default is unrestricted, every call is bracketed by an edit snapshot and the JSON result carries an `edits` object naming the files Codex created, changed, or deleted, plus `caller` and `label`. Pass `--caller <your agent name>` so `.claude/logs/cli-tools.jsonl` records *which subagent* asked for a change, not only which CLI made it.
+
+## Model Policy
+
+Models are never pinned in this repository. The Codex plug-in profile `.claude/skills/codex-system/cli.json` declares a version-free policy, and `.claude/skills/_shared/model_resolver.py` turns it into the newest matching model id on every call, from the Codex model catalog (cached for a few hours under `.claude/logs/model-cache/`).
+
+| Item | Value |
+|------|-------|
+| Default family | `sol` |
+| Default effort | `high` (clamped to what the resolved model offers; higher efforts only on explicit request, see `.claude/rules/model-routing.md`) |
+| Top family | `astra`, selected with `--top` or `--family astra` |
+| Per-call model override | `--model ID` (skips the catalog) |
+| Per-call effort override | `--effort E`, or a caller `--config model_reasoning_effort=E` (not both) |
+| Service tier | Standard; `--fast` per call where `.claude/rules/model-routing.md` "Fast Mode" allows it, sent only if the catalog advertises Fast |
+
+Precedence: `--model` > `--family` / `--top` > `CODEX_MODEL` > the profile family. See the current pick without running Codex:
+
+```bash
+python3 .claude/skills/_shared/model_resolver.py --cli codex            # default family
+python3 .claude/skills/_shared/model_resolver.py --cli codex --top      # top family
+```
+
+Its JSON also reports the resolved model's catalog `speed_tiers` (e.g. `["fast"]`) and `fast_supported`; the cache (`format` 2) stores them per model, and a cache written before they existed is refetched.
+
+The catalog comes from the installed CLI, so an outdated CLI hides newer models. Two guards make that visible instead of silent:
+
+- The cache records which `codex` executable it was read from (real path, size, mtime, ctime, inode). After an upgrade or reinstall the next call refetches the catalog; `--refresh` is no longer needed.
+- `model_policy.version_check` in `cli.json` runs `codex --version` and `npm view @openai/codex version` (dist-tag `latest`) whenever the catalog is refetched, and stores both in the cache. While the installed CLI is older, every call warns `codex CLI <installed> is older than the latest release <latest>; its catalog may not list the newest models. Update: npm install -g @openai/codex@latest`. `model_resolver.py --cli codex` reports both as `cli_version` and `latest_cli_version`. If either query fails (no `npm`, offline, timeout, unparseable output), there is no warning and the call is not failed; the check is retried on the next refetch. Nothing is updated automatically.
+
+Fallbacks, all reported in `warnings`:
+
+- Catalog unreachable: a stale cache is used when one exists (`catalog_source: "stale-cache"`, with a note when the cache was read from a different `codex` executable); otherwise no model flag is sent and Codex runs its own default model (`model_source: "cli-default"`).
+- `--top` when the top family is absent from the catalog: the default family is used.
+- An explicit `--family` that cannot be resolved fails the call (exit `3`, no Codex run).
+- `CODEX_MODEL` set (for example left in an older project's `.claude/settings.json`) pins that exact model with `model_source: "env"` and a warning; unset it to follow the newest `sol` again. `--model`, `--family` and `--top` beat it.
+
+The wrapper sends the effort and the profile's other defaults (`model_reasoning_summary`, `web_search`) as `--config` values on every call. Interactive `codex` in this repository no longer receives project defaults; the wrapper sends them per call. The wrapper also prepends `.claude/skills/_shared/executor_contract.md` (response structure, handoff rules) to every prompt and sets `ORCHESTRA_ROLE=executor`; Codex itself loads root `AGENTS.md`, the project's own instructions. Effort matters: at a low effort a delegated prompt may ignore the executor contract's response structure.
+
+Fork addenda:
+
+- Lanes: Sol is the default family, Luna is `--family luna` for bulk mechanical work, and Astra (`--top`) or an effort above `high` is used only when the user asks for it (`.claude/rules/model-routing.md`).
+- Fast mode: `--fast` and the inherited-tier warning (above) are fork additions; the policy is `.claude/rules/model-routing.md` "Fast Mode".
+- Executor enforcement: an executor never delegates again. `codex_consult.py` and `cli_consult.py` exit `1` when `ORCHESTRA_ROLE=executor` (or an unknown role) is already set, and every `codex exec` run gets the `.claude/hooks/codex-executor-guard.py` PreToolUse hook, `--dangerously-bypass-hook-trust`, and a `shell_environment_policy` that pins the role and makes a nested `codex` / `claude` unable to start. `--config` keys containing `hooks` or `shell_environment_policy` are refused. Details: `.claude/rules/codex-main.md` "Executor Enforcement".
+- Interactive `codex` sessions read the fork's version-free `.codex/config.toml` (effort `high`, no model pin) and route with `.claude/rules/codex-main.md`.
+
+## Removing the plug-in
+
+Deleting `.claude/skills/codex-system/` removes the `cli.json` profile and disables Codex: `codex_consult.py` exits `2` with a message saying the plug-in is not installed. No other skill is rewritten, and callers fall back to the other routes in `.claude/rules/tiers.md`. Known limit: `scripts/update.sh` restores the directory, because `.claude/skills` is replaced wholesale by the template.
 
 ## Task Templates
 
@@ -219,7 +266,7 @@ python3 .claude/skills/_shared/codex_consult.py --prompt-file "${prompt_file}" -
 
 ## Language Protocol
 
-Ask Codex in English and receive English back. The user-facing report follows `AGENTS.md` `## Language Protocol` for language and `.claude/rules/language.md` `## Response Style` for how that reply reads.
+Ask Codex in English and receive English back. The user-facing report follows `AGENTS.md` `## Conventions` for language and `.claude/rules/language.md` `## Response Style` for how that reply reads.
 
 ## Codex Plugin Commands (codex-plugin-cc)
 
@@ -252,7 +299,7 @@ When the `openai/codex-plugin-cc` plugin is installed, these slash commands are 
 /codex:rescue investigate why the tests started failing
 /codex:rescue fix the failing test with the smallest safe patch
 /codex:rescue --resume apply the top fix from the last run
-/codex:rescue --model gpt-6-luna --effort high summarize the flaky-test logs
+/codex:rescue --effort medium investigate flaky test
 /codex:rescue --background investigate the regression
 ```
 
