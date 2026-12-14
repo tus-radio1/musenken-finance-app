@@ -11,6 +11,7 @@ import {
   UserCog,
   HandCoins,
   History,
+  Vault,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -19,6 +20,7 @@ import {
   canManageMembers,
   canManageSubsidies,
   canViewBudgetPage,
+  canManageCashCounts,
 } from "@/lib/roles/permissions";
 import type { SidebarData } from "@/lib/sidebar-types";
 
@@ -41,6 +43,9 @@ export function useSidebarData(data: SidebarData) {
     // 表示判定はページ・Server Action と同じ lib/roles/permissions の関数
     ...(canViewBudgetPage(access)
       ? [{ href: "/budget", label: "予算管理", icon: PieChart }]
+      : []),
+    ...(canManageCashCounts(access)
+      ? [{ href: "/cash-box", label: "金庫の枚数", icon: Vault }]
       : []),
     ...(canManageSubsidies(access)
       ? [{ href: "/subsidies/manage", label: "支援金管理", icon: HandCoins }]

@@ -33,6 +33,7 @@ app/
     ledger/             出納帳（班別・部全体）
     members/            部員情報（manage/ は部員管理）
     budget/             予算管理
+    cash-box/           金庫の枚数
     settings/           設定
     admin/              廃止済み（users/page.tsx は notFound）
   actions.ts            取引系 Server Actions。領収書は receipt-upload-actions.ts で署名 URL を発行・確認
@@ -66,6 +67,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 部員情報 | `app/(authenticated)/members/page.tsx`、`components/members-table.tsx` | 完了 | |
 | 部員管理（追加・編集・退部・削除・PW リセット） | `app/(authenticated)/members/manage/*` | 完了 | 会計・部長・副部長・admin。追加時に「仮部員」ロールを自動付与（`members/manage/actions.ts:111`） |
 | 予算管理（年度予算・グループ追加・有効/無効・年度データ削除） | `app/(authenticated)/budget/*` | 完了 | 繰入金・収入（carryover）にも対応（`20260426130000_add_carryover_and_income.sql`） |
+| 金庫の枚数（#267） | `app/(authenticated)/cash-box/*`、`lib/cash-count.ts`、`supabase/migrations/20261220100000_issue267_cash_counts.sql`（テーブル `cash_counts`、RPC `get_cash_balances_as_of`） | 完了 | 会計・admin のみ閲覧・登録・編集・削除できる（画面・Server Action・RLS で制限）。数えた日ごとに 1 件の記録を残し、日本円は紙幣 4 種・硬貨 6 種の枚数を入力する。外貨は通貨（`lib/cash-count.ts` の `CASH_CURRENCIES`）・額面・枚数を行ごとに入力し、通貨別に合計する（日本円の合計には含めない）。日本円の合計と、数えた日時点の台帳上の金庫残高（種別 `cash` の財布で、日付がその日以前の承認以降の取引を合計）の差額を表示する。登録・更新・削除は変更履歴に「金庫の枚数」として残る |
 | 会計年度の自動切替 | `private.rollover_fiscal_year()` | 完了 | `pg_cron` から SQL を直接実行（`private.run_fiscal_year_rollover()` が内部で呼ぶ）。今日を含む年度がなければ Healthchecks に `/fail` が送られるため、年度を事前作成する |
 | 設定（パスワード変更・テーマ） | `app/(authenticated)/settings/*` | 完了 | |
 | 監査ログ | DB 行トリガー `private.audit_row_change()`、`lib/audit-log-display.ts`、`app/(authenticated)/audit-logs/page.tsx` | 完了 | 会計・admin 向け。支援金 RPC 操作は状態遷移・理由・区分を表示し、内部 `_rpc` メタデータを重複した差分項目として表示しない。管理者が自分の取引の承認内容を変えた履歴（`break_glass` マーカー、#72）は「確認対象」で絞り込め、強調表示される |
