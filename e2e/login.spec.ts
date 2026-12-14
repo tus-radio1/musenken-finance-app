@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./test";
 import { authPath, users } from "./support";
 
 test("unauthenticated home redirects to login and a bad password shows an error", async ({ page }) => {

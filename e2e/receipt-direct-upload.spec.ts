@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./test";
 import { authPath, groups, localAdmin, setupMetadata, transactionRow, uniqueDescription } from "./support";
 import { MAX_RECEIPT_FILE_SIZE_BYTES } from "../lib/receipt-upload";
 

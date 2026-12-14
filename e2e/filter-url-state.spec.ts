@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./test";
 import { authPath, users } from "./support";
 
 // Issue #85: filter state lives in the URL, survives a reload and can be cleared.

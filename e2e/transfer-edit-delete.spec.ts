@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./test";
 import {
   authPath, localAdmin, openLedger, setupMetadata, transactionRow, uniqueDescription,
 } from "./support";

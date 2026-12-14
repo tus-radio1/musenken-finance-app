@@ -255,6 +255,7 @@ Issue #74 で次の 3 つの spec を追加しました。いずれも専用の�
 - 申請や取引は固有の文字列を持たせ、`?q=` の検索 URL で探します。一覧の何番目かには頼りません。
 - 後始末は `test.afterEach` で行い、失敗したら例外を投げます。取引は `deleted_at` で論理削除し、部員は Auth ユーザーを BAN して論理削除し（削除はしません）、会計グループは `is_active = false` にします。
 - 新しいアカウントでのログインは、ランダムな `x-forwarded-for` を付けた新しいコンテキストで行います。ログインの回数制限が IP ごとにかかるためです。
+- `test` と `expect` は `@playwright/test` からではなく `e2e/test.ts` から import します。`e2e/test.ts` はどのテストでも CSP 違反（ブラウザのコンソールに出る Content Security Policy のエラー）を記録し、1 件でもあればテストを失敗させます。テスト中に `browser.newContext()` で開いたコンテキストも対象です（Issue #76）。
 - 新しい spec は、`--repeat-each=5 --retries=0` で 5 回続けて通ることを確認してから入れます。CI は `retries: 1` なので、flaky が見逃されないようにするためです。
 
 `initialize_member`（部員追加の RPC）は、`仮部員` という名前の全体ロールがちょうど 1 件であることを要求します。このロールは migration が作るので、global setup は同名の E2E 用ロールを作らず、既存のロールを使います。以前の実行で作られた E2E 用の複製（id が `e2e00000-0000-4000-8000-000000000016`）は、global setup が削除します。

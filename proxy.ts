@@ -1,6 +1,13 @@
 import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
 import {
+  CSP_HEADER,
+  NONCE_HEADER,
+  buildContentSecurityPolicy,
+  createNonce,
+  cspEnvironmentFromProcess,
+} from "@/lib/csp";
+import {
   PASSWORD_CHANGE_PATH,
   TEMP_PASSWORD_EXPIRED_REASON,
   evaluatePasswordChangeState,
@@ -73,15 +80,37 @@ function redirectTo(
 }
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
-  const { pathname } = request.nextUrl;
-
-  if (STATIC_EXTENSIONS.test(pathname)) {
+  if (STATIC_EXTENSIONS.test(request.nextUrl.pathname)) {
     return NextResponse.next();
   }
 
-  let response = NextResponse.next({
-    request,
-  });
+  // Next.js reads the nonce from the request's CSP header while rendering and
+  // puts it on its scripts; x-nonce lets Server Components pass it to others.
+  const nonce = createNonce();
+  const contentSecurityPolicy = buildContentSecurityPolicy(
+    nonce,
+    cspEnvironmentFromProcess(),
+  );
+  const forward = (): NextResponse => {
+    // Copy the headers at call time, so cookies set on the request are included.
+    const headers = new Headers(request.headers);
+    headers.set(NONCE_HEADER, nonce);
+    headers.set(CSP_HEADER, contentSecurityPolicy);
+    return NextResponse.next({ request: { headers } });
+  };
+
+  const response = await route(request, forward);
+  response.headers.set(CSP_HEADER, contentSecurityPolicy);
+  return response;
+}
+
+async function route(
+  request: NextRequest,
+  forward: () => NextResponse,
+): Promise<NextResponse> {
+  const { pathname } = request.nextUrl;
+
+  let response = forward();
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -93,9 +122,7 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
         },
         setAll(cookiesToSet, headers) {
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
-          response = NextResponse.next({
-            request,
-          });
+          response = forward();
           cookiesToSet.forEach(({ name, value, options }) =>
             response.cookies.set(name, value, options),
           );
