@@ -78,13 +78,13 @@ GitHub Actions の直近の実行は `gh run list --limit 12` と `gh run view 3
 
 - 実行契機: `develop` / `main` 向けの `pull_request` と、両ブランチへの `push`。同じ ref の古い実行は `concurrency` で取り消します。
 - `app` ジョブ（ubuntu、Node 22、npm キャッシュ）: `npm ci` → `npm run lint` → `npm run typecheck` → `npm test` → `npm run build`。ビルドにはダミーの Supabase 環境変数（`http://127.0.0.1:54321` と `dummy-*-key`）を渡しています。
-- `db` ジョブ: `supabase/setup-cli@v1`（2.120.0）を使い、`supabase start -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor` で起動します。auth、storage、PostgREST、postgres-meta は残します。続けて `supabase db reset --local`（全マイグレーションと `seed.sql`）、`supabase db lint --fail-on error` を実行し、最後に型のドリフトを検査します（`continue-on-error: true`）。
+- `db` ジョブ: `supabase/setup-cli@v3`（3.6.0）を使い、`supabase start -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor` で起動します。auth、storage、PostgREST、postgres-meta は残します。続けて `supabase db reset --local`（全マイグレーションと `seed.sql`）、`supabase db lint --fail-on error` を実行し、最後に型のドリフトを検査します（`continue-on-error: true`）。
 - `app` と `db` は独立したジョブです。アプリを実際の DB につないで動かす検証はありません。
 
 ### DB デプロイ（`ci.yml` の `db-changes`・`deploy-gate`・`deploy-db`。Issue #73 で `deploy-db.yml` から移行）
 
 - 以前は `deploy-db.yml` が `ci.yml` の成功を待たずに起動していました。実際に、初回の CI が失敗した develop のコミットで staging へのデプロイが成功した例が 3 件あります（`28aff04`、`1c2469d`、`47230df`。いずれも CI の失敗はインフラ起因で、再実行で通った）。
-- 現在は `develop` / `main` への push の CI で、`app`・`db`・`e2e` がすべて成功し、`db-changes` が「前回成功したデプロイからマイグレーションに差分あり」と判定した場合だけ、`deploy-gate`（先頭のコミットか、先頭までの差にマイグレーションの変更が無いかを確認）→ `deploy-db`（`supabase link` → `db push --dry-run` → `db push --yes`）の順に進みます。`develop` は `staging`、`main` は `production` の Environment です。
+- 現在は `develop` / `main` への push の CI で、`app`・`db`・`e2e` がすべて成功し、`db-changes` が「前回成功したデプロイからマイグレーションに差分あり」と判定した場合だけ、`deploy-gate`（先頭のコミットか、先頭までの差にマイグレーションの変更が無いかを確認）→ `deploy-db`（`supabase link` → `db push --dry-run --remote` → `db push --yes --remote`）の順に進みます。`develop` は `staging`、`main` は `production` の Environment です。
 - `workflow_dispatch` は廃止しました。再試行は CI の実行で `deploy-db` ジョブを再実行します（30 日以内）。本番の承認依頼も、この CI の実行の `deploy-db` ジョブに出ます。
 - `supabase/config.toml` は対象から外しました（`db push` はマイグレーションだけを適用するため）。
 - PR の `db` ジョブは `scripts/ci/check-migrations.sh` で、マイグレーションの順序と既存ファイルの不変性も検査します。
@@ -150,7 +150,7 @@ Environment にブランチ制限が無いため、任意のブランチ上の�
 
 **CI での DB と Auth の用意**（新しいジョブ `e2e`）:
 
-1. `supabase/setup-cli@v1`（2.120.0）で `supabase start` を実行します。除外するサービスは `db` ジョブと同じでよく、auth、storage、PostgREST、kong は残します。続けて `supabase db reset --local` を実行します。
+1. `supabase/setup-cli@v3`（3.6.0）で `supabase start` を実行します。除外するサービスは `db` ジョブと同じでよく、auth、storage、PostgREST、kong は残します。続けて `supabase db reset --local` を実行します。
 2. `supabase status -o env` からローカルの URL、anon key、service-role key を取り出し、`$GITHUB_ENV` に書き込みます。ローカル用の値なので secrets は要りません。
 3. **`NEXT_PUBLIC_*` はビルド時に埋め込まれる**ため、`app` ジョブのダミー値を流用せず、実際のローカルキーで `npm run build` してから `npm run start` します（Playwright の `webServer` から起動）。
 4. テストユーザーは Playwright の global setup で作ります。service-role クライアントの `auth.admin.createUser({ email: "<7桁>@ed.tus.ac.jp", password, email_confirm: true })` を呼び、`profiles` と `user_roles` に行を追加します。`seed.sql` は staging にも流すので、ログインできるユーザーを `seed.sql` に入れてはいけません。

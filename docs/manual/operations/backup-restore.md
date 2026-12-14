@@ -172,7 +172,7 @@ Settings → Environments で作る。Deployment branches は `main` のみ。Re
 
 1. B2 から、`COMPLETE` がある最新の `db/<日付>-<run_id>-<試行番号>/` を `./restore/` にコピーする（rclone か B2 の Web 画面）。`sha256sum -c SHA256SUMS` が通ることを確認する。
 2. `age -d -i <鍵> X.sql.gz.age | gunzip > X.sql` で、`roles`・`schema`・`data`・`migrations` の 4 つを復号する。
-3. 作業用のディレクトリで `supabase init` を実行し、`config.toml` のポートを変える（または開発用のスタックを止める）。CLI 2.120.0 で `supabase start` を実行する。マイグレーションは置かないので、Supabase 自身のスキーマだけができる。
+3. 作業用のディレクトリで `supabase init` を実行し、`config.toml` のポートを変える（または開発用のスタックを止める）。CLI 3.6.0 で `supabase start` を実行する。マイグレーションは置かないので、Supabase 自身のスキーマだけができる。
 4. 次の順に流す。`migrations.sql` は、`supabase_migrations` のテーブルを作ってから読み込む。
 
    ```bash

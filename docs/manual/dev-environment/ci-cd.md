@@ -17,7 +17,7 @@
 | --- | --- |
 | `db-changes` | `scripts/ci/db-deploy-needed.sh` を実行します。同じ環境（staging / production）へ最後に成功したデプロイのコミットと現在のコミットを比べ、`supabase/migrations/` に差分があるときだけ `deploy=true` にします。`github.event.before` との差分は使いません。直前の push で CI が失敗してマイグレーションが未適用のまま残っていても、次に緑になった push が拾うためです。比較の基準にするのは、同じ環境名・同じブランチ（`ref`）で、このリポジトリの GitHub Actions（`performed_via_github_app.slug` が `github-actions`）が書いた記録だけです。deployments API の `environment` による絞り込みは大文字小文字を区別しないため、`production` で問い合わせると Vercel の連携が作った `Production` の記録（`ref` がコミット sha）も返ります。それを基準にすると、DB に適用していないのに「適用済み」と誤判定するので除外しています。作成者のログイン名では絞りません（人が実行することもあるため）。履歴が分からないときと、記録のコミットが見つからないときはデプロイする側に倒します。GitHub API がエラーを返したときはジョブを失敗させ、黙ってスキップはしません。 |
 | `deploy-gate` | `scripts/ci/deploy-tip-check.sh` で、この実行がデプロイしてよいか確認します。実行中のコミットがブランチの先頭ならデプロイします。先頭が進んでいる場合は、新しいコミットが `supabase/migrations/` を変えていなければ（compare API で `ahead` かつ migrations に差分なし）、この実行がデプロイします。Dependabot の自動マージ（`github-actions[bot]` のコミット）や `[skip ci]` のコミットには push の CI が走らず、「新しい実行がデプロイする」が成り立たないためです。新しいコミットがマイグレーションを変えている場合と、履歴が分岐している場合は、新しい実行がデプロイを引き受けるので、この実行は進みません。CI の完了順とコミット順は一致しないため、遅れて終わった古い実行が、待機中の新しいデプロイを置き換えるのも防ぎます。API がエラーを返したときはジョブを失敗させ、黙ってスキップも黙ってデプロイもしません。 |
-| `deploy-db` | `staging`（`develop`）または `production`（`main`）の Environment で、`supabase link` → `db push --dry-run` → `db push --yes` を実行します。承認を待っている間にブランチが進んだ場合に備え、実行の直前に `deploy-gate` と同じ判定をもう一度行います。デプロイしてはいけない状態（先頭が進み、その間にマイグレーションが変わっている、など）なら成功扱いにせず失敗させます。成功扱いにすると、適用していないコミットのデプロイ記録が残り、後の判定を誤らせるためです。 |
+| `deploy-db` | `staging`（`develop`）または `production`（`main`）の Environment で、`supabase link` → `db push --dry-run --remote` → `db push --yes --remote` を実行します。承認を待っている間にブランチが進んだ場合に備え、実行の直前に `deploy-gate` と同じ判定をもう一度行います。デプロイしてはいけない状態（先頭が進み、その間にマイグレーションが変わっている、など）なら成功扱いにせず失敗させます。成功扱いにすると、適用していないコミットのデプロイ記録が残り、後の判定を誤らせるためです。 |
 
 - **本番の承認**: `production` Environment の required reviewers による承認は従来どおり必要です。承認依頼は「Deploy Supabase」ではなく、**CI の実行にある `deploy-db` ジョブ**に出ます。`main` へのマージから CI（約 10 分）が終わるまで、承認依頼は出ません。マイグレーションを含まないリリースでは `deploy-db` がスキップされ、承認依頼も出ません。
 - **手動実行は廃止**: `workflow_dispatch` はありません。失敗したデプロイを再試行するときは、その CI の実行で `deploy-db` ジョブを再実行します（Re-run jobs。緑だった同じコミットを再度デプロイします）。再実行できるのは実行から 30 日以内です。それを過ぎたら、`develop` / `main` への新しい緑の push（例: 空コミットの PR）で、未適用のマイグレーションがまとめて適用されます。赤いコミットを手動でデプロイする経路はありません。
@@ -94,7 +94,7 @@
 `main` へ直接 hotfix のマイグレーションを入れると、`develop` にはまだ無いため、次のリリース PR（`develop` → `main`）や `main` から `develop` へのバックマージで、`develop` 側のマイグレーションが `main` の最新より前に並びます。`db` ジョブの検査はこれを失敗にします（`db push` が拒否するのと同じ条件です）。次のどちらかで直します。
 
 1. リリース PR（`develop` → `main`）で止まった場合: `develop` 側の、まだ本番に適用されていないマイグレーションのバージョンを、`main` の最新より後に付け直します。staging に適用済みのものは、付け直すと別の版として二重に適用されるため、先に staging の状態を確認します。適用済みのファイルは変更しません。
-2. `main` の hotfix を `develop` へ取り込む PR で止まった場合: hotfix のファイルは本番に適用済みで変更できません。`develop` に既に新しいマイグレーションがあるなら、staging にはこの hotfix が無いので、`supabase db push --include-all` で順序の合わないファイルを適用する必要があります。適用順が環境ごとにずれるため、影響を確認したうえで慎重に使います。CI の `deploy-db` はこのオプションを使いません。
+2. `main` の hotfix を `develop` へ取り込む PR で止まった場合: hotfix のファイルは本番に適用済みで変更できません。`develop` に既に新しいマイグレーションがあるなら、staging にはこの hotfix が無いので、`supabase db push --include-all --remote` で順序の合わないファイルを適用する必要があります。適用順が環境ごとにずれるため、影響を確認したうえで慎重に使います。CI の `deploy-db` はこのオプションを使いません。
 
 いずれも、`develop` へマージして staging に適用する前に判断してください。
 

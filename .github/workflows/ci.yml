@@ -57,7 +57,7 @@ jobs:
         run: scripts/ci/check-migrations.sh "origin/$BASE_REF"
       - uses: supabase/setup-cli@v3
         with:
-          version: 2.120.0
+          version: 3.6.0
       - name: Start Supabase
         run: scripts/ci/supabase-start.sh
       - name: Apply all migrations and seed from scratch
@@ -100,7 +100,7 @@ jobs:
           cache: npm
       - uses: supabase/setup-cli@v3
         with:
-          version: 2.120.0
+          version: 3.6.0
       - name: Start local Supabase
         run: scripts/ci/supabase-start.sh
       - name: Apply all migrations and seed from scratch
@@ -236,7 +236,9 @@ jobs:
         run: scripts/ci/deploy-tip-check.sh --require
       - uses: supabase/setup-cli@v3
         with:
-          version: 2.120.0
+          version: 3.6.0
       - run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
-      - run: supabase db push --dry-run
-      - run: supabase db push --yes
+      # CLI v3: db commands target the local stack unless --remote; --yes is
+      # required for unattended hosted changes.
+      - run: supabase db push --dry-run --remote
+      - run: supabase db push --yes --remote
