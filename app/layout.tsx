@@ -3,6 +3,8 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/sonner";
 import { ThemeProvider } from "@/components/theme-provider";
+import { AppSpeedInsights } from "@/components/speed-insights";
+import { isSpeedInsightsEnabled } from "@/lib/speed-insights";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -38,6 +40,7 @@ export default function RootLayout({
           {children}
           <Toaster />
         </ThemeProvider>
+        {isSpeedInsightsEnabled() ? <AppSpeedInsights /> : null}
       </body>
     </html>
   );
