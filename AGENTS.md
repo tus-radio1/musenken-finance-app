@@ -1,26 +1,48 @@
-# Project — Agent Instructions
+# Musenken Finance App — Agent Instructions
 
 Root instructions that every agent runtime loads automatically (Claude Code,
-Codex, Antigravity, and other CLIs that read `AGENTS.md`). This file belongs to
-the project: `/start-project` converts it once, and template updates never
-rewrite it afterwards. Template policy lives under `.claude/` and is listed in
-Orchestra References.
+Codex, Antigravity, and other CLIs that read `AGENTS.md`). This file belongs
+to the project; template updates never rewrite it. Template policy lives
+under `.claude/` and is listed in Orchestra References.
 
 ## Project
 
-_Not initialized — run `/start-project` to convert this file into the
-project's own instructions._
+The club's finance application, built with Next.js and Supabase. Members submit expense and subsidy applications with receipts; the treasurer (会計) and administrators approve them and keep the per-group and club-wide ledgers, budgets, and wallet balances. Frontend on Vercel; database migrations deploy through GitHub Actions. Design: `.claude/docs/DESIGN.md`; Japanese manuals: `docs/manual/`.
+
+Layout:
+
+- `app/` - Next.js App Router pages and Server Actions (`app/(authenticated)/` holds the signed-in screens)
+- `components/` - UI components (`components/ui/` is shadcn/ui)
+- `lib/` - authorization, schemas, data access, and aggregation logic
+- `utils/supabase/` - Supabase client factories
+- `supabase/` - local config, `migrations/`, `seed.sql`, `functions/`
+- `tests/` - Vitest suite; `e2e/` - Playwright specs
+- `scripts/` - CI helpers and maintenance scripts
+- `docs/manual/` - Japanese manuals (specs, operations, status)
 
 ## Commands
 
-_Not initialized — `/start-project` lists only the commands the repository
-declares._
+- Install dependencies: `npm ci`
+- Dev server: `npm run dev`
+- Lint: `npm run lint`
+- Type check: `npm run typecheck`
+- Unit tests: `npm test`
+- Unit tests with coverage: `npm run test:coverage`
+- E2E tests: `npm run e2e`
+- Production build: `npm run build`
+- Start local Supabase: `npm run db:start`
+- Stop local Supabase: `npm run db:stop`
+- Show local Supabase endpoints and keys: `npm run db:status`
+- Reapply migrations and seed locally: `npm run db:reset`
+- Regenerate database types: `npm run db:types`
 
 ## Conventions
 
 - Think and reason in English.
 - Write code, identifiers, comments, commands, and technical documents in English.
 - Communicate with the user in Japanese.
+- Commit messages are one Japanese sentence describing the user-visible outcome, ending with the issue number, e.g. `…できるようにする（#72）`.
+- Branch from `develop` as `<type>/issue-<N>-<slug>` (`feat`, `fix`, `perf`, `chore`) and open pull requests against `develop`; production releases merge `develop` into `main`.
 
 ## Agent Roles
 
