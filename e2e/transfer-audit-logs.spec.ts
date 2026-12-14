@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./test";
 import {
   authPath, localAdmin, openLedger, setupMetadata, transactionRow, uniqueDescription,
 } from "./support";

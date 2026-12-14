@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./test";
 import { authPath, submitExpense, transactionRow, uniqueDescription } from "./support";
 
 test.use({ storageState: authPath("memberA") });

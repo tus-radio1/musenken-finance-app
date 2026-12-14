@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./test";
 import { authPath, localAdmin, seedSubsidyItem, setupMetadata, uniqueDescription } from "./support";
 
 test.describe("subsidy status RPC workflow", () => {

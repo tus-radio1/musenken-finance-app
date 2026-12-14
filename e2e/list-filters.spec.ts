@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./test";
 import type { Database } from "../lib/database.types";
 import { authPath, groups, localAdmin, setupMetadata, transactionRow } from "./support";
 

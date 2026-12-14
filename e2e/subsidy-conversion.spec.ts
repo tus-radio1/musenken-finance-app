@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request } from "./test";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { authPath, groups, localAdmin, localUserClient, openLedger, seedExpense, seedSubsidyItem, setupMetadata, transactionRow, uniqueDescription } from "./support";
