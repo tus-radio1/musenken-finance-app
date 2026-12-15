@@ -39,7 +39,7 @@ RLS ポリシーの評価は、マイグレーション `20261222100000_issue79_
 | 項目 | 現状 | 根拠 |
 |------|------|------|
 | フレームワーク | Next.js 16.0.10（App Router、`next build --webpack`）、React 19.2 | `package.json` |
-| レンダリング | 認証後の全ページが動的 SSR（`ƒ`）。静的なのは `/login`、`/_not-found`、`/admin/users` だけ | 下記ビルド結果 |
+| レンダリング | 認証後の全ページが動的 SSR（`ƒ`）。静的なのは `/login`、`/_not-found`、`/admin/users` だけ（`/admin/users` のページは #82 で削除） | 下記ビルド結果 |
 | 認証 | `proxy.ts`（旧 middleware）が全リクエストで `supabase.auth.getUser()` を呼ぶ。各ページと各 Server Action も、それぞれ `getUser()` を呼び直す | `proxy.ts:92-94`, `lib/auth/context.ts:30-32` |
 | データ取得 | Server Component から `@supabase/ssr` で直接クエリする。出納帳の切替・再取得は Server Action（`fetchLedgerTransactions`）経由 | `app/(authenticated)/ledger/actions.ts:32-211` |
 | サーバーキャッシュ | `unstable_cache` を使うのは `accounting_groups`（3600 秒）、`fiscal_years`（300 秒）、`system_config`（3600 秒）だけ。予算系の更新では `updateTag` で無効化している | `lib/cache.ts:17-55`, `lib/system-config.ts:23-39`, `app/(authenticated)/budget/actions.ts` |

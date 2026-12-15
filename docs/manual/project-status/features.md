@@ -1,4 +1,4 @@
-# 実装状況インベントリ（初回調査 2026-10-22 / 閲覧方針を 2026-12-05 更新）
+# 実装状況インベントリ（初回調査 2026-10-22 / 閲覧方針を 2026-12-05 更新 / Issue・旧画面を 2026-12-15 更新）
 
 このドキュメントは、TODO リストを作るための現状把握用です。記載内容はすべて、リポジトリ内のファイルと、この調査で実行したコマンド（`git log`、`gh issue list`、`gh pr list`、`grep` など）の結果にもとづいています。テストや CI、UI デザイン、パフォーマンスの監査は対象外です。
 
@@ -72,7 +72,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 会計年度の自動切替 | `private.rollover_fiscal_year()` | 完了 | `pg_cron` から SQL を直接実行（`private.run_fiscal_year_rollover()` が内部で呼ぶ）。今日を含む年度がなければ Healthchecks に `/fail` が送られるため、年度を事前作成する |
 | 設定（パスワード変更・テーマ） | `app/(authenticated)/settings/*` | 完了 | |
 | 監査ログ | DB 行トリガー `private.audit_row_change()`、`lib/audit-log-display.ts`、`app/(authenticated)/audit-logs/page.tsx` | 完了 | 会計・admin 向け。支援金 RPC 操作は状態遷移・理由・区分を表示し、内部 `_rpc` メタデータを重複した差分項目として表示しない。管理者が自分の取引の承認内容を変えた履歴（`break_glass` マーカー、#72）は「確認対象」で絞り込め、強調表示される |
-| 旧 admin 画面 | `app/(authenticated)/admin/users/page.tsx`、`admin/actions.ts`、`admin/create-user.ts` | 廃止 | ページは `notFound()`。`setGlobalAdmin` などの Server Action は `lib/validations.ts` 以外から参照されておらず、デッドコード |
+| 旧 admin 画面 | （削除済み） | 廃止 | `admin/actions.ts`・`admin/create-user.ts` は 2026-10-24 に、`notFound()` を返すだけだった `admin/users/page.tsx` は #82 で削除した。`/admin/users` は存在しないルートとして 404 になる。`app/(authenticated)/admin/` には今、財布の管理（`financial-accounts`）と監視（`monitoring`）がある |
 | Tier 7（仮部員・OB/OG）のアクセス制限 | `lib/roles/permissions.ts`、`supabase/migrations/20261204180000_enforce_read_visibility.sql` | 完了 | `仮部員`・`OB`・`OG`・`OB・OG` は他ロールより優先。共有台帳・部員情報・他人の申請は閲覧不可。自分の既存申請と領収書は閲覧のみで、新規申請や編集は不可。詳細は[閲覧方針](../security/visibility-policy.md) |
 
 ## データモデルと権限
@@ -138,14 +138,28 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 | 2026-04 | #24, #25 | 支援金申請の編集項目追加、使用時期、繰入金・収入対応 |
 | 2026-03〜04 | （コミットのみ） | 領収書のファイル名にタイムスタンプ付与、対応形式の拡張、古い領収書ファイルの削除、セキュリティヘッダー、会計年度の自動更新 |
 
-`develop` のアプリ機能に関する最後の変更は 2026-08-06（#35）で、それ以降は開発環境と CI の整備が中心です。
+初回調査（2026-10-22）の時点では、`develop` のアプリ機能に関する最後の変更は 2026-08-06（#35）で、それ以降は開発環境と CI の整備が中心でした。その後の機能追加は上の機能表と [roadmap.md](roadmap.md) にあります。
 
 ## 未解決の Issue・PR
+
+2026-12-15 時点の `gh issue list --state open` は 5 件です。
+
+| Issue | 内容 |
+|-------|------|
+| [#79](https://github.com/tus-radio1/musenken-finance-app/issues/79) | 本番の Web Vitals を計測する（Speed Insights）と RLS の評価を最適化する |
+| [#80](https://github.com/tus-radio1/musenken-finance-app/issues/80) | UI 統一の段階 4（表とカードの共通ラッパー、サイドバーの共通化、日本語フォント） |
+| [#82](https://github.com/tus-radio1/musenken-finance-app/issues/82) | project-status ドキュメントの更新と、未使用コードの整理 |
+| [#264](https://github.com/tus-radio1/musenken-finance-app/issues/264) | 領収書データアップロード時に、自動で申請項目の内容を推定し、オートフィルを行えるようにする。 |
+| [#276](https://github.com/tus-radio1/musenken-finance-app/issues/276) | Supabase CLI v4 に向けて非推奨の指定を置き換える |
+
+2026-12-03 のシステム調査で起票した Issue（#61〜#88）の状況は [roadmap.md](roadmap.md#2026-12-03-のシステム調査で起票した-issue) にあります。
+
+初回調査（2026-10-22）の時点の記録:
 
 - `gh issue list --state open --limit 50`: **0 件**（`gh auth status` でログイン済みを確認したうえで空の結果）
 - `gh pr list --state open`: **0 件**
 - 参考までに、クローズ済みの Issue は #2・#4〜#7 の 5 件で、すべて 2026-03-25 にクローズされています（学籍番号検索エラー、経費申請の詳細閲覧・編集、支援金の新規申請不可、`/admin/users` の削除、「申請拒否」に変更できない問題）
-- 利用者から要望が出ている「領収書の D&D アップロード」は Issue として登録されていません
+- 利用者から要望が出ている「領収書の D&D アップロード」は Issue として登録されていません（2026-10-24 に対応済み）
 
 ## コード中の TODO
 
@@ -154,7 +168,7 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 コメントで将来対応が示唆されている箇所は次のとおりです。
 
 - 資金移動は `create_transfer` 内で両行を作成時に承認する（2026-10-25 対応）
-- `lib/rate-limit.ts:8-9`: インメモリ実装なので、複数インスタンス環境では Redis などが必要、という注記
+- ~~`lib/rate-limit.ts:8-9`: インメモリ実装なので、複数インスタンス環境では Redis などが必要、という注記~~ 2026-10-24 に Supabase の固定窓カウンターへ永続化し、この注記はなくなった
 
 ## 領収書アップロード（現行フローと過去の改修記録）
 

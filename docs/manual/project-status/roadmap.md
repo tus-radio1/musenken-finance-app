@@ -1,7 +1,7 @@
-# 開発ロードマップ（2026-10-25 時点）
+# 開発ロードマップ（2026-10-25 作成 / 2026-12-15 更新）
 
 `develop`（`b04402e`）の調査結果をもとに、これからやることを優先度順に並べたものです。
-各項目の根拠は同じディレクトリの調査メモにあります。
+各項目の根拠は同じディレクトリの調査メモにあります。対応が済んだ項目は、消さずに取り消し線と「対応済み」で残しています。
 
 | メモ | 内容 |
 |------|------|
@@ -12,25 +12,44 @@
 | [performance.md](performance.md) | ボトルネック候補と改善順序 |
 | [refactoring.md](refactoring.md) | リファクタリング候補と実施順序 |
 
-## 現状の要約
+## 現状の要約（2026-12-15 時点）
 
-- 主要機能（支出申請・承認・帳簿・補助金・予算・部員管理）は動いています。8 月の #35 以降、アプリの機能は変わっておらず、開発環境と CI の整備（#36〜#38）だけが進んでいます。
-- CI は lint・typecheck・unit test・build・DB マイグレーション検証まで動いています。テストは `lib/` の純粋関数 161 件だけで、E2E テスト、Server Action のテスト、RLS のテストはありません。
-- **権限まわりに重大な穴が 3 件あります**（下の P0）。D&D などの機能追加より先に塞ぐべきです。
+- 主要機能（支出申請・承認・帳簿・補助金・予算・部員管理）に加えて、資金移動、変更履歴、財布の選択と管理、金庫の枚数、承認待ちの一覧などが動いています。機能の一覧は [features.md](features.md) にあります。
+- CI は `app`（lint・typecheck・カバレッジ下限つきの unit test・build）、`db`（マイグレーション検証・型ドリフト検査・pgTAP）、`e2e`（Playwright）の 3 ジョブで、3 つとも `develop`・`main` の必須チェックです。
+- テストの量: Vitest 135 ファイル・2404 件（Server Action 26 ファイル、ページ 7 ファイル、コンポーネント 22 ファイルを含む）、pgTAP 56 ファイル、Playwright 24 spec・211 件（3 つの画面幅の合計）。詳細は [testing-ci.md](testing-ci.md#2026-12-15-時点の現状)。
+- 下の P0（セキュリティ・データ破損）は 7 件すべて対応済みです。
+
+### 2026-12-03 のシステム調査で起票した Issue
+
+2026-12-03 に Claude Code でシステム全体を調査し、見つかった問題を #61〜#88 の Issue に分けました。2026-12-15 時点で、残っているのは次の 3 件です。
+
+| Issue | 内容 |
+|-------|------|
+| [#79](https://github.com/tus-radio1/musenken-finance-app/issues/79) | 本番の Web Vitals を計測する（Speed Insights）と RLS の評価を最適化する |
+| [#80](https://github.com/tus-radio1/musenken-finance-app/issues/80) | UI 統一の段階 4（表とカードの共通ラッパー、サイドバーの共通化、日本語フォント） |
+| [#82](https://github.com/tus-radio1/musenken-finance-app/issues/82) | project-status ドキュメントの更新と、未使用コードの整理（このドキュメントの更新） |
+
+ほかの 25 件（#61〜#78、#81、#83〜#88）はクローズ済みです。一覧は [GitHub の Issue 検索](https://github.com/tus-radio1/musenken-finance-app/issues?q=is%3Aissue+%222026-12-03+%E3%81%AE%E3%82%B7%E3%82%B9%E3%83%86%E3%83%A0%E8%AA%BF%E6%9F%BB%22) で見られます。
+
+### 2026-10-25 時点の要約（当時の記録）
+
+- 主要機能は動いていましたが、8 月の #35 以降、アプリの機能は変わっておらず、開発環境と CI の整備（#36〜#38）だけが進んでいました。
+- テストは `lib/` の純粋関数 161 件だけで、E2E テスト、Server Action のテスト、RLS のテストはありませんでした。
+- 権限まわりに重大な穴が 3 件ありました（下の P0。すべて対応済み）。
 
 ## P0: すぐ直す（セキュリティ・データ破損）
 
 | # | 内容 | 箇所 | 工数感 |
 |---|------|------|--------|
-| S1 | 部員管理権限を持つ人が、任意のロール（全体管理者を含む）を付与できる | `app/(authenticated)/members/manage/actions.ts` `updateMember` | S |
-| S2 | 補助金の自分の申請を更新するときに生の `values` を展開しているため、`status`・`approved_amount`・`applicant_id` を書き換えられる | `app/(authenticated)/subsidies/actions.ts:186-187` | S |
+| S1 | ~~部員管理権限を持つ人が、任意のロール（全体管理者を含む）を付与できる~~ **対応済み（2026-10-22、`d01a1e0`）**：管理者以外は委任できるロールだけを付与・解除できる（`lib/roles/assignment.ts` の `isDelegableRole`・`planRoleSync`）。変更は操作者の権限で動く RPC で一括して反映する | `app/(authenticated)/members/manage/actions.ts` `updateMember` | 解消 |
+| S2 | ~~補助金の自分の申請を更新するときに生の `values` を展開しているため、`status`・`approved_amount`・`applicant_id` を書き換えられる~~ **対応済み（2026-10-22、`d01a1e0`）**：スキーマで検証した項目だけを書き込み、未知のキーは捨てる。DB でも申請者による保護列の書き換えを拒否する | `app/(authenticated)/subsidies/actions.ts` `updateMySubsidyItem` | 解消 |
 | S3 | ~~クライアント指定のパスやファイル名で他人の領収書を削除・上書きできる~~ **対応済み（2026-12-10）**：パスはサーバー生成、署名 URL は `upsert: false` とし、完了時に所有権とオブジェクトメタデータを確認 | `app/receipt-upload-actions.ts` | 解消 |
 | S4 | ~~`receipts` バケットが public 設定で、URL を知っていれば誰でも閲覧できる~~ **対応済み**：バケットを private にし、閲覧はログイン確認後に発行する 5 分間の署名付き URL のみにした（`GET /api/receipts`）。デプロイはアプリを先、マイグレーションを後にすること | `supabase/migrations/20261022130000_make_receipts_bucket_private.sql`、`app/api/receipts/route.ts` | M |
 | B1 | ~~Server Actions の受信上限により 10MB の PDF が失敗する~~ **対応済み（2026-12-10）**：ファイル本体をブラウザから署名 URL で Storage に直接送信し、Server Action の body size override を削除。Storage 上限を 10,485,760 bytes に統一 | `lib/receipt-upload-controller.ts`、`app/receipt-upload-actions.ts`、`20261210130000_reconcile_receipts_bucket_limits.sql` | S |
-| B2 | Safari・iOS では WebP に変換できず、中身が PNG のファイルを `.webp` として保存している | `lib/image.ts:52-77` | S |
-| B3 | 領収書を差し替えるとき、古いファイルを先に削除しているため、アップロードが失敗すると参照先が消える | `app/actions.ts:129-152` | S |
+| B2 | ~~Safari・iOS では WebP に変換できず、中身が PNG のファイルを `.webp` として保存している~~ **対応済み（2026-10-22、`d01a1e0`）**：WebP で出力できたときだけ WebP とし、できないブラウザでは JPEG で保存する | `lib/image.ts` | 解消 |
+| B3 | ~~領収書を差し替えるとき、古いファイルを先に削除しているため、アップロードが失敗すると参照先が消える~~ **対応済み（2026-10-22、`d01a1e0`）**：新しいファイルを取引に関連付けたあとで、どこからも参照されていないことを確かめてから古いファイルを消す（`lib/receipt-storage.ts` の `removeReplacedReceipt`） | `app/actions.ts` `updateTransaction` | 解消 |
 
-S1〜S3 では service-role クライアントを使っているため、RLS で防げません。本番環境に悪用の痕跡がないかの確認もあわせて検討してください。
+S1〜S3 では service-role クライアントを使っていたため、RLS で防げませんでした。修正前の期間に本番環境で悪用された痕跡がないかの確認は、このドキュメントの範囲では記録がありません。
 
 ## P1: 次にやる
 
@@ -50,10 +69,11 @@ S1〜S3 では service-role クライアントを使っているため、RLS で
 - **対応済み（2026-10-25）**：`deleteMember` は未キャッシュの権限確認と DB の `soft_delete_member` RPC で、ロール解除・プロフィールの論理削除・監査記録を一括実行する。管理者・会計・部長・副部長が利用でき、自己削除は禁止。非管理者は管理者・会計・役員・班ロールなど委任できないロールの保持者を削除できない。Auth ユーザーを物理削除せず ban し、取引・履歴・氏名を保持する。ban 失敗時は同じ確認画面から再実行でき、管理者または元の操作者による RPC 再実行は監査を重複させない。
 
 ### 2. CI・E2E テストの整備
-- **段階 1 の初回分を実装**：ローカル Supabase 上の Playwright 12 テストと CI の `e2e` ジョブを追加。実行方法は [testing-ci.md](testing-ci.md#e2e-の実行方法)。段階 0 の coverage 下限・Node 固定も追加し、`e2e` の必須チェック化は安定後に行う。
-- CI の補強：カバレッジの下限を設定する、`.nvmrc` で Node を固定する、main への PR にレビュー承認を必須にする、staging・Production 環境にブランチ制限をかける。~~`deploy-db.yml` を CI 成功後に動かす。~~ **対応済み（Issue #73）**：DB デプロイを `ci.yml` に統合し、`app`・`db`・`e2e` が成功した同じコミットでだけ実行する。本番の承認依頼は CI の実行の `deploy-db` ジョブに出る。PR の `db` ジョブでマイグレーションの順序と既存ファイルの不変性も検査する。GitHub 側の設定（ブランチ制限、シークレットの移動）は残っている。
-- Playwright で E2E を導入する。ローカルの Supabase を使い、テストユーザーは global setup で作成する（`seed.sql` は staging にも適用されるため使わない）。最初に通す流れ：ログイン → 領収書付きの申請 → 承認・却下 → 帳簿への反映、そして権限の境界。
-- RLS の pgTAP テストと、Server Action の結合テストを追加する。
+- **段階 1 の初回分を実装**：ローカル Supabase 上の Playwright 12 テストと CI の `e2e` ジョブを追加。実行方法は [testing-ci.md](testing-ci.md#e2e-の実行方法)。段階 0 の coverage 下限・Node 固定も追加した。
+  - **2026-12-15 時点**：24 spec・211 件（`desktop`・`tablet`・`mobile` の合計）まで増え、`e2e` は 2026-12-04 から必須チェック。
+- CI の補強：カバレッジの下限を設定する、`.nvmrc` で Node を固定する、main への PR にレビュー承認を必須にする、staging・Production 環境にブランチ制限をかける。~~`deploy-db.yml` を CI 成功後に動かす。~~ **対応済み（Issue #73）**：DB デプロイを `ci.yml` に統合し、`app`・`db`・`e2e` が成功した同じコミットでだけ実行する。本番の承認依頼は CI の実行の `deploy-db` ジョブに出る。PR の `db` ジョブでマイグレーションの順序と既存ファイルの不変性も検査する。GitHub 側の設定も #73 で済んだ：Environment のデプロイ元を `Production` は `main`、`staging` は `develop` に制限し、Supabase の secret を Environment ごとに移した。PR の承認は 1 人で開発しているため必須にせず（承認 0 件）、代わりに Ruleset から管理者のバイパスを外した。
+- ~~Playwright で E2E を導入する。ローカルの Supabase を使い、テストユーザーは global setup で作成する（`seed.sql` は staging にも適用されるため使わない）。最初に通す流れ：ログイン → 領収書付きの申請 → 承認・却下 → 帳簿への反映、そして権限の境界。~~ **対応済み**（上記）。
+- ~~RLS の pgTAP テストと、Server Action の結合テストを追加する。~~ **対応済み**：pgTAP は `supabase/tests/database/` に 56 ファイルあり、CI の `db` ジョブで実行する。Server Action はモックを使う単体テスト（`tests/actions/`、26 ファイル）として追加した。ローカル Supabase につなぐ Server Action の結合テストは作らず、実 DB を通す確認は E2E が担う。
 
 ### 3. 領収書の D&D エリア（ユーザー要望）
 - **対応済み（2026-10-24）**: 共通の `FileDropzone` / `useReceiptUpload` に6か所を集約。複数ファイルは全件拒否し、形式・10MB制限を選択時と送信時に検証します。
@@ -64,7 +84,7 @@ S1〜S3 では service-role クライアントを使っているため、RLS で
 - B1〜B3 と S3 は同じ処理経路にあるため、この作業とまとめて直すのが効率的です。
 
 ### 4. 書き込みの整合性
-- R6: ロールの入れ替え、補助金のステータス変更と取引の削除、班年度の削除など、複数ステップの書き込みをトランザクション化（RPC）する。
+- ~~R6: ロールの入れ替え、補助金のステータス変更と取引の削除、班年度の削除など、複数ステップの書き込みをトランザクション化（RPC）する。~~ **対応済み（[#65](https://github.com/tus-radio1/musenken-finance-app/issues/65)、2026-12-04）**。
 
 ## P2: その後にやる
 
@@ -72,17 +92,17 @@ S1〜S3 では service-role クライアントを使っているため、RLS で
   - 既存の孤立ファイル（2026-10-25 時点で 58 件、約 11.8MB）は容量が小さいため削除せず残す（ユーザー決定、2026-10-25）。今後はこれ以上増やさない運用とする。
 - **対応中（Issue #183）**：領収書アップロードの強化。
   - 完了: 添付時の DB ガード（実在・サイズ・MIME・所有者・確認済みを検査）と、24 時間の保持期間を決めた清掃候補の関数（マイグレーション `20261224100000`）。
-  - 完了（本 PR）: 添付されなかったアップロードを 24 時間後に削除する日次ジョブ（`receipt-cleanup.yml`、既定は dry-run）、孤立ファイルレポートの拡張（提出履歴・削除対象の記録・アップロード記録の状態・存在しない参照先）。
+  - 完了（PR #288）: 添付されなかったアップロードを 24 時間後に削除する日次ジョブ（`receipt-cleanup.yml`、既定は dry-run）、孤立ファイルレポートの拡張（提出履歴・削除対象の記録・アップロード記録の状態・存在しない参照先）。
   - 残り: アプリ側の記録の書き込みと完了時の先頭 byte の確認、本番の GitHub 設定（Environment・secret・変数・Healthchecks）と dry-run → 適用への切り替え。段取りは [監視の手順](../operations/monitoring.md#6-receipt-cleanup-daily)。
   - 上の 58 件を削除しない決定は変わらない。自動削除の対象は、記録のある新しいアップロードだけである（[詳細](features.md#領収書アップロードの強化issue-183)）。
 
 - **対応済み（2026-10-24）**：IP 取得を共通化し、レート制限を Supabase の固定窓カウンターに永続化。ログインは IP 20 回・学籍番号 5 回/15 分、アップロード 10 回/時、パスワードリセット 3 回/15 分を適用し、DB 障害時はログを残して許可する。未使用の旧 admin アクション 2 ファイルも削除した。
 
 ### UI・デザインの統一（4 段階）
-1. 意味を持つ色トークン（success・warning・info）、Badge のバリアント、ステータス表記の一元化。
-2. `PageShell`・`PageHeader`、`(authenticated)/loading.tsx`、`AccessDenied`・`ErrorState`・`EmptyState` を作り、年度セレクタを統合する。
+1. ~~意味を持つ色トークン（success・warning・info）、Badge のバリアント、ステータス表記の一元化。~~ **対応済み**：色トークンは `app/globals.css`、ステータス表記は `lib/status-display.ts` に集約。
+2. ~~`PageShell`・`PageHeader`、`(authenticated)/loading.tsx`、`AccessDenied`・`ErrorState`・`EmptyState` を作り、年度セレクタを統合する。~~ **対応済み**：`components/layout/page-shell.tsx`、`components/feedback/`、`app/(authenticated)/loading.tsx`。
 3. ~~既存画面への適用：`confirm()` を ConfirmDialog に置き換える、アクセシビリティを修正する（ラベルの紐づけ、アイコンボタンの名前、コントラスト）、色の直接指定を置き換える。~~ **対応済み（2026-10-24）**：フォームダイアログを `sm:max-w-4xl`、確認ダイアログを `sm:max-w-md` に統一。領収書・書類を添付するフォームは PC（1024px 以上）で「左に入力欄、右に書類」の 2 ペインにし、1366×768 でもスクロールせずに収まるようにした。送信ボタンは共通のフッターで右寄せにし、ConfirmDialog、ラベル関連付け、アイコン名と装飾アイコンの扱い、意味色トークンへの置き換えを反映した。
-4. 任意：表とカードを切り替える共通ラッパー、サイドバーの共通化、日本語フォント。
+4. 任意：表とカードを切り替える共通ラッパー、サイドバーの共通化、日本語フォント。→ [#80](https://github.com/tus-radio1/musenken-finance-app/issues/80) で対応予定。
 
 ダイアログ幅のルールは `components/layout/page-shell.tsx` の `DIALOG_WIDTH_CLASS` に集約する。`confirm` は `sm:max-w-md`、`form` は `sm:max-w-4xl`。一覧テーブルを収めるダイアログができた場合のみ `wide` の追加を検討する。
 
@@ -91,13 +111,13 @@ S1〜S3 では service-role クライアントを使っているため、RLS で
 - ~~出納帳の重複取得を削減。~~ **対応済み（2026-10-24）**：初回読み込み全体で18→11通信、直列11→5段。SSR 単体では10→11通信・7→5段（コード上の9段→5段）。サイドバーを SSR へ移した分を含むため、SSR と読み込み全体を区別する。
 - ~~SSR の認証・ロールを React `cache()` で共有し、サイドバーをサーバー取得、独立クエリを並列化。~~ Server Action の毎回の認証・権限確認は維持。proxy は署名鍵方式が未確認で、認証・リダイレクトの挙動を維持するため `getUser()` を継続する。
 - 全ルートの初回通信数：ホーム10→8、経費8→6、予算9→7、支援金9→7、支援金管理11→9、部員8→7、部員管理10→8、設定7→5（warm メタデータ、初期 hydration を含む）。[性能の記録](performance.md#p2-対応結果2026-10-24) と [条件別の計測台帳](../../../.claude/docs/research/p2-performance-inventory.md) を参照。
-- 次は本番の TTFB・LCP・INP と p50/p95 を確認し、プリフェッチ・Realtime・Server Action の再取得を別々に計測する。
+- 次は本番の TTFB・LCP・INP と p50/p95 を確認し、プリフェッチ・Realtime・Server Action の再取得を別々に計測する。→ [#79](https://github.com/tus-radio1/musenken-finance-app/issues/79) で対応中。Speed Insights の導入（PR #278）と RLS の評価の最適化（PR #279）は済み、本番の計測値の確認が残っている。
 
 ### 機能の欠落
 - ~~振替フォーム（`TransferForm`）を画面に組み込む。~~ **対応済み（2026-10-25）**：部全体出納帳に会計・admin のみ表示。資金移動は作成時に両行を承認し、承認者・承認日時と登録履歴を一括保存する。片側だけの編集・削除・承認は画面と Server Action から禁止。通常取引の自己承認禁止は維持する。
 - ~~監査ログの閲覧画面を作る。~~ **対応済み（2026-10-25）**：会計・admin 向けの「変更履歴」を追加。対象・操作・変更者・期間で絞り込み、50件ずつ表示する。変更項目だけを展開でき、削除済み部員の名前も参照する。
 - ~~口座マスタ（`financial_accounts`）の管理画面。~~ **対応済み（#81）**：管理者向けの「財布の管理」（`/admin/financial-accounts`）で、追加・名前の変更・停止・再開ができる。当初は**ユーザー判断で延期（2026-10-25）**し、既存の金庫・銀行口座を使っていた。
-  - **2026-12-03 ユーザー確認**：金庫と口座は分けて管理するのが本来の仕様。取引フォームで財布を選べず（どの画面も `financialAccounts` を渡していない）、すべて金庫に記録される現在の動作は意図していない。延期したのはマスタの管理画面だけで、取引ごとの財布の選択は別に対応が必要。
+  - **2026-12-03 ユーザー確認**：金庫と口座は分けて管理するのが本来の仕様。取引フォームで財布を選べず（どの画面も `financialAccounts` を渡していない）、すべて金庫に記録される現在の動作は意図していない。延期したのはマスタの管理画面だけで、取引ごとの財布の選択は別に対応が必要。→ **対応済み（#94）**：会計・管理者が取引の登録・編集・承認時に財布を選べる（[features.md](features.md) の「取引財布の選択・訂正」行）。
 - ~~未使用コードを削除する：`app/(authenticated)/admin/actions.ts`、`admin/create-user.ts`。~~ 上記 P2 対応で削除済み。
 - ~~部全体の班を名前 `"部全体"` で判定している箇所（`components/ledger-view.tsx:127`）を、`type === "club"` での判定に揃える。~~ PR-A（R4）で対応済み。
 
@@ -109,7 +129,7 @@ S1〜S3 では service-role クライアントを使っているため、RLS で
 
 ## 決めてもらう必要があること
 
-1. 補助金の `approved` の表示名（「審査通過」か「承認済」か）。
+1. ~~補助金の `approved` の表示名（「審査通過」か「承認済」か）。~~ 決定済み：「審査通過」（`lib/status-display.ts`）。経費の `approved` は「承認済」のまま。
 2. ~~一般部員・Tier 7・添付書類の閲覧範囲。~~ 決定済み：[データの閲覧範囲](../security/visibility-policy.md)。
 3. ~~`receipts` バケットを private にして、署名付き URL に移行するか。~~ 決定・対応済み（S4）。署名 URL の発行は閲覧可能な論理削除されていない参照行に限定する（[方針](../security/visibility-policy.md#領収書根拠書類)）。
 4. ~~Vercel の関数リージョンの確認。~~ 解決済み（2026-10-24）：Vercel `sin1` と Supabase `ap-southeast-1` が一致し、変更不要。
