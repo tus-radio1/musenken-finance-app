@@ -543,6 +543,9 @@ RESET ROLE;
 -- savepoint with deferred constraints, observed, and rolled back.
 SAVEPOINT pr6_wrong_sign;
 SET CONSTRAINTS ALL DEFERRED;
+-- #183: this crafted fixture is written as the migration owner, so drop the
+-- end-user claims left by the previous act() (the savepoint rollback restores them).
+SELECT set_config('request.jwt.claims', '', true);
 INSERT INTO public.transactions (id, date, amount, description, accounting_group_id, fiscal_year_id,
   financial_account_id, transaction_kind, approval_status, created_by, approved_by, approved_at, receipt_url)
 VALUES ('c6600000-0000-4000-8000-000000000099', '2094-05-02', 100, 'wrong sign',

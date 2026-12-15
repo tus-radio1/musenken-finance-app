@@ -55,6 +55,16 @@ INSERT INTO public.transactions (
   'expense', 'legacy-receipt.png'
 );
 
+-- #183: a JWT caller can attach a receipt path only when a real Storage object
+-- exists, so the paths attached below get matching objects.
+INSERT INTO storage.objects (bucket_id, name, owner, metadata) VALUES
+  ('receipts', 'a0000000-0000-4000-8000-00000000000a/new.png', NULL,
+   '{"mimetype":"image/png","size":1}'),
+  ('receipts', 'a0000000-0000-4000-8000-00000000000a/e.png', NULL,
+   '{"mimetype":"image/png","size":1}'),
+  ('receipts', 'a0000000-0000-4000-8000-00000000000a/r.png', NULL,
+   '{"mimetype":"image/png","size":1}');
+
 -- Anonymous callers cannot reach the SECURITY DEFINER transfer RPC.
 SELECT ok(
   NOT has_function_privilege(

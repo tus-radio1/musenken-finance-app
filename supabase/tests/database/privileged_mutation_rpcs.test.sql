@@ -397,6 +397,11 @@ SELECT is((SELECT count(*) FROM public.budgets WHERE fiscal_year_id = 2092), 0::
 SELECT is((SELECT count(*) FROM public.audit_logs WHERE table_name = 'fiscal_years' AND record_id = '2092'), 0::bigint, 'later fiscal-year budget failure rolls back its audit event');
 DROP TRIGGER reject_optional_budget ON public.budgets;
 
+-- #183: a JWT caller can attach a receipt path only when a real Storage object exists.
+INSERT INTO storage.objects (bucket_id, name, owner, metadata) VALUES
+  ('receipts', 'b6100000-0000-4000-8000-000000000006/receipt.pdf', NULL,
+   '{"mimetype":"application/pdf","size":1}');
+
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"role":"authenticated","sub":"b6100000-0000-4000-8000-000000000006"}', true);
 SELECT is((public.update_own_subsidy_item('b6130000-0000-4000-8000-000000000001', 'pending', '{"name":"Pending update","remarks":null,"evidence_url":null}'::jsonb) ->> 'new_evidence_url'), NULL::text, 'owner pending update permits editable fields and nullable clears');
