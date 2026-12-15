@@ -44,7 +44,7 @@ GitHub の設定（[#73](https://github.com/tus-radio1/musenken-finance-app/issu
 | フォーマッタ | 無し（Prettier などの設定も、CI でのフォーマット検査も無い） | ルートに設定ファイルが無い |
 | E2E | 無し（Playwright・Cypress とも未導入）（**対応済み**：Playwright） | `package.json` |
 | コンポーネントテスト | 無し（`@testing-library/*` も jsdom も未導入）（**対応済み**：`tests/components/`） | `package.json` |
-| DB テスト | pgTAP で監査ログ、権限、年度切替などを検証 | `supabase/tests/database/`、`npx supabase test db --local` |
+| DB テスト | pgTAP で監査ログ、権限、年度切替などを検証 | `supabase/tests/database/`、`npx supabase test db` |
 | 年度切替 cron のテスト | pgTAP で DB 関数とジョブ定義を検証 | `supabase/tests/database/audit_log_expansion.test.sql` |
 | E2E 用セレクタ | `data-testid` は 0 件（2026-12-15 時点は 9 件） | `grep -rn "data-testid" app components \| wc -l` → `0` |
 
@@ -83,7 +83,7 @@ GitHub の設定（[#73](https://github.com/tus-radio1/musenken-finance-app/issu
 | `npx vitest run --coverage --coverage.include='lib/**' --coverage.exclude='lib/database.types.ts'`（レポートは scratchpad に出力し、リポジトリには残していない） | Statements **40.41%** (175/433)、Branches 34.69% (102/294)、Functions 43.75% (42/96)、Lines 40.58% (166/409) |
 | 同じコマンドで `app/**`、`lib/**`、`utils/**` を対象にした場合 | All files: Statements **7.01%**。`app/**` 配下の `actions.ts`、`page.tsx`、`create-user.ts` などはすべて 0% |
 | `npm run build` | **ローカルでは未実行**。時間がかかるうえ、CI の直近の実行で成功を確認できたため（下記） |
-| `supabase db reset --local` / `supabase db lint` | **ローカルでは未実行**。Docker でローカル Supabase を起動する必要があるため。CI の `db` ジョブで成功を確認 |
+| `supabase db reset` / `supabase db lint` | **ローカルでは未実行**。Docker でローカル Supabase を起動する必要があるため。CI の `db` ジョブで成功を確認 |
 | リモート Supabase / 本番への操作 | 指示に従い実行していません |
 
 GitHub Actions の直近の実行は `gh run list --limit 12` と `gh run view 39732477152` で確認しました。
@@ -104,7 +104,7 @@ GitHub Actions の直近の実行は `gh run list --limit 12` と `gh run view 3
 
 - 実行契機: `develop` / `main` 向けの `pull_request` と、両ブランチへの `push`。同じ ref の古い実行は `concurrency` で取り消します。
 - `app` ジョブ（ubuntu、Node 22、npm キャッシュ）: `npm ci` → `npm run lint` → `npm run typecheck` → `npm test` → `npm run build`。ビルドにはダミーの Supabase 環境変数（`http://127.0.0.1:54321` と `dummy-*-key`）を渡しています。
-- `db` ジョブ: `supabase/setup-cli@v3`（3.6.0）を使い、`supabase start -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor` で起動します。auth、storage、PostgREST、postgres-meta は残します。続けて `supabase db reset --local`（全マイグレーションと `seed.sql`）、`supabase db lint --fail-on error` を実行し、最後に型のドリフトを検査します（`continue-on-error: true`）。
+- `db` ジョブ: `supabase/setup-cli@v3`（3.6.0）を使い、`supabase start -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor` で起動します。auth、storage、PostgREST、postgres-meta は残します。続けて `supabase db reset`（全マイグレーションと `seed.sql`）、`supabase db lint --fail-on error` を実行し、最後に型のドリフトを検査します（`continue-on-error: true`）。
 - `app` と `db` は独立したジョブです。アプリを実際の DB につないで動かす検証はありません。
 
 ### DB デプロイ（`ci.yml` の `db-changes`・`deploy-gate`・`deploy-db`。Issue #73 で `deploy-db.yml` から移行）
@@ -176,7 +176,7 @@ Environment にブランチ制限が無いため、任意のブランチ上の�
 
 **CI での DB と Auth の用意**（新しいジョブ `e2e`）:
 
-1. `supabase/setup-cli@v3`（3.6.0）で `supabase start` を実行します。除外するサービスは `db` ジョブと同じでよく、auth、storage、PostgREST、kong は残します。続けて `supabase db reset --local` を実行します。
+1. `supabase/setup-cli@v3`（3.6.0）で `supabase start` を実行します。除外するサービスは `db` ジョブと同じでよく、auth、storage、PostgREST、kong は残します。続けて `supabase db reset` を実行します。
 2. `supabase status -o env` からローカルの URL、anon key、service-role key を取り出し、`$GITHUB_ENV` に書き込みます。ローカル用の値なので secrets は要りません。
 3. **`NEXT_PUBLIC_*` はビルド時に埋め込まれる**ため、`app` ジョブのダミー値を流用せず、実際のローカルキーで `npm run build` してから `npm run start` します（Playwright の `webServer` から起動）。
 4. テストユーザーは Playwright の global setup で作ります。service-role クライアントの `auth.admin.createUser({ email: "<7桁>@ed.tus.ac.jp", password, email_confirm: true })` を呼び、`profiles` と `user_roles` に行を追加します。`seed.sql` は staging にも流すので、ログインできるユーザーを `seed.sql` に入れてはいけません。
@@ -233,7 +233,7 @@ Node は `.nvmrc` の 22 を使います。以下の DB リセットはローカ
 ```bash
 npm ci
 supabase start -x studio,imgproxy,mailpit,realtime,edge-runtime,logflare,vector,supavisor
-supabase db reset --local
+supabase db reset
 
 # ローカルキーを表示せず取り込む。シェルの xtrace は有効にしない。
 eval "$(supabase status -o env)"

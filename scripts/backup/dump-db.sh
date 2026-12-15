@@ -60,7 +60,7 @@ backup_register_cleanup "$PLAIN_DIR"
 dump() {
   local label="$1" file="$2"
   shift 2
-  run_quiet "dump $label" supabase db dump --db-url "$DB_URL" -f "$file" "$@"
+  run_quiet "dump $label" supabase db dump --remote="$DB_URL" -f "$file" "$@"
 }
 
 exclude_args=()

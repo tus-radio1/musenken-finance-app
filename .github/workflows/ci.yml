@@ -61,16 +61,16 @@ jobs:
       - name: Start Supabase
         run: scripts/ci/supabase-start.sh
       - name: Apply all migrations and seed from scratch
-        run: supabase db reset --local
+        run: supabase db reset
       - name: Lint database schema
-        run: supabase db lint --local --fail-on error --level error
+        run: supabase db lint --fail-on error --level error
       - name: Run pgTAP tests
-        run: supabase test db --local
+        run: supabase test db
       # lib/database.types.ts must be the raw output of the pinned CLI for the
       # migrations in this commit. Regenerate with `npm run db:types` after
-      # `supabase db reset --local` whenever a migration changes.
+      # `supabase db reset` whenever a migration changes.
       - name: Check generated types drift
-        run: supabase gen types typescript --local > lib/database.types.ts && git diff --stat --exit-code lib/database.types.ts
+        run: supabase gen types typescript > lib/database.types.ts && git diff --stat --exit-code lib/database.types.ts
       # The scripts the scheduled backup will run (Issue #75), exercised against
       # this local stack with no secret: ephemeral age key, local demo S3 keys,
       # a local directory as the encrypted destination. They keep child output
@@ -104,7 +104,7 @@ jobs:
       - name: Start local Supabase
         run: scripts/ci/supabase-start.sh
       - name: Apply all migrations and seed from scratch
-        run: supabase db reset --local
+        run: supabase db reset
       - name: Export local Supabase environment
         shell: bash
         run: |
