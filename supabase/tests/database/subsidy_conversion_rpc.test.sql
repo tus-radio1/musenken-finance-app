@@ -871,6 +871,10 @@ SELECT is(pg_temp.state(), (SELECT value FROM pr8_state WHERE label = 'unique_be
 -- ---------------------------------------------------------------------------
 -- 審査通過 (item 3): record purchase -> approve with receipt confirmation ->
 -- filing -> grant create/confirm -> paid.
+-- #183: a JWT caller can attach a receipt path only when a real Storage object exists.
+INSERT INTO storage.objects (bucket_id, name, owner, metadata) VALUES
+  ('receipts', 'd8000000-0000-4000-8000-000000000001/p60.jpg', NULL,
+   '{"mimetype":"image/jpeg","size":1}');
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.act('d8000000-0000-4000-8000-000000000001');
 SELECT is((public.record_subsidy_purchase('d8600000-0000-4000-8000-000000000060',

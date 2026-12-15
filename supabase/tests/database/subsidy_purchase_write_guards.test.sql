@@ -277,6 +277,10 @@ SELECT ok((SELECT t.deleted_at IS NOT NULL FROM pg_temp.tx('c5c60000-0000-4000-8
 -- ---------------------------------------------------------------------------
 -- F. update_own_subsidy_item: no item-level receipt on linked items
 -- ---------------------------------------------------------------------------
+-- #183: a JWT caller can attach a receipt path only when a real Storage object exists.
+INSERT INTO storage.objects (bucket_id, name, owner, metadata) VALUES
+  ('receipts', 'c5c00000-0000-4000-8000-000000000001/legacy.jpg', NULL,
+   '{"mimetype":"image/jpeg","size":1}');
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.act('c5c00000-0000-4000-8000-000000000001');
 SELECT throws_ok($$SELECT public.update_own_subsidy_item('c5c50000-0000-4000-8000-000000000001', 'approved',

@@ -173,6 +173,20 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"receipt_upload_intents": {
+                  Row: {
+                    "created_at": string,"deleted_at": string | null,"expected_mime": string,"expected_size": number,"expires_at": string,"owner_id": string,"path": string,"verified_at": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"deleted_at"?: string | null,"expected_mime": string,"expected_size": number,"expires_at": string,"owner_id": string,"path": string,"verified_at"?: string | null
+                  }
+                  Update: {
+                    "created_at"?: string,"deleted_at"?: string | null,"expected_mime"?: string,"expected_size"?: number,"expires_at"?: string,"owner_id"?: string,"path"?: string,"verified_at"?: string | null
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"roles": {
                   Row: {
                     "accounting_group_id": string | null,"created_at": string | null,"id": string,"name": string,"type": string,"updated_at": string | null
@@ -568,6 +582,14 @@ isOneToOne: false
                            },
 "link_existing_subsidy_purchase":
 { Args: { "p_allocations": Json,"p_expected_items": Json,"p_expected_tx_version": number,"p_transaction_id": string }; Returns: Json
+                           },
+"list_receipt_cleanup_candidates":
+{ Args: { "p_limit": number,"p_min_age": string }; Returns: {
+              "claimed": boolean,"created_at": string,"owner_id": string,"path": string,"verified_at": string
+            }[]
+                           },
+"mark_receipt_upload_verified":
+{ Args: { "p_owner_id": string,"p_path": string }; Returns: boolean
                            },
 "password_change_pending":
 { Args: Record<PropertyKey, never>; Returns: boolean

@@ -219,6 +219,44 @@ SELECT col_default_is('public', 'subsidy_items', 'purchase_revision', '0', 'item
 SELECT is((SELECT value FROM public.system_config WHERE key = 'subsidy_linked_ledger_enabled'), 'false',
   'migrations keep the linked ledger flag false');
 
+-- #183: a JWT caller can attach a receipt path only when a real Storage object
+-- exists, so every receipt path used by the cases below gets a matching object.
+INSERT INTO storage.objects (bucket_id, name, owner, metadata) VALUES
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/e1.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/e10.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/e12.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/e3.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/e4.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/e6.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/e7.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/e8.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r100.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r110.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r111.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r112.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r116.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r117.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r118.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r120.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r120b.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r130.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r140.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r141.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r142.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r150.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r151.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000001/r152.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000002/r110.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000002/r113.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000002/r114.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000003/r115.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000004/e2.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000004/r.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000004/x.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000009/r.jpg', NULL, '{"mimetype":"image/jpeg","size":1}'),
+  ('receipts', 'c5000000-0000-4000-8000-000000000011/r160.jpg', NULL, '{"mimetype":"image/jpeg","size":1}');
+
 -- ---------------------------------------------------------------------------
 -- B. Versions on ordinary transaction writes (legacy app compatibility)
 -- ---------------------------------------------------------------------------
@@ -762,6 +800,9 @@ SELECT is((SELECT count(*) FROM public.audit_logs WHERE source = 'db_rpc' AND re
 
 -- Q1=A: a refunded expense may be attached once; afterwards its allocations
 -- are not changed in place (identical requests remain no-ops).
+-- #183: fixtures are written as the migration owner, so drop the end-user claims
+-- left by the previous act(); the receipt guard exempts writers without a user.
+SELECT set_config('request.jwt.claims', '', true);
 INSERT INTO public.subsidy_items (
   id, category, expense_type, accounting_group_id, applicant_id, fiscal_year_id,
   name, requested_amount, approved_amount, justification, status, ledger_mode

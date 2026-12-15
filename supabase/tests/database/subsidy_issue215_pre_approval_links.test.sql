@@ -254,6 +254,11 @@ SELECT ok(
    WHERE p.oid = 'private.classify_linked_subsidy_status(uuid,public.subsidy_status,public.subsidy_status,integer,boolean,integer,integer,text,boolean,boolean,boolean,jsonb,bigint,bigint,integer)'::regprocedure),
   'the classifier keeps the PR7 grant rules and carries the narrowed O6 rule');
 
+-- #183: a JWT caller can attach a receipt path only when a real Storage object exists.
+INSERT INTO storage.objects (bucket_id, name, owner, metadata) VALUES
+  ('receipts', 'e2150000-0000-4000-8000-000000000001/p.jpg', NULL,
+   '{"mimetype":"image/jpeg","size":1}');
+
 -- ---------------------------------------------------------------------------
 -- B. Allow / deny matrix: 12 item states x 5 operations
 -- ---------------------------------------------------------------------------
