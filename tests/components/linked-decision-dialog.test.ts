@@ -57,9 +57,12 @@ describe("linked decisions", () => {
 });
 
 it("renders the mobile case through the mobile card component", () => {
+  // Which layout shows at which width is ResponsiveList's job
+  // (tests/components/responsive-list.test.ts); here the card component must
+  // render cards, not the table.
   const html = renderToStaticMarkup(createElement(LedgerMobileCards, ledgerProps));
-  expect(html).toContain("xl:hidden");
-  expect(html).not.toContain("hidden xl:block");
+  expect(html).toContain('data-slot="collapsible"');
+  expect(html).not.toContain('data-slot="table"');
   expect(html).toContain("承認する");
 });
 
@@ -67,7 +70,7 @@ it("renders the desktop case through the desktop table component", () => {
   const html = renderToStaticMarkup(createElement(LedgerDesktopTable, {
     ...ledgerProps, sort: null, onToggle: vi.fn(),
   }));
-  expect(html).toContain("hidden xl:block");
+  expect(html).toContain('data-slot="table"');
   expect(html).toContain("承認する");
 });
 

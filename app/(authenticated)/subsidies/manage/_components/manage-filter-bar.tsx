@@ -11,6 +11,7 @@ import { ComboboxFilter } from "@/components/filters/combobox-filter";
 import { FilterField } from "@/components/filters/filter-field";
 import { SearchFilter } from "@/components/filters/search-filter";
 import { SelectFilter } from "@/components/filters/select-filter";
+import { LIST_VIEW_CLASS } from "@/components/layout/responsive-list";
 import {
   Select,
   SelectContent,
@@ -100,7 +101,7 @@ export function ManageFilterBar({
       <FilterField
         id="subsidy-filter-sort"
         label="並び替え"
-        className="xl:hidden"
+        className={LIST_VIEW_CLASS.cards}
       >
         <Select
           value={`${filters.sort}:${filters.dir}`}

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 支援金管理画面: デスクトップテーブル (xl以上で表示)
+ * 支援金管理画面: デスクトップテーブル（表示の切替は呼び出し側の ResponsiveList が行う）
  * 申請一覧をテーブル形式で表示し、ステータス変更・詳細展開・編集を行う。
  */
 
@@ -63,7 +63,7 @@ export function ManageDesktopTable({
   renderItemBadges,
 }: ManageDesktopTableProps) {
   return (
-    <div className="border rounded-lg overflow-x-auto bg-card hidden xl:block">
+    <div className="border rounded-lg overflow-x-auto bg-card">
       <table className="w-full text-sm text-left">
         <thead className="bg-muted/50 text-muted-foreground font-medium border-b">
           <tr>

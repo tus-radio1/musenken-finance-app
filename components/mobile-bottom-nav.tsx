@@ -1,26 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Home, List, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useSidebarDataContext } from "@/components/sidebar-data-provider";
-import { canViewLedger, canViewMembers } from "@/lib/roles/permissions";
-
-const bottomNavItems = [
-  { href: "/", label: "ホーム", icon: Home },
-  { href: "/ledger", label: "出納帳", icon: List },
-  { href: "/members", label: "部員情報", icon: Users },
-];
+import { bottomNavItems } from "@/lib/navigation";
 
 export function MobileBottomNav() {
-  const pathname = usePathname();
-  const { access } = useSidebarDataContext();
-  const visibleItems = bottomNavItems.filter((item) =>
-    item.href === "/ledger" ? canViewLedger(access)
-      : item.href === "/members" ? canViewMembers(access)
-        : true,
-  );
+  const { pathname, navItems } = useSidebarDataContext();
+  const visibleItems = bottomNavItems(navItems);
 
   return (
     <nav className="fixed bottom-0 left-0 right-0 z-40 md:hidden border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
@@ -32,6 +19,7 @@ export function MobileBottomNav() {
             <Link
               key={item.href}
               href={item.href}
+              aria-current={active ? "page" : undefined}
               className={cn(
                 "flex flex-col items-center justify-center flex-1 h-full gap-0.5 text-xs transition-colors",
                 active
