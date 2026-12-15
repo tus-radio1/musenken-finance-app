@@ -12,6 +12,7 @@ import {
   HandCoins,
   History,
   Vault,
+  Wallet,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -21,6 +22,7 @@ import {
   canManageSubsidies,
   canViewBudgetPage,
   canManageCashCounts,
+  canManageFinancialAccounts,
 } from "@/lib/roles/permissions";
 import type { SidebarData } from "@/lib/sidebar-types";
 
@@ -52,6 +54,9 @@ export function useSidebarData(data: SidebarData) {
       : []),
     ...(canManageMembers(access)
       ? [{ href: "/members/manage", label: "部員管理", icon: UserCog }]
+      : []),
+    ...(canManageFinancialAccounts(access)
+      ? [{ href: "/admin/financial-accounts", label: "財布の管理", icon: Wallet }]
       : []),
     ...(data.showAuditLogs
       ? [{ href: "/audit-logs", label: "変更履歴", icon: History }]

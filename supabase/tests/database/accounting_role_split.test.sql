@@ -214,10 +214,11 @@ SELECT lives_ok($$UPDATE public.financial_accounts SET name = 'split dual rename
   WHERE name = 'split dual wallet'$$, 'Admin plus accounting still edits wallets');
 SELECT is((SELECT count(*) FROM public.financial_accounts WHERE name = 'split dual renamed'),
   1::bigint, 'dual-role wallet changes persisted');
-SELECT lives_ok($$DELETE FROM public.financial_accounts WHERE name = 'split dual renamed'$$,
-  'Admin plus accounting still deletes wallets');
+-- Issue #81: wallets are deactivated, never deleted through the API, for admins too.
+SELECT throws_ok($$DELETE FROM public.financial_accounts WHERE name = 'split dual renamed'$$,
+  '23514', 'financial_accounts: delete not allowed', 'Admin plus accounting cannot delete wallets (Issue #81)');
 SELECT is((SELECT count(*) FROM public.financial_accounts WHERE name = 'split dual renamed'),
-  0::bigint, 'dual-role wallet deletion persisted');
+  1::bigint, 'dual-role wallet is still present after the refused deletion');
 RESET ROLE;
 
 SELECT is((SELECT count(*) FROM pg_trigger WHERE tgrelid IN (
