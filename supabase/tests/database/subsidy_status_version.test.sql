@@ -91,6 +91,10 @@ SELECT throws_ok(
 );
 RESET ROLE;
 
+-- #183: a JWT caller can attach a receipt path only when a real Storage object exists.
+INSERT INTO storage.objects (bucket_id, name, owner, metadata) VALUES
+  ('receipts', 'b3000000-0000-4000-8000-000000000001/receipt.png', NULL, '{"mimetype":"image/png","size":1}');
+
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"b3000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 SELECT lives_ok(

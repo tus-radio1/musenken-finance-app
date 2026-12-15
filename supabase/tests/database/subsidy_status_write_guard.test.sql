@@ -135,6 +135,10 @@ SELECT is(
   0::bigint, 'delete_group_year_data removes the matching budget after the guard'
 );
 
+-- #183: a JWT caller can attach a receipt path only when a real Storage object exists.
+INSERT INTO storage.objects (bucket_id, name, owner, metadata) VALUES
+  ('receipts', 'd3000000-0000-4000-8000-000000000001/pr2c-receipt.png', NULL, '{"mimetype":"image/png","size":1}');
+
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claims', '{"sub":"d3000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 SELECT lives_ok(
