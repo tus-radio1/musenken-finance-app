@@ -1,15 +1,10 @@
 /**
  * 出納帳の集計・統合ロジック。
  *
- * 現在は amount の正負のみで income / expense を判定しているが、
- * 将来仕様 (docs/club-wide-ledger-spec.md — 部全体会計・財布別記録) で
- * 以下のフィールドが transactions テーブルに追加される予定:
- *   - transaction_kind: "income" | "expense" | "transfer"
- *   - financial_account_id: 財布 (金庫 / 銀行口座) の外部キー
- *
- * その際は AggregateOptions に渡すだけで既存の呼び出し元を変更せずに
- * フィルタ・集計を拡張できる設計にしている。
- * calculateIncomeTotal / calculateExpenseTotal が拡張の主な接点となる。
+ * 収入と支出は amount の正負で判定する。transactions テーブルには
+ * transaction_kind（"income" | "expense" | "transfer"）と financial_account_id
+ * （財布の外部キー）があり、AggregateOptions で資金移動の除外や財布での絞り込みを
+ * 指定できる。財布別残高そのものは DB の `get_wallet_balances` RPC で計算する。
  */
 
 // ---------------------------------------------------------------------------
@@ -122,22 +117,17 @@ export { synthesizeLedgerRows } from "@/lib/ledger-subsidy";
 // ---------------------------------------------------------------------------
 // 集計ヘルパー
 //
-// 将来 transaction_kind (income / expense / transfer) や
-// financial_account_id によるフィルタが追加されても、options を拡張するだけで
-// 呼び出し元を変更せずに済むシグネチャ設計にしている。
-// 現時点では amount の正負のみで income / expense を判定する。
+// 収入と支出は amount の正負で判定する。資金移動の除外と財布での絞り込みは
+// AggregateOptions で指定する。
 // ---------------------------------------------------------------------------
 
 /**
  * 集計オプション。
- *
- * 将来仕様で transaction_kind / financial_account_id フィルタが必要になった際に
- * このオプションを拡張する。既存呼び出し側は変更不要。
  */
 export type AggregateOptions = {
-  /** true にすると transfer 種別の行を集計から除外する（将来用。現在は未使用） */
+  /** true にすると transfer 種別の行を集計から除外する */
   excludeTransfers?: boolean;
-  /** 指定された financial_account_id の行のみを集計対象とする（将来用。現在は未使用） */
+  /** 指定された financial_account_id の行のみを集計対象とする */
   financialAccountId?: string;
 };
 

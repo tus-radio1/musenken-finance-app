@@ -1,6 +1,31 @@
-# テストと CI/CD の現状（2026-10-22 時点、`develop` ブランチ）
+# テストと CI/CD の現状（初回調査 2026-10-22 / 2026-12-15 更新、`develop` ブランチ）
 
-結論: ユニットテスト（Vitest、161 件）・lint・型検査・ビルド・ローカル Supabase のマイグレーション検証は CI で動いていて、すべて成功しています。一方、E2E テスト、Server Action のテスト、RLS（Row Level Security）のテストは一つもありません。テストが届いているのは `lib/` の純粋関数だけで、`app/**` のカバレッジは 0% です。CI の `db` ジョブでローカル Supabase を起動する仕組みはすでにあるので、これを土台にすれば Playwright による E2E を CI に追加できます。
+## 2026-12-15 時点の現状
+
+結論: 2026-10-22 の調査で「無い」としていた E2E テスト、Server Action のテスト、RLS のテスト、カバレッジの下限は、すべて CI で動いています。CI は `app`・`db`・`e2e` の 3 ジョブで、3 つとも `develop`・`main` の必須チェックです。この節より下は 2026-10-22 時点の調査記録で、その後に対応した項目には「対応済み」を付けています。
+
+| 種類 | 2026-12-15 時点 | 実行するジョブ |
+| --- | --- | --- |
+| Vitest | 135 ファイル・2404 件（`tests/lib/` 76、`tests/actions/` 26、`tests/components/` 22、`tests/pages/` 7、`tests/api/` 1、`tests/` 直下 3）。Vitest 5.1.2。コンポーネントテストは jsdom と `@testing-library/react` を使う | `app` |
+| カバレッジ | `npm run test:coverage`。対象は `lib/**`、`app/**/*actions.ts`、`app/api/**/route.ts`。下限は `vitest.config.mts` で全体・`lib/**`・`*actions.ts` ごとに設定。2026-12-15 の実測は全体で statements 92.58%、branches 86.88%、functions 95.49%、lines 94.55% | `app` |
+| pgTAP | `supabase/tests/database/` に 56 ファイル。RLS、権限、監査ログ、支援金・資金移動・財布の RPC、領収書の添付ガードなど | `db` |
+| E2E（Playwright 1.65.2） | `e2e/` に 24 spec・211 件（`desktop`・`tablet`・`mobile` の 3 project の合計。`npx playwright test --list`）。2026-12-04 から必須チェック | `e2e` |
+| 型ドリフト検査 | 必須（`continue-on-error` は外した） | `db` |
+| その他 | Node は `.nvmrc`（22）で固定。`.github/dependabot.yml` と、Dependabot の PR を自動でマージする `dependabot-auto-merge.yml` がある。`data-testid` は 9 か所 | — |
+
+まだ無いもの:
+
+- フォーマッタ（Prettier など）の設定と、CI でのフォーマット検査。
+- ローカル Supabase につなぐ Server Action の結合テスト。Server Action のテストはモックを使う単体テストで、実 DB を通す確認は E2E が担っています。
+- staging へのデプロイ後に Vercel Preview を確認するスモークテスト。
+
+GitHub の設定（[#73](https://github.com/tus-radio1/musenken-finance-app/issues/73) で対応）: Ruleset `protect-develop-main` の必須チェックは `app`・`db`・`e2e`。Environment のデプロイ元は `Production` が `main`、`staging` が `develop` に制限されています。PR の承認は 1 人で開発しているため必須にしておらず（承認 0 件）、代わりに Ruleset から管理者のバイパスを外しました。
+
+---
+
+## 2026-10-22 時点の調査記録
+
+結論（当時）: ユニットテスト（Vitest、161 件）・lint・型検査・ビルド・ローカル Supabase のマイグレーション検証は CI で動いていて、すべて成功しています。一方、E2E テスト、Server Action のテスト、RLS（Row Level Security）のテストは一つもありません。テストが届いているのは `lib/` の純粋関数だけで、`app/**` のカバレッジは 0% です。CI の `db` ジョブでローカル Supabase を起動する仕組みはすでにあるので、これを土台にすれば Playwright による E2E を CI に追加できます。
 
 ---
 
@@ -13,17 +38,17 @@
 | テストランナー | Vitest `^4.1.8`（実行時は 4.1.8） | `package.json` の `devDependencies`、`npx vitest --version` |
 | 実行コマンド | `npm test`（= `vitest run`） | `package.json` の `scripts.test` |
 | 対象ファイル | `tests/**/*.test.ts` のみ。環境は既定の `node`（jsdom なし）。`@` を repo ルートへの alias に設定 | `vitest.config.mts` |
-| カバレッジ | `@vitest/coverage-v8` は導入済み。ただし script、閾値、CI での計測はどれも無い | `package.json`、`.github/workflows/ci.yml` |
+| カバレッジ | `@vitest/coverage-v8` は導入済み。ただし script、閾値、CI での計測はどれも無い（**対応済み**：`npm run test:coverage` を `app` ジョブで実行し、下限を設定） | `package.json`、`.github/workflows/ci.yml` |
 | Lint | ESLint 9 + `eslint-config-next`（core-web-vitals / typescript） | `eslint.config.mjs`、`npm run lint` |
 | 型検査 | `tsc --noEmit`（`strict: true`）。`supabase/functions/**` は対象外 | `tsconfig.json`、`npm run typecheck` |
 | フォーマッタ | 無し（Prettier などの設定も、CI でのフォーマット検査も無い） | ルートに設定ファイルが無い |
-| E2E | 無し（Playwright・Cypress とも未導入） | `package.json` |
-| コンポーネントテスト | 無し（`@testing-library/*` も jsdom も未導入） | `package.json` |
+| E2E | 無し（Playwright・Cypress とも未導入）（**対応済み**：Playwright） | `package.json` |
+| コンポーネントテスト | 無し（`@testing-library/*` も jsdom も未導入）（**対応済み**：`tests/components/`） | `package.json` |
 | DB テスト | pgTAP で監査ログ、権限、年度切替などを検証 | `supabase/tests/database/`、`npx supabase test db --local` |
 | 年度切替 cron のテスト | pgTAP で DB 関数とジョブ定義を検証 | `supabase/tests/database/audit_log_expansion.test.sql` |
-| E2E 用セレクタ | `data-testid` は 0 件 | `grep -rn "data-testid" app components \| wc -l` → `0` |
+| E2E 用セレクタ | `data-testid` は 0 件（2026-12-15 時点は 9 件） | `grep -rn "data-testid" app components \| wc -l` → `0` |
 
-### テストファイルの対象（すべて `tests/lib/` 配下の純粋関数）
+### テストファイルの対象（2026-10-22 時点の 7 ファイル。すべて `tests/lib/` 配下の純粋関数）
 
 | ファイル | 対象 | 主な検証内容 |
 | --- | --- | --- |
@@ -41,8 +66,8 @@
 - 領収書アップロードは `tests/actions/receipt-upload-actions.test.ts` と `tests/lib/receipt-upload-controller.test.ts` で署名 URL 発行・完了確認・ブラウザ直接転送を検証し、`e2e/receipt-direct-upload.spec.ts` で 10 MiB PDF の添付を検証します。
 - 領収書の自動削除（Issue #183）は `tests/lib/receipt-cleanup.test.ts` で、偽のクライアントを使って検証します。dry-run が何も変更せずパスを出力しないこと、削除の順序（claim → Storage 削除 → `deleted_at`）、claim が拒否されたパスは残すこと、Storage 削除の失敗は失敗扱いで記録を残すこと、一覧取得のエラーで失敗すること、短いバッチと上限での停止、`verified_at` が null の場合を確認します。孤立ファイルレポートの分類（提出履歴を参照に数える、削除対象の記録、アップロード記録の状態、存在しない参照先）は `tests/lib/receipt-orphan-report.test.ts` です。実 DB・実 Storage での通し確認は、使い捨てのローカル Supabase で手動実行しました。
 - 認証のリダイレクト（`proxy.ts`。未ログインなら `/login` へ、ログイン済みで `/login` に来たら `/` へ）。
-- `lib/rate-limit.ts`（ログインは IP ごとに 15 分で 5 回まで）、`lib/auth/context.ts`、`lib/roles/access.ts`、`lib/image.ts`、`lib/teams.ts`、`lib/profiles.ts`。
-- マイグレーション内の RLS ポリシー 35 件（`grep -c "CREATE POLICY\|create policy" supabase/migrations/*.sql` の合計）。
+- `lib/rate-limit.ts`（当時はインメモリで、ログインは IP ごとに 15 分で 5 回まで。現在は DB に永続化し、`tests/lib/` と pgTAP の `rate_limit.test.sql` で検証）、`lib/auth/context.ts`、`lib/roles/access.ts`、`lib/image.ts`、`lib/teams.ts`、`lib/profiles.ts`。
+- マイグレーション内の RLS ポリシー 35 件（`grep -c "CREATE POLICY\|create policy" supabase/migrations/*.sql` の合計）。2026-12-15 時点ではマイグレーション 80 件で、`CREATE POLICY` は延べ 119 件（後で置き換えたものも含む）。RLS は pgTAP で検証しています。
 
 ---
 
@@ -52,7 +77,7 @@
 
 | コマンド | 結果 |
 | --- | --- |
-| `npm test` | **Test Files 7 passed (7) / Tests 161 passed (161)**、Duration 588ms |
+| `npm test` | **Test Files 7 passed (7) / Tests 161 passed (161)**、Duration 588ms（2026-12-15 は 135 ファイル・2404 件がすべて成功） |
 | `npm run lint` | exit 0（警告・エラーの出力なし） |
 | `npm run typecheck` | exit 0（出力なし） |
 | `npx vitest run --coverage --coverage.include='lib/**' --coverage.exclude='lib/database.types.ts'`（レポートは scratchpad に出力し、リポジトリには残していない） | Statements **40.41%** (175/433)、Branches 34.69% (102/294)、Functions 43.75% (42/96)、Lines 40.58% (166/409) |
@@ -114,25 +139,25 @@ Environment にブランチ制限が無いため、任意のブランチ上の�
 
 - `supabase/config.toml`: Postgres 17、`[auth.email] enable_confirmations = false`、`site_url = "http://127.0.0.1:3000"`、seed は `./seed.sql`。
 - `supabase/seed.sql`: 年度 2026、`Local Demo Team`、`Local Admin`（admin）と `会計`（accounting）のロール、ログインできない会計システムユーザー（`9701edd2-…`）を投入します。**ログインできるユーザーは seed に含まれていません**（最初の管理者は Studio で手動作成）。
-- マイグレーションは 27 件で、最新は `20261008120000_ensure_receipts_bucket.sql`（`receipts` バケットを作成）。
+- マイグレーションは 27 件で、最新は `20261008120000_ensure_receipts_bucket.sql`（`receipts` バケットを作成）。2026-12-15 時点では 80 件で、最新は `20261224100000_issue183_receipt_attachment_guard.sql`。
 - CI の `db` ジョブで起動と reset が成功しているので、同じ構成で E2E 用の DB と Auth と Storage を CI 上に用意できます。
 
 ---
 
 ## 不足しているもの
 
-優先度の高い順に並べます。
+優先度の高い順に並べます。2026-12-15 時点の対応状況を各項目の末尾に付けています。
 
-1. **E2E テストが無い。** ログイン、経費申請（領収書アップロード）、承認、出納帳への反映といった主要フローは、どれも自動で検証されていません。
-2. **Server Action と認可のテストが無い。** `app/**` のカバレッジは 0% です。権限判定関数（`lib/auth/permissions.ts`）の単体テストはありますが、Server Action がそれを正しく呼んでいるかは検証されていません。
-3. **RLS ポリシー（35 件）のテストが無い。** 会計データを扱うアプリなので、他人の申請が見えない、一般部員が承認できない、といった保証は DB 層で確認するべきです。
-4. **E2E に使えるテストユーザーとデータが無い。** seed にはログインできるユーザーがいません。ログインは学籍番号から `${studentNumber}@ed.tus.ac.jp` を導出する方式（`lib/account.ts` の `deriveEmail`）なので、その形式のメールで Auth ユーザーを作る必要があります。
-5. **ログインのレート制限が E2E の妨げになる。** `app/login/actions.ts` は IP ごとに 15 分で 5 回までに制限しています（インメモリ）。CI では IP がすべて `unknown` などの同じ値になるため、テストごとに UI からログインすると 6 回目以降が失敗します。
-6. **カバレッジを CI で計測していない。** 閾値も無いので、テストが減っても検知できません。
-7. **型ドリフト検査が `continue-on-error`。** `lib/database.types.ts` がマイグレーションとずれていても CI は通ります。
-8. **ガバナンスの穴。** PR レビュー必須になっていない（`main` も同様）、Environment のブランチ制限が未設定。（`deploy-db.yml` が CI 成功を待たない問題は、Issue #73 で `ci.yml` に統合して解消した。）
+1. **E2E テストが無い。** ログイン、経費申請（領収書アップロード）、承認、出納帳への反映といった主要フローは、どれも自動で検証されていません。→ **対応済み**（E2E 24 spec）。
+2. **Server Action と認可のテストが無い。** `app/**` のカバレッジは 0% です。権限判定関数（`lib/auth/permissions.ts`）の単体テストはありますが、Server Action がそれを正しく呼んでいるかは検証されていません。→ **対応済み**（`tests/actions/` 26 ファイル。`*actions.ts` にもカバレッジの下限を設定）。
+3. **RLS ポリシー（35 件）のテストが無い。** 会計データを扱うアプリなので、他人の申請が見えない、一般部員が承認できない、といった保証は DB 層で確認するべきです。→ **対応済み**（pgTAP 56 ファイル）。
+4. **E2E に使えるテストユーザーとデータが無い。** seed にはログインできるユーザーがいません。ログインは学籍番号から `${studentNumber}@ed.tus.ac.jp` を導出する方式（`lib/account.ts` の `deriveEmail`）なので、その形式のメールで Auth ユーザーを作る必要があります。→ **対応済み**（E2E の global setup が作成）。
+5. **ログインのレート制限が E2E の妨げになる。** `app/login/actions.ts` は IP ごとに 15 分で 5 回までに制限しています（インメモリ）。CI では IP がすべて `unknown` などの同じ値になるため、テストごとに UI からログインすると 6 回目以降が失敗します。→ **対応済み**（保存済みセッションの再利用と、ブラウザごとに異なる `x-forwarded-for`）。
+6. **カバレッジを CI で計測していない。** 閾値も無いので、テストが減っても検知できません。→ **対応済み**。
+7. **型ドリフト検査が `continue-on-error`。** `lib/database.types.ts` がマイグレーションとずれていても CI は通ります。→ **対応済み**（必須の検査に変更）。
+8. **ガバナンスの穴。** PR レビュー必須になっていない（`main` も同様）、Environment のブランチ制限が未設定。（`deploy-db.yml` が CI 成功を待たない問題は、Issue #73 で `ci.yml` に統合して解消した。）→ **対応済み**（Environment のブランチ制限は #73 で設定。PR の承認は 1 人開発のため必須にしない）。
 9. **年度切替の境界式は DB の pgTAP で確認する。** 型検査対象の Edge Function はありません。
-10. **補助的な不足。** フォーマッタの検査が無い。Node バージョンを固定していない（`.nvmrc` も `engines` も無く、ローカル v24 と CI v22 が食い違う）。`dependabot.yml` や `npm audit` が無い。`data-testid` が無い。
+10. **補助的な不足。** フォーマッタの検査が無い。Node バージョンを固定していない（`.nvmrc` も `engines` も無く、ローカル v24 と CI v22 が食い違う）。`dependabot.yml` や `npm audit` が無い。`data-testid` が無い。→ フォーマッタの検査以外は対応済み（`.nvmrc`、`dependabot.yml`、`data-testid` 9 か所）。
 
 ---
 
@@ -171,7 +196,7 @@ Environment にブランチ制限が無いため、任意のブランチ上の�
 | P1 | 財布間の振替（`/ledger`、`createTransfer`）と予算の登録（`/budget`、`upsertBudget`） | `app/(authenticated)/ledger/actions.ts`、`app/(authenticated)/budget/actions.ts` |
 | P2 | 部員の追加・退部（`/members/manage`、`addMember` / `retireMember`）、パスワード変更（`/settings`） | `app/(authenticated)/members/manage/actions.ts`、`app/(authenticated)/settings/actions.ts` |
 
-`/admin/users` は現在常に `notFound()` を返すので（`app/(authenticated)/admin/users/page.tsx`）、対象から外します。
+`/admin/users` は当時常に `notFound()` を返していたので（`app/(authenticated)/admin/users/page.tsx`）、対象から外します。このページのファイルは #82 で削除し、今は存在しないルートとして 404 になります。
 
 **セレクタ**: `data-testid` は 0 件なので、まずは `getByRole` と `getByLabel` で書きます。安定しない箇所にだけ `data-testid` を追加します。
 
@@ -201,7 +226,7 @@ Environment にブランチ制限が無いため、任意のブランチ上の�
 
 ## E2E の実行方法
 
-段階 1 の最初の 12 テストを `e2e/` に追加しました。Chromium と実際のローカル Supabase を使い、ログイン、PDF・PNG 領収書付き申請、会計・管理者の承認、自己承認の禁止、班長・部長・他の部員の操作制限を検証します。各テストは固有の概要を使うため、順序に依存せず再実行できます。却下・補助金など、計画中の残りのシナリオは今後追加します。
+段階 1 の最初の 12 テストを `e2e/` に追加しました（2026-12-15 時点では 24 spec・211 件）。Chromium と実際のローカル Supabase を使い、ログイン、PDF・PNG 領収書付き申請、会計・管理者の承認、自己承認の禁止、班長・部長・他の部員の操作制限を検証します。各テストは固有の概要を使うため、順序に依存せず再実行できます。却下・補助金など、計画中の残りのシナリオは今後追加します。
 
 Node は `.nvmrc` の 22 を使います。以下の DB リセットはローカルのデータを初期化します。
 
