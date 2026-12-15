@@ -6,7 +6,7 @@
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 
-SELECT plan(113);
+SELECT plan(135);
 
 -- ---------------------------------------------------------------------------
 -- Fixtures (as the migration owner, RLS not applied, no end-user claims)
@@ -470,6 +470,195 @@ SELECT throws_ok(
   'a postgres session that carries end-user claims is guarded (the SECURITY DEFINER case)'
 );
 
+-- A claimed path stays rejected for a JWT caller even though its object is
+-- valid (the claim trigger fires before the guard and refuses it).
+INSERT INTO storage.objects (bucket_id, name, owner, metadata) VALUES
+  ('receipts', 'a1830000-0000-4000-8000-000000000001/claimed-valid.png', NULL,
+   '{"mimetype":"image/png","size":1000}');
+INSERT INTO public.receipt_cleanup_claims (path, owner_id) VALUES
+  ('a1830000-0000-4000-8000-000000000001/claimed-valid.png', 'a1830000-0000-4000-8000-000000000001');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.act('a1830000-0000-4000-8000-000000000001');
+SELECT matches(pg_temp.tx_set('a1830000-0000-4000-8000-000000000001/claimed-valid.png'),
+  '^23514:', 'a valid object with a cleanup claim cannot be attached by a JWT caller');
+SELECT matches(pg_temp.item_evidence_set('a1830000-0000-4000-8000-000000000001/claimed-valid.png'),
+  '^23514:', 'a valid object with a cleanup claim cannot be attached as subsidy evidence');
+RESET ROLE;
+
+-- ---------------------------------------------------------------------------
+-- Exemption rules: only a request with neither a user nor an API role is exempt
+-- ---------------------------------------------------------------------------
+SELECT set_config('request.jwt.claims', '{"role":"authenticated"}', true);
+SELECT throws_ok(
+  $$UPDATE public.transactions SET receipt_url = 'seed/no-subject.png'
+    WHERE id = 'a1834000-0000-4000-8000-000000000001'$$,
+  '42501', 'receipt_not_owned',
+  'an authenticated request without a subject fails closed instead of being exempt'
+);
+SELECT set_config('request.jwt.claims', '{"role":"anon"}', true);
+SELECT throws_ok(
+  $$UPDATE public.subsidy_items SET evidence_url = 'seed/no-subject.png'
+    WHERE id = 'a1835000-0000-4000-8000-000000000001'$$,
+  '42501', 'receipt_not_owned',
+  'an anon request without a subject fails closed instead of being exempt'
+);
+SELECT set_config('request.jwt.claims', '{"role":"authenticated"}', true);
+SELECT lives_ok(
+  $$UPDATE public.transactions SET description = 'edited without receipt change'
+    WHERE id = 'a1834000-0000-4000-8000-000000000001'$$,
+  'a write that leaves the receipt columns unchanged is not affected by the fail-closed rule'
+);
+SELECT set_config('request.jwt.claims', '{"role":"service_role"}', true);
+SELECT lives_ok(
+  $$UPDATE public.transactions SET receipt_url = 'seed/service-claim.png'
+    WHERE id = 'a1834000-0000-4000-8000-000000000001'$$,
+  'a service_role claim without a subject is exempt'
+);
+SELECT set_config('request.jwt.claims', '', true);
+SELECT lives_ok(
+  $$UPDATE public.transactions SET receipt_url = 'seed/no-claims.png'
+    WHERE id = 'a1834000-0000-4000-8000-000000000001'$$,
+  'a session with no claims at all (postgres, seeds, migrations) is exempt'
+);
+
+-- ---------------------------------------------------------------------------
+-- SECURITY DEFINER RPC writers: record_subsidy_purchase, update_linked_purchase,
+-- create_subsidy_grant
+-- ---------------------------------------------------------------------------
+CREATE FUNCTION pg_temp.exp(VARIADIC p_ids uuid[])
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER AS $$
+  SELECT COALESCE(jsonb_agg(jsonb_build_object('id', si.id, 'status', si.status, 'version', si.version)
+    ORDER BY si.id), '[]'::jsonb)
+  FROM public.subsidy_items AS si WHERE si.id = ANY (p_ids);
+$$;
+CREATE FUNCTION pg_temp.purchase(p_receipt text) RETURNS jsonb LANGUAGE sql AS $$
+  SELECT jsonb_build_object('date', '2097-06-01', 'amount', 3000,
+    'accounting_group_id', 'a1831000-0000-4000-8000-000000000009',
+    'description', '[支援金] receipt guard', 'receipt_url', p_receipt);
+$$;
+UPDATE public.system_config SET value = 'true' WHERE key = 'subsidy_linked_ledger_enabled';
+INSERT INTO public.subsidy_items (
+  id, category, expense_type, accounting_group_id, applicant_id, fiscal_year_id,
+  name, requested_amount, approved_amount, justification, status, ledger_mode, filing_locked
+) VALUES
+  ('a1835000-0000-4000-8000-000000000011', 'activity', 'equipment',
+   'a1831000-0000-4000-8000-000000000009', 'a1830000-0000-4000-8000-000000000001', 2097,
+   'rpc purchase item', 10000, 8000, 'r', 'approved', 'linked', false),
+  ('a1835000-0000-4000-8000-000000000012', 'activity', 'equipment',
+   'a1831000-0000-4000-8000-000000000009', 'a1830000-0000-4000-8000-000000000001', 2097,
+   'rpc grant item', 10000, 8000, 'r', 'receipt_submitted', 'linked', true);
+-- The filed item's approved purchase and filing, as the grant RPC expects.
+INSERT INTO public.transactions (
+  id, date, amount, description, accounting_group_id, fiscal_year_id, financial_account_id,
+  transaction_kind, approval_status, created_by, approved_by, approved_at, receipt_url
+) VALUES ('a1838000-0000-4000-8000-000000000011', '2097-05-01', -10000, 'filed purchase',
+  'a1831000-0000-4000-8000-000000000009', 2097, 'a1833000-0000-4000-8000-000000000001',
+  'expense', 'approved', 'a1830000-0000-4000-8000-000000000001',
+  'a1830000-0000-4000-8000-000000000003', now(),
+  'a1830000-0000-4000-8000-000000000001/ok.png');
+INSERT INTO public.subsidy_item_links (subsidy_item_id, transaction_id, role, allocated_amount, created_by)
+VALUES ('a1835000-0000-4000-8000-000000000012', 'a1838000-0000-4000-8000-000000000011',
+  'purchase', 10000, 'a1830000-0000-4000-8000-000000000003');
+INSERT INTO public.subsidy_item_filings (
+  subsidy_item_id, filing_no, item_version, from_status, filed_by, snapshot, snapshot_sha256, operation_id
+) VALUES ('a1835000-0000-4000-8000-000000000012', 1, 1, 'receipt_received',
+  'a1830000-0000-4000-8000-000000000003', '{"schema_version":1}'::jsonb, repeat('d', 64), gen_random_uuid());
+-- 会計's own unverified upload for the grant case.
+INSERT INTO storage.objects (bucket_id, name, owner, metadata) VALUES
+  ('receipts', 'a1830000-0000-4000-8000-000000000003/unverified.png', NULL,
+   '{"mimetype":"image/png","size":1000}');
+INSERT INTO public.receipt_upload_intents
+  (path, owner_id, expected_size, expected_mime, expires_at, verified_at)
+VALUES ('a1830000-0000-4000-8000-000000000003/unverified.png', 'a1830000-0000-4000-8000-000000000003',
+  1000, 'image/png', now() + interval '1 hour', NULL);
+
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.act('a1830000-0000-4000-8000-000000000001');
+SELECT throws_ok(
+  $$SELECT public.record_subsidy_purchase('a1838000-0000-4000-8000-000000000001',
+    pg_temp.purchase('a1830000-0000-4000-8000-000000000001/missing.png'),
+    jsonb_build_array(jsonb_build_object('subsidy_item_id', 'a1835000-0000-4000-8000-000000000011', 'allocated_amount', 3000)),
+    pg_temp.exp('a1835000-0000-4000-8000-000000000011'))$$,
+  '23514', 'receipt_object_missing', 'record_subsidy_purchase: a nonexistent receipt path is rejected'
+);
+SELECT throws_ok(
+  $$SELECT public.record_subsidy_purchase('a1838000-0000-4000-8000-000000000001',
+    pg_temp.purchase('a1830000-0000-4000-8000-000000000001/unverified.png'),
+    jsonb_build_array(jsonb_build_object('subsidy_item_id', 'a1835000-0000-4000-8000-000000000011', 'allocated_amount', 3000)),
+    pg_temp.exp('a1835000-0000-4000-8000-000000000011'))$$,
+  '23514', 'receipt_upload_unverified', 'record_subsidy_purchase: an unverified upload is rejected'
+);
+SELECT lives_ok(
+  $$SELECT public.record_subsidy_purchase('a1838000-0000-4000-8000-000000000001',
+    pg_temp.purchase('a1830000-0000-4000-8000-000000000001/verified.png'),
+    jsonb_build_array(jsonb_build_object('subsidy_item_id', 'a1835000-0000-4000-8000-000000000011', 'allocated_amount', 3000)),
+    pg_temp.exp('a1835000-0000-4000-8000-000000000011'))$$,
+  'record_subsidy_purchase: a verified upload is accepted'
+);
+SELECT throws_ok(
+  $$SELECT public.update_linked_purchase('a1838000-0000-4000-8000-000000000001', 1,
+    '{"receipt_url":"a1830000-0000-4000-8000-000000000001/missing.png"}', NULL,
+    pg_temp.exp('a1835000-0000-4000-8000-000000000011'), NULL)$$,
+  '23514', 'receipt_object_missing', 'update_linked_purchase: a nonexistent receipt path is rejected'
+);
+SELECT throws_ok(
+  $$SELECT public.update_linked_purchase('a1838000-0000-4000-8000-000000000001', 1,
+    '{"receipt_url":"a1830000-0000-4000-8000-000000000001/unverified.png"}', NULL,
+    pg_temp.exp('a1835000-0000-4000-8000-000000000011'), NULL)$$,
+  '23514', 'receipt_upload_unverified', 'update_linked_purchase: an unverified upload is rejected'
+);
+SELECT lives_ok(
+  $$SELECT public.update_linked_purchase('a1838000-0000-4000-8000-000000000001', 1,
+    '{"receipt_url":"a1830000-0000-4000-8000-000000000001/ok.png"}', NULL,
+    pg_temp.exp('a1835000-0000-4000-8000-000000000011'), NULL)$$,
+  'update_linked_purchase: a valid legacy object is accepted'
+);
+RESET ROLE;
+SELECT is(
+  (SELECT receipt_url FROM public.transactions WHERE id = 'a1838000-0000-4000-8000-000000000001'),
+  'a1830000-0000-4000-8000-000000000001/ok.png',
+  'the accepted replacement receipt is persisted'
+);
+
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.act('a1830000-0000-4000-8000-000000000003');
+SELECT throws_ok(
+  $$SELECT public.create_subsidy_grant('a1838000-0000-4000-8000-0000000000a1',
+    jsonb_build_object('date', '2097-06-15', 'amount', 1000,
+      'accounting_group_id', 'a1831000-0000-4000-8000-000000000009',
+      'financial_account_id', 'a1833000-0000-4000-8000-000000000001',
+      'description', 'grant missing', 'receipt_url', 'a1830000-0000-4000-8000-000000000003/missing.png'),
+    '[{"subsidy_item_id":"a1835000-0000-4000-8000-000000000012","allocated_amount":1000}]'::jsonb,
+    pg_temp.exp('a1835000-0000-4000-8000-000000000012'))$$,
+  '23514', 'receipt_object_missing', 'create_subsidy_grant: a nonexistent receipt path is rejected'
+);
+SELECT throws_ok(
+  $$SELECT public.create_subsidy_grant('a1838000-0000-4000-8000-0000000000a1',
+    jsonb_build_object('date', '2097-06-15', 'amount', 1000,
+      'accounting_group_id', 'a1831000-0000-4000-8000-000000000009',
+      'financial_account_id', 'a1833000-0000-4000-8000-000000000001',
+      'description', 'grant unverified', 'receipt_url', 'a1830000-0000-4000-8000-000000000003/unverified.png'),
+    '[{"subsidy_item_id":"a1835000-0000-4000-8000-000000000012","allocated_amount":1000}]'::jsonb,
+    pg_temp.exp('a1835000-0000-4000-8000-000000000012'))$$,
+  '23514', 'receipt_upload_unverified', 'create_subsidy_grant: an unverified upload is rejected'
+);
+SELECT lives_ok(
+  $$SELECT public.create_subsidy_grant('a1838000-0000-4000-8000-0000000000a1',
+    jsonb_build_object('date', '2097-06-15', 'amount', 1000,
+      'accounting_group_id', 'a1831000-0000-4000-8000-000000000009',
+      'financial_account_id', 'a1833000-0000-4000-8000-000000000001',
+      'description', 'grant valid', 'receipt_url', 'a1830000-0000-4000-8000-000000000003/ok.png'),
+    '[{"subsidy_item_id":"a1835000-0000-4000-8000-000000000012","allocated_amount":1000}]'::jsonb,
+    pg_temp.exp('a1835000-0000-4000-8000-000000000012'))$$,
+  'create_subsidy_grant: a valid receipt is accepted'
+);
+RESET ROLE;
+SELECT is(
+  (SELECT receipt_url FROM public.transactions WHERE description = 'grant valid'),
+  'a1830000-0000-4000-8000-000000000003/ok.png',
+  'the grant transaction carries the validated receipt path'
+);
+
 -- ---------------------------------------------------------------------------
 -- Admin and 会計 direct writes: own prefix only, existence and metadata too
 -- ---------------------------------------------------------------------------
@@ -649,18 +838,27 @@ SELECT 'a1830000-0000-4000-8000-000000000001/' || v.name, 'a1830000-0000-4000-80
   1000, 'image/png', now() - v.age, now() - v.age + interval '2 hours', NULL,
   CASE WHEN v.name = 'c-deleted.png' THEN now() END
 FROM (VALUES
-  ('c-claimed.png', interval '6 hours'),
-  ('c-old.png', interval '5 hours'),
-  ('c-4h.png', interval '4 hours'),
-  ('c-young.png', interval '2 hours'),
-  ('c-deleted.png', interval '8 hours'),
-  ('c-live-tx.png', interval '7 hours'),
-  ('c-softdel-tx.png', interval '7 hours'),
-  ('c-url-tx.png', interval '7 hours'),
-  ('c-item-receipt.png', interval '7 hours'),
-  ('c-item-evidence.png', interval '7 hours'),
-  ('c-filing.png', interval '7 hours')
+  ('c-claimed.png', interval '72 hours'),
+  ('c-old.png', interval '48 hours'),
+  ('c-edge.png', interval '25 hours'),
+  ('c-young.png', interval '23 hours'),
+  ('c-recent.png', interval '2 hours'),
+  ('c-deleted.png', interval '80 hours'),
+  ('c-live-tx.png', interval '48 hours'),
+  ('c-softdel-tx.png', interval '48 hours'),
+  ('c-url-tx.png', interval '48 hours'),
+  ('c-item-receipt.png', interval '48 hours'),
+  ('c-item-evidence.png', interval '48 hours'),
+  ('c-filing.png', interval '48 hours'),
+  ('c-audit-delete.png', interval '48 hours'),
+  ('c-audit-soft.png', interval '48 hours')
 ) AS v(name, age);
+-- An intent whose owner no longer exists in auth.users: the claim could never
+-- succeed (foreign key), so it must not be listed.
+INSERT INTO public.receipt_upload_intents
+  (path, owner_id, expected_size, expected_mime, created_at, expires_at)
+VALUES ('a1839000-0000-4000-8000-000000000001/c-no-owner.png', 'a1839000-0000-4000-8000-000000000001',
+  1000, 'image/png', now() - interval '48 hours', now() - interval '46 hours');
 INSERT INTO public.receipt_cleanup_claims (path, owner_id) VALUES
   ('a1830000-0000-4000-8000-000000000001/c-claimed.png', 'a1830000-0000-4000-8000-000000000001');
 
@@ -702,6 +900,35 @@ INSERT INTO public.subsidy_item_filings (
   'a1830000-0000-4000-8000-000000000003', '{"schema_version":1}'::jsonb, repeat('c', 64),
   ARRAY['a1830000-0000-4000-8000-000000000001/c-filing.png'], gen_random_uuid()
 );
+-- Paths referenced only by audit evidence: claim_receipt_cleanup refuses these
+-- for good, so they must not be listed. A physical delete leaves an audit
+-- DELETE row; a soft delete followed by clearing the column leaves an audit
+-- SOFT_DELETE row with the path.
+INSERT INTO public.transactions (
+  id, date, amount, description, accounting_group_id, fiscal_year_id,
+  approval_status, created_by, financial_account_id, transaction_kind, receipt_url
+) VALUES
+  ('a1836000-0000-4000-8000-000000000011', '2099-06-11', -1, 'audit delete',
+   'a1831000-0000-4000-8000-000000000009', 2099, 'pending',
+   'a1830000-0000-4000-8000-000000000001', 'a1833000-0000-4000-8000-000000000001', 'expense',
+   'a1830000-0000-4000-8000-000000000001/c-audit-delete.png'),
+  ('a1836000-0000-4000-8000-000000000012', '2099-06-12', -1, 'audit soft delete',
+   'a1831000-0000-4000-8000-000000000009', 2099, 'pending',
+   'a1830000-0000-4000-8000-000000000001', 'a1833000-0000-4000-8000-000000000001', 'expense',
+   'a1830000-0000-4000-8000-000000000001/c-audit-soft.png');
+DELETE FROM public.transactions WHERE id = 'a1836000-0000-4000-8000-000000000011';
+UPDATE public.transactions SET deleted_at = now()
+  WHERE id = 'a1836000-0000-4000-8000-000000000012';
+UPDATE public.transactions SET receipt_url = NULL
+  WHERE id = 'a1836000-0000-4000-8000-000000000012';
+SELECT is(
+  (SELECT array_agg(action::text ORDER BY action::text) FROM public.audit_logs
+    WHERE table_name = 'transactions'
+      AND record_id IN ('a1836000-0000-4000-8000-000000000011', 'a1836000-0000-4000-8000-000000000012')
+      AND action IN ('DELETE', 'SOFT_DELETE')),
+  ARRAY['DELETE', 'SOFT_DELETE'],
+  'the audit fixtures leave one DELETE and one SOFT_DELETE row holding the paths'
+);
 
 SET LOCAL ROLE service_role;
 SELECT is(
@@ -710,8 +937,19 @@ SELECT is(
     WHERE path LIKE 'a1830000-0000-4000-8000-000000000001/c-%'),
   ARRAY['a1830000-0000-4000-8000-000000000001/c-claimed.png',
     'a1830000-0000-4000-8000-000000000001/c-old.png',
-    'a1830000-0000-4000-8000-000000000001/c-4h.png'],
-  'candidates exclude young, deleted, and referenced intents (live, soft-deleted, full URL, subsidy receipt and evidence, filing), oldest first'
+    'a1830000-0000-4000-8000-000000000001/c-edge.png'],
+  'candidates exclude young, deleted, ownerless, and referenced intents (live, soft-deleted, full URL, subsidy receipt and evidence, filing, audit DELETE / SOFT_DELETE), oldest first'
+);
+SELECT is(
+  (SELECT count(*) FROM public.list_receipt_cleanup_candidates(interval '0 seconds', 500)
+    WHERE path IN ('a1830000-0000-4000-8000-000000000001/c-audit-delete.png',
+      'a1830000-0000-4000-8000-000000000001/c-audit-soft.png')),
+  0::bigint, 'paths referenced only by audit DELETE / SOFT_DELETE evidence are not listed'
+);
+SELECT is(
+  (SELECT count(*) FROM public.list_receipt_cleanup_candidates(interval '0 seconds', 500)
+    WHERE owner_id = 'a1839000-0000-4000-8000-000000000001'),
+  0::bigint, 'an intent whose owner no longer exists is not listed'
 );
 SELECT is(
   (SELECT claimed FROM public.list_receipt_cleanup_candidates(interval '0 seconds', 500)
@@ -725,20 +963,26 @@ SELECT is(
 );
 SELECT is(
   (SELECT count(*) FROM public.list_receipt_cleanup_candidates(interval '0 seconds', 500)
+    WHERE path IN ('a1830000-0000-4000-8000-000000000001/c-young.png',
+      'a1830000-0000-4000-8000-000000000001/c-recent.png')),
+  0::bigint, 'a zero minimum age is raised to the 24 hour floor'
+);
+SELECT is(
+  (SELECT count(*) FROM public.list_receipt_cleanup_candidates(interval '1 hour', 500)
     WHERE path = 'a1830000-0000-4000-8000-000000000001/c-young.png'),
-  0::bigint, 'a zero minimum age is raised to the 3 hour floor (signed upload tokens live about 2 hours)'
+  0::bigint, 'a minimum age below the floor cannot lower it'
 );
 SELECT is(
   (SELECT array_agg(path ORDER BY created_at, path)
-    FROM public.list_receipt_cleanup_candidates(interval '5 hours 30 minutes', 500)
+    FROM public.list_receipt_cleanup_candidates(interval '60 hours', 500)
     WHERE path LIKE 'a1830000-0000-4000-8000-000000000001/c-%'),
   ARRAY['a1830000-0000-4000-8000-000000000001/c-claimed.png'],
   'a larger minimum age is honoured'
 );
 SELECT is(
-  (SELECT count(*) FROM public.list_receipt_cleanup_candidates(interval '24 hours', 500)
+  (SELECT count(*) FROM public.list_receipt_cleanup_candidates(interval '100 hours', 500)
     WHERE path LIKE 'a1830000-0000-4000-8000-000000000001/c-%'),
-  0::bigint, 'a 24 hour minimum age excludes intents younger than that'
+  0::bigint, 'a minimum age older than every intent lists nothing'
 );
 SELECT is(
   (SELECT verified_at FROM public.list_receipt_cleanup_candidates(interval '0 seconds', 500)
@@ -752,7 +996,7 @@ INSERT INTO public.receipt_upload_intents
   (path, owner_id, expected_size, expected_mime, created_at, expires_at)
 SELECT 'a1830000-0000-4000-8000-000000000001/bulk-' || n || '.png',
   'a1830000-0000-4000-8000-000000000001', 1000, 'image/png',
-  now() - interval '10 hours' - n * interval '1 second', now() - interval '8 hours'
+  now() - interval '30 hours' - n * interval '1 second', now() - interval '28 hours'
 FROM generate_series(1, 600) AS n;
 SET LOCAL ROLE service_role;
 SELECT is(

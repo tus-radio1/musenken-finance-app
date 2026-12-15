@@ -8,14 +8,36 @@
 -- also be verified. Without an intent the path predates #183 and only the object
 -- and metadata checks apply, so the current app keeps working unchanged.
 
--- Probe the Storage privileges this migration relies on. On hosted Supabase the
--- migration role (postgres) also owns the SECURITY DEFINER functions below, so a
--- missing privilege fails deploy-db on staging instead of failing attachments
--- at runtime in production.
+-- Probe what the guard depends on. On hosted Supabase the migration role
+-- (postgres) also owns the SECURITY DEFINER functions below, so a problem here
+-- fails deploy-db on staging instead of failing every attachment at runtime in
+-- production.
 DO $probe$
 BEGIN
+  -- Privileges on the Storage tables.
   PERFORM 1 FROM storage.objects LIMIT 1;
   PERFORM 1 FROM storage.buckets LIMIT 1;
+
+  -- storage.objects has RLS enabled and no policies. An owner that does not
+  -- bypass RLS would see zero rows, so the guard would reject every attachment
+  -- as receipt_object_missing while the privilege probe above stayed green.
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles AS r
+    WHERE r.rolname = current_user AND (r.rolbypassrls OR r.rolsuper)
+  ) THEN
+    RAISE EXCEPTION 'issue183: migration role % must bypass RLS to read storage.objects', current_user;
+  END IF;
+
+  -- The guard fails closed on a missing size limit or MIME allowlist, so a
+  -- drifted bucket row would also reject every attachment.
+  IF NOT EXISTS (
+    SELECT 1 FROM storage.buckets AS b
+    WHERE b.id = 'receipts'
+      AND b.file_size_limit IS NOT NULL
+      AND pg_catalog.cardinality(b.allowed_mime_types) > 0
+  ) THEN
+    RAISE EXCEPTION 'issue183: the receipts bucket needs file_size_limit and allowed_mime_types';
+  END IF;
 END
 $probe$;
 
@@ -86,6 +108,8 @@ REVOKE ALL ON FUNCTION private.receipt_mime_for_extension(text)
 -- 3. Attachability check
 -- ---------------------------------------------------------------------------
 
+-- The name comparisons use COLLATE "C" so the lookups can use the storage.objects
+-- (bucket_id, name COLLATE "C") indexes; equality is deterministic either way.
 CREATE FUNCTION private.assert_receipt_attachable(p_path text)
 RETURNS void
 LANGUAGE plpgsql
@@ -106,7 +130,7 @@ BEGIN
 
   IF NOT EXISTS (
     SELECT 1 FROM storage.objects AS o
-    WHERE o.bucket_id = 'receipts' AND o.name = p_path
+    WHERE o.bucket_id = 'receipts' AND o.name COLLATE "C" = p_path
   ) THEN
     RAISE EXCEPTION 'receipt_object_missing' USING ERRCODE = '23514',
       HINT = 'No uploaded file exists at the receipt path.';
@@ -126,7 +150,7 @@ BEGIN
   IF v_bucket_found IS NOT TRUE OR v_limit IS NULL OR v_expected_mime IS NULL
     OR EXISTS (
       SELECT 1 FROM storage.objects AS o
-      WHERE o.bucket_id = 'receipts' AND o.name = p_path
+      WHERE o.bucket_id = 'receipts' AND o.name COLLATE "C" = p_path
         AND NOT COALESCE(
           CASE
             WHEN pg_catalog.jsonb_typeof(o.metadata -> 'size') = 'number'
@@ -169,9 +193,9 @@ REVOKE ALL ON FUNCTION private.assert_receipt_attachable(text)
 -- ---------------------------------------------------------------------------
 
 -- SECURITY DEFINER so it also runs the check inside SECURITY DEFINER RPCs,
--- where current_user is postgres. It keys on auth.uid() (JWT claims survive into
--- definer functions): service role, postgres, seeds, and migrations have no
--- user, so they are exempt. Only inserted or changed non-null values are
+-- where current_user is postgres. It keys on auth.uid() and auth.role() (JWT
+-- claims survive into definer functions): service role, postgres, seeds, and
+-- migrations have no user, so they are exempt. Only inserted or changed non-null values are
 -- checked; unchanged legacy values and clearing to NULL always pass.
 CREATE FUNCTION private.guard_receipt_attachment()
 RETURNS trigger
@@ -182,7 +206,13 @@ AS $$
 DECLARE
   v_old text;
 BEGIN
-  IF auth.uid() IS NULL THEN
+  -- Exempt only requests with no user and no API role: postgres sessions,
+  -- seeds, and migrations, plus the service role. A request that says it is
+  -- 'authenticated' or 'anon' but carries no subject fails closed (the check
+  -- below raises receipt_not_owned), so a future permissive policy cannot turn
+  -- "no sub" into an exemption.
+  IF auth.uid() IS NULL
+    AND COALESCE(auth.role(), '') NOT IN ('authenticated', 'anon') THEN
     RETURN NEW;
   END IF;
 
@@ -234,6 +264,12 @@ CREATE TRIGGER zy_guard_receipt_attachment
 -- Records that server-side completion verified the upload. Idempotent. Refuses
 -- a deleted intent, a wrong owner, an unknown path, and a path with a cleanup
 -- claim (a claimed path can never be attached again).
+-- The claim check takes no lock. A claim that commits concurrently can leave an
+-- intent that is both verified and claimed. That is harmless:
+-- reject_claimed_receipt_reference still blocks attaching a claimed path, and the
+-- cleanup runner finishes the deletion. It is also practically unreachable,
+-- because completion runs within the ~2 hour token lifetime while cleanup
+-- candidates are at least 24 hours old.
 CREATE FUNCTION public.mark_receipt_upload_verified(p_path text, p_owner_id uuid)
 RETURNS boolean
 LANGUAGE plpgsql
@@ -259,11 +295,16 @@ REVOKE ALL ON FUNCTION public.mark_receipt_upload_verified(text, uuid)
 GRANT EXECUTE ON FUNCTION public.mark_receipt_upload_verified(text, uuid)
   TO service_role;
 
--- Lists unattached intent paths old enough to delete. The age floor is 3 hours
--- because a signed upload token lives about 2 hours: deleting earlier lets the
--- token recreate the object. This is a read-only pre-filter; the cleanup runner
--- still calls claim_receipt_cleanup, the authoritative locked re-check that also
--- covers audit DELETE / SOFT_DELETE rows.
+-- Lists unattached intent paths old enough to delete. The age floor is 24 hours:
+-- that is the retention decided for unattached uploads, and it also exceeds the
+-- ~2 hour signed upload token lifetime (deleting earlier lets the token recreate
+-- the object). A caller may ask for a longer minimum age, never a shorter one.
+-- This is a read-only pre-filter. It leaves out every path that
+-- claim_receipt_cleanup would refuse for good (the same references, including
+-- audit DELETE / SOFT_DELETE rows) and intents whose owner no longer exists
+-- (the claim's foreign key to auth.users would fail), so such paths cannot fill
+-- the ordered, limited queue and starve newer candidates. The cleanup runner
+-- still calls claim_receipt_cleanup, the authoritative locked re-check.
 CREATE FUNCTION public.list_receipt_cleanup_candidates(p_min_age interval, p_limit integer)
 RETURNS TABLE (
   path text,
@@ -293,6 +334,15 @@ AS $$
     SELECT f_path
       FROM public.subsidy_item_filings AS f,
         pg_catalog.unnest(f.receipt_paths) AS u(f_path)
+    UNION
+    -- Same predicate as claim_receipt_cleanup (20261208160000).
+    SELECT public.receipt_reference_name(ref.value #>> '{}')
+      FROM public.audit_logs AS a,
+      LATERAL pg_catalog.jsonb_path_query(
+        pg_catalog.jsonb_build_array(a.old_data, a.new_data),
+        '$.** ? (@.type() == "object").keyvalue() ? (@.key == "receipt_url" || @.key == "evidence_url").value'
+      ) AS ref(value)
+      WHERE a.action IN ('DELETE', 'SOFT_DELETE')
   )
   SELECT
     i.path,
@@ -304,7 +354,8 @@ AS $$
     ) AS claimed
   FROM public.receipt_upload_intents AS i
   WHERE i.deleted_at IS NULL
-    AND i.created_at < pg_catalog.now() - GREATEST(p_min_age, interval '3 hours')
+    AND i.created_at < pg_catalog.now() - GREATEST(p_min_age, interval '24 hours')
+    AND EXISTS (SELECT 1 FROM auth.users AS u WHERE u.id = i.owner_id)
     AND NOT EXISTS (SELECT 1 FROM refs AS r WHERE r.name = i.path)
   ORDER BY i.created_at, i.path
   LIMIT GREATEST(1, LEAST(COALESCE(p_limit, 500), 500));
