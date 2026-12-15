@@ -56,7 +56,7 @@ export function ItemsMobileCardList({
   isReadOnly = false,
 }: ItemsMobileCardListProps) {
   return (
-    <div className="xl:hidden space-y-3">
+    <>
       {items.map((item) => {
         const canEdit = !isReadOnly && (
           isGlobalAdmin || item.status === "pending" || item.status === "approved");
@@ -211,6 +211,6 @@ export function ItemsMobileCardList({
           </Collapsible>
         );
       })}
-    </div>
+    </>
   );
 }

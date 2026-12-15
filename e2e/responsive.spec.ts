@@ -129,6 +129,15 @@ test.describe("login (unauthenticated)", () => {
     await expectNoHorizontalOverflow(page);
     await attachScreenshot(page, testInfo, "login");
   });
+
+  // The next/font variables must be defined where Tailwind resolves
+  // --font-sans (<html>); otherwise the page silently uses the system stack.
+  test("text uses Geist with Noto Sans JP for Japanese", async ({ page }) => {
+    await page.goto("/login");
+    const family = await page.evaluate(() => getComputedStyle(document.body).fontFamily);
+    expect(family).toMatch(/^Geist\b/);
+    expect(family).toContain("Noto Sans JP");
+  });
 });
 
 test.describe("admin", () => {

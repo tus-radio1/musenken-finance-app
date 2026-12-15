@@ -67,6 +67,7 @@ import {
   LedgerMobileCards,
 } from "@/components/ledger";
 import type { Team } from "@/components/ledger";
+import { ResponsiveList } from "@/components/layout/responsive-list";
 import { useClubWalletBalancesRealtime } from "@/components/ledger/use-club-wallet-balances-realtime";
 
 // ---------------------------------------------------------------------------
@@ -411,43 +412,44 @@ export default function LedgerView({
               className="py-6"
             />
           ) : (
-            <>
-          {/* モバイル表示 */}
-          <LedgerMobileCards
-            rows={processedRows}
-            currentProfileId={currentProfileId}
-            access={access}
-            isCurrentFiscalYear={isCurrentFiscalYear}
-            isReadOnly={ledgerReadOnly}
-            categoriesForSelected={categoriesForSelected}
-            userRoleStr={userRoleStr}
-            users={users}
-            accountingUserId={accountingUserId}
-            showExtendedColumns={isClubWideGroup}
-            walletSelectionAccounts={walletSelectionAccounts}
-            walletSelectionError={walletSelectionError}
-            transferPairs={transferPairs}
-          />
-
-          {/* デスクトップ表示 */}
-          <LedgerDesktopTable
-            rows={processedRows}
-            sort={sort}
-            onToggle={handleSort}
-            currentProfileId={currentProfileId}
-            access={access}
-            isCurrentFiscalYear={isCurrentFiscalYear}
-            isReadOnly={ledgerReadOnly}
-            categoriesForSelected={categoriesForSelected}
-            userRoleStr={userRoleStr}
-            users={users}
-            accountingUserId={accountingUserId}
-            showExtendedColumns={isClubWideGroup}
-            walletSelectionAccounts={walletSelectionAccounts}
-            walletSelectionError={walletSelectionError}
-            transferPairs={transferPairs}
-          />
-            </>
+            <ResponsiveList
+              cards={
+                <LedgerMobileCards
+                  rows={processedRows}
+                  currentProfileId={currentProfileId}
+                  access={access}
+                  isCurrentFiscalYear={isCurrentFiscalYear}
+                  isReadOnly={ledgerReadOnly}
+                  categoriesForSelected={categoriesForSelected}
+                  userRoleStr={userRoleStr}
+                  users={users}
+                  accountingUserId={accountingUserId}
+                  showExtendedColumns={isClubWideGroup}
+                  walletSelectionAccounts={walletSelectionAccounts}
+                  walletSelectionError={walletSelectionError}
+                  transferPairs={transferPairs}
+                />
+              }
+              table={
+                <LedgerDesktopTable
+                  rows={processedRows}
+                  sort={sort}
+                  onToggle={handleSort}
+                  currentProfileId={currentProfileId}
+                  access={access}
+                  isCurrentFiscalYear={isCurrentFiscalYear}
+                  isReadOnly={ledgerReadOnly}
+                  categoriesForSelected={categoriesForSelected}
+                  userRoleStr={userRoleStr}
+                  users={users}
+                  accountingUserId={accountingUserId}
+                  showExtendedColumns={isClubWideGroup}
+                  walletSelectionAccounts={walletSelectionAccounts}
+                  walletSelectionError={walletSelectionError}
+                  transferPairs={transferPairs}
+                />
+              }
+            />
           )}
         </CardContent>
       </Card>

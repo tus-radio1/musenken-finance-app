@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Noto_Sans_JP } from "next/font/google";
 import { headers } from "next/headers";
 import "./globals.css";
 import { Toaster } from "@/components/ui/sonner";
@@ -18,6 +18,17 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+// Geist has no Japanese glyphs, so Japanese text falls back to this face (see
+// --font-sans in globals.css). Google serves it as many small unicode-range
+// slices and the browser fetches only the slices a page uses. next/font
+// cannot preload a Japanese subset, so nothing is preloaded and `swap` shows
+// the system font until a slice arrives.
+const notoSansJp = Noto_Sans_JP({
+  variable: "--font-noto-sans-jp",
+  preload: false,
+  display: "swap",
+});
+
 export const metadata: Metadata = {
   title: "無線研会計班",
   description: "無線研究部 会計管理システム",
@@ -33,10 +44,15 @@ export default async function RootLayout({
   const nonce = (await headers()).get(NONCE_HEADER) ?? undefined;
 
   return (
-    <html lang="ja" suppressHydrationWarning>
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
+    // The font variables go on <html>: Tailwind's preflight resolves
+    // --default-font-family (--font-sans) there, and an undefined variable
+    // makes it fall back to the system font stack.
+    <html
+      lang="ja"
+      className={`${geistSans.variable} ${geistMono.variable} ${notoSansJp.variable}`}
+      suppressHydrationWarning
+    >
+      <body className="antialiased">
         <ThemeProvider
           attribute="class"
           defaultTheme="system"

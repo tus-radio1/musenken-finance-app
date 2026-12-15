@@ -142,13 +142,11 @@ docs/manual/            日本語マニュアル（Git 管理対象）
 
 ## 未解決の Issue・PR
 
-2026-12-15 時点の `gh issue list --state open` は 5 件です。
+2026-12-15 時点の `gh issue list --state open` は 3 件です。
 
 | Issue | 内容 |
 |-------|------|
 | [#79](https://github.com/tus-radio1/musenken-finance-app/issues/79) | 本番の Web Vitals を計測する（Speed Insights）と RLS の評価を最適化する |
-| [#80](https://github.com/tus-radio1/musenken-finance-app/issues/80) | UI 統一の段階 4（表とカードの共通ラッパー、サイドバーの共通化、日本語フォント） |
-| [#82](https://github.com/tus-radio1/musenken-finance-app/issues/82) | project-status ドキュメントの更新と、未使用コードの整理 |
 | [#264](https://github.com/tus-radio1/musenken-finance-app/issues/264) | 領収書データアップロード時に、自動で申請項目の内容を推定し、オートフィルを行えるようにする。 |
 | [#276](https://github.com/tus-radio1/musenken-finance-app/issues/276) | Supabase CLI v4 に向けて非推奨の指定を置き換える |
 

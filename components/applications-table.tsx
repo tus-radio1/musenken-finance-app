@@ -36,6 +36,7 @@ import { SearchFilter } from "@/components/filters/search-filter";
 import { SelectFilter } from "@/components/filters/select-filter";
 import { SortableHeader } from "@/components/filters/sortable-header";
 import { useFilterParams } from "@/components/filters/use-filter-params";
+import { ResponsiveList } from "@/components/layout/responsive-list";
 import {
   Collapsible,
   CollapsibleContent,
@@ -223,9 +224,8 @@ export function ApplicationsTable({
             className="py-6"
           />
         ) : (
-          <>
-            {/* PC table (xl and above) */}
-            <div className="hidden xl:block">
+          <ResponsiveList
+            table={
               <div className="rounded-md border">
                 <Table>
                   <TableHeader>
@@ -350,11 +350,9 @@ export function ApplicationsTable({
                   </TableBody>
                 </Table>
               </div>
-            </div>
-
-            {/* Mobile / Tablet card layout (below xl) */}
-            <div className="xl:hidden space-y-3">
-              {transactions.map((tx) => {
+            }
+            cards={
+              transactions.map((tx) => {
                 const canEdit = !tx.isReadOnly && tx.subsidy_link?.role !== "grant" && (tx.subsidy_link?.role === "purchase" ? canEditLinkedPurchase(access, tx, actorId) : canEditTransaction(access, tx, actorId));
                 const canDelete = !tx.isReadOnly && tx.subsidy_link?.role !== "grant" && (tx.subsidy_link?.role === "purchase" ? canDeleteLinkedPurchase(access, tx, actorId) : canDeleteTransaction(access, tx, actorId));
                 return (
@@ -489,9 +487,9 @@ export function ApplicationsTable({
                     </div>
                   </Collapsible>
                 );
-              })}
-            </div>
-          </>
+              })
+            }
+          />
         )}
       </div>
     </div>

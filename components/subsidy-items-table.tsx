@@ -28,6 +28,7 @@ import {
 import { ItemsFilterBar } from "@/components/subsidy/items-filter-bar";
 import { ItemsDesktopTable } from "@/components/subsidy/items-desktop-table";
 import { ItemsMobileCardList } from "@/components/subsidy/items-mobile-card-list";
+import { ResponsiveList } from "@/components/layout/responsive-list";
 import { ItemsEditDialog } from "@/components/subsidy/items-edit-dialog";
 import type { SubsidyItem, EditFormState } from "@/components/subsidy/types";
 import { useFilterParams } from "@/components/filters/use-filter-params";
@@ -294,31 +295,32 @@ export function SubsidyItemsTable({
             className="py-6"
           />
         ) : (
-          <>
-            {/* PC table (xl and above) */}
-            <ItemsDesktopTable
-              items={items}
-              openCards={openCards}
-              onToggleCard={toggleCard}
-              sort={sort}
-              onToggleSort={toggleSort}
-              onEditClick={handleEditClick}
-              onDeleteClick={handleDeleteClick}
-              isGlobalAdmin={isGlobalAdmin}
-              isReadOnly={isReadOnly}
-            />
-
-            {/* Mobile / Tablet card layout (below xl) */}
-            <ItemsMobileCardList
-              items={items}
-              openCards={openCards}
-              onToggleCard={toggleCard}
-              onEditClick={handleEditClick}
-              onDeleteClick={handleDeleteClick}
-              isGlobalAdmin={isGlobalAdmin}
-              isReadOnly={isReadOnly}
-            />
-          </>
+          <ResponsiveList
+            cards={
+              <ItemsMobileCardList
+                items={items}
+                openCards={openCards}
+                onToggleCard={toggleCard}
+                onEditClick={handleEditClick}
+                onDeleteClick={handleDeleteClick}
+                isGlobalAdmin={isGlobalAdmin}
+                isReadOnly={isReadOnly}
+              />
+            }
+            table={
+              <ItemsDesktopTable
+                items={items}
+                openCards={openCards}
+                onToggleCard={toggleCard}
+                sort={sort}
+                onToggleSort={toggleSort}
+                onEditClick={handleEditClick}
+                onDeleteClick={handleDeleteClick}
+                isGlobalAdmin={isGlobalAdmin}
+                isReadOnly={isReadOnly}
+              />
+            }
+          />
         )}
       </div>
 
