@@ -26,6 +26,7 @@ import {
   type VoidSubsidyGrantInput,
 } from "@/lib/subsidy-grant";
 import { reportError } from "@/lib/report-error";
+import { receiptAttachmentErrorMessage } from "@/lib/receipt-attachment-errors";
 
 /**
  * Caller-authenticated server actions for the PR7 grant RPCs (spec 8.1).
@@ -63,6 +64,9 @@ async function callGrantRpc<T extends GrantOperation>(
   try {
     const { data, error } = await supabase.rpc(operation, args as never);
     if (error) {
+      // Receipt guard errors share SQLSTATEs with other grant errors (23514 reads as an invariant failure): map them first.
+      const receiptMessage = receiptAttachmentErrorMessage(error);
+      if (receiptMessage) return { error: receiptMessage };
       const key = grantErrorKey(error);
       if (key === "unknown" || key === "invariant") reportError(new Error(`${key} (${(error as { code?: string }).code ?? "no code"})`), `grant RPC ${operation}`);
       // An unexpected failure of a real write may still have committed.

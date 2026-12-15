@@ -66,6 +66,16 @@ describe.each(cases)("%s wrapper", (operation, action) => {
     expect(await action()).toMatchObject({ error: "購入内容が更新されています。再読み込みして確認し直してください", uncertain: false });
     expect(revalidatePath).not.toHaveBeenCalled();
   });
+  it.each([
+    ["42501", "receipt_not_owned", "自分でアップロードした書類だけ添付できます"],
+    ["23514", "receipt_object_missing", "添付する書類が見つかりません。もう一度アップロードしてください"],
+    ["23514", "receipt_object_invalid", "書類の形式またはサイズが正しくありません"],
+    ["23514", "receipt_upload_unverified", "書類のアップロードが完了していません。もう一度アップロードしてください"],
+  ])("shows the Japanese receipt message for %s %s instead of a generic failure", async (code, message, expected) => {
+    rpcError = { code, message };
+    expect(await action()).toEqual({ error: expected });
+    expect(revalidatePath).not.toHaveBeenCalled(); expect(removeReplacedReceipt).not.toHaveBeenCalled();
+  });
   it("retains receipts for unknown/network errors", async () => {
     throws = true;
     expect(await action()).toMatchObject({ uncertain: true }); expect(removeReplacedReceipt).not.toHaveBeenCalled();

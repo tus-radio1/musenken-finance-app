@@ -20,6 +20,7 @@ import {
   checkReceiptPathUpdates,
 } from "@/lib/receipt-upload";
 import { removeReplacedReceipt } from "@/lib/receipt-storage";
+import { receiptAttachmentErrorMessage } from "@/lib/receipt-attachment-errors";
 import {
   decodeSubsidyStatusResult,
   getSubsidyItemGuardMessage,
@@ -226,7 +227,7 @@ export async function updateSubsidyItem(
 
   if (error) {
     console.error("updateSubsidyItem error:", JSON.stringify(error, null, 2));
-    const guardMessage = getSubsidyItemGuardMessage(error);
+    const guardMessage = getSubsidyItemGuardMessage(error) ?? receiptAttachmentErrorMessage(error);
     if (!guardMessage) captureError(error, "updateSubsidyItem error");
     return { error: guardMessage ?? "申請情報の更新に失敗しました" };
   }

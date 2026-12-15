@@ -188,6 +188,23 @@ describe("createTransfer error mapping (Issue #71)", () => {
   });
 });
 
+describe("createTransfer receipt guard errors (Issue #183)", () => {
+  beforeEach(() => { roleName = "会計"; });
+
+  it.each([
+    ["receipt_not_owned", "42501", "自分でアップロードした書類だけ添付できます"],
+    ["receipt_object_missing", "23514", "添付する書類が見つかりません。もう一度アップロードしてください"],
+    ["receipt_object_invalid", "23514", "書類の形式またはサイズが正しくありません"],
+    ["receipt_upload_unverified", "23514", "書類のアップロードが完了していません。もう一度アップロードしてください"],
+  ])("maps %s", async (message, code, expected) => {
+    rpc.mockResolvedValue({ data: null, error: { message, code } });
+    expect(await createTransfer({ date: "2026-05-01", amount: 100,
+      fromAccountId: WALLET, toAccountId: OTHER_WALLET, description: "移動",
+      receiptUrl: `${ACTOR}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.pdf`,
+    })).toEqual({ error: expected });
+  });
+});
+
 describe("updateTransfer (Issue #71)", () => {
   beforeEach(() => { roleName = "会計"; });
 
