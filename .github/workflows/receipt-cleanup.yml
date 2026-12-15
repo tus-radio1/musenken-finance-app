@@ -1,0 +1,154 @@
+name: Receipt cleanup
+
+# Daily deletion of unattached receipt uploads 24 hours after issuance
+# (Issue #183). scripts/cleanup-receipt-uploads.mjs does the work; this file
+# only schedules it. See docs/manual/operations/monitoring.md.
+#
+# DRY-RUN FIRST. The scheduled run only counts candidates until the repository
+# or environment variable RECEIPT_CLEANUP_APPLY is set to `true`. A manual run
+# (Actions > Receipt cleanup > Run workflow) applies only when its `apply`
+# input is ticked. Suggested rollout: run it manually in dry-run, compare the
+# counts with `npm run report:orphans`, run one manual apply, then set the
+# variable.
+#
+# Setup the repository owner must do once (nothing here creates it):
+#   1. Environment `receipt-cleanup` (Settings > Environments). Restrict it to
+#      the `main` branch.
+#   2. Environment secret SUPABASE_SERVICE_ROLE_KEY: the production service-role
+#      key. Only this job holds it; it is exposed to one step only.
+#   3. Environment variable SUPABASE_URL: the production project URL
+#      (https://<ref>.supabase.co). Not a secret.
+#   4. Environment variable RECEIPT_CLEANUP_APPLY=true, only when the dry-run
+#      counts look right. Delete it (or set it to anything else) to stop
+#      deleting without touching the workflow.
+#   5. Optional: environment secret HEALTHCHECKS_RECEIPT_CLEANUP_PING_URL, the
+#      ping URL of a Healthchecks check named `receipt-cleanup-daily`. When it
+#      is unset the ping steps do nothing.
+#
+# This job holds the production service-role key, so:
+#   - it only runs on `main` (the `receipt-cleanup` environment also only
+#     allows `main`);
+#   - third-party actions are pinned by full commit SHA;
+#   - secrets reach a step only through `env:`, never through `${{ }}` inside
+#     `run:` text, and `npm ci` runs without them;
+#   - the script prints counts only (no object paths, no user ids).
+#
+# `environment: receipt-cleanup` is deliberately not `staging` / `production`:
+# deploy-db in ci.yml must stay the only user of those environments (see its
+# INVARIANT). `deployment: false` additionally keeps this job from writing
+# deployment records.
+
+on:
+  schedule:
+    # 18:41 UTC = 03:41 JST the next day. Off the hour to avoid GitHub's
+    # top-of-hour load. Keep in step with the Healthchecks schedule.
+    - cron: "41 18 * * *"
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Delete eligible uploads (unticked = dry-run, counts only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: receipt-cleanup
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cleanup:
+    name: cleanup
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: receipt-cleanup
+      deployment: false
+    steps:
+      - name: Ping Healthchecks (start)
+        env:
+          HC_URL: ${{ secrets.HEALTHCHECKS_RECEIPT_CLEANUP_PING_URL }}
+        run: |
+          set -euo pipefail
+          # Optional and best effort: skipped when unset, and an outage must
+          # not stop the cleanup itself.
+          if [ -z "${HC_URL:-}" ]; then
+            echo "Healthchecks ping URL is not configured; skipping"
+            exit 0
+          fi
+          if ! curl -fsS -m 10 --retry 5 -o /dev/null "$HC_URL/start"; then
+            echo "::warning title=Healthchecks::Start ping failed"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # No secrets in this step: install scripts never see the service-role key.
+      - run: npm ci --omit=dev --ignore-scripts
+
+      - name: Decide dry-run or apply
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_APPLY: ${{ inputs.apply }}
+          VAR_APPLY: ${{ vars.RECEIPT_CLEANUP_APPLY }}
+        run: |
+          set -euo pipefail
+          apply=false
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_APPLY" = "true" ]; then
+            apply=true
+          fi
+          if [ "$EVENT_NAME" = "schedule" ] && [ "$VAR_APPLY" = "true" ]; then
+            apply=true
+          fi
+          echo "RECEIPT_CLEANUP_MODE_APPLY=$apply" >>"$GITHUB_ENV"
+          echo "Mode: apply=$apply"
+
+      - name: Clean up unattached receipt uploads
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_SERVICE_ROLE_KEY:-}" ]; then
+            echo "::error title=Receipt cleanup::SUPABASE_URL (variable) or SUPABASE_SERVICE_ROLE_KEY (secret) is empty or missing"
+            exit 1
+          fi
+          if [ "$RECEIPT_CLEANUP_MODE_APPLY" = "true" ]; then
+            npm run --silent cleanup:receipts -- --apply
+          else
+            npm run --silent cleanup:receipts
+          fi
+
+      - name: Ping Healthchecks (success)
+        env:
+          HC_URL: ${{ secrets.HEALTHCHECKS_RECEIPT_CLEANUP_PING_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HC_URL:-}" ]; then
+            exit 0
+          fi
+          curl -fsS -m 10 --retry 5 -o /dev/null "$HC_URL"
+
+      - name: Ping Healthchecks (fail)
+        # cancelled(): a manual cancel or the job timeout is not a failure()
+        if: failure() || cancelled()
+        env:
+          HC_URL: ${{ secrets.HEALTHCHECKS_RECEIPT_CLEANUP_PING_URL }}
+        run: |
+          # The job is already failing; a failed ping must not hide the cause.
+          if [ -z "${HC_URL:-}" ]; then
+            exit 0
+          fi
+          curl -fsS -m 10 --retry 5 -o /dev/null "$HC_URL/fail" || echo "::warning title=Healthchecks::Fail ping failed"
