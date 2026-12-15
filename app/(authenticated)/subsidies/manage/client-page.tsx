@@ -30,6 +30,7 @@ import { buildMemberOptions } from "@/lib/member-options";
 import { ManageFilterBar } from "./_components/manage-filter-bar";
 import { ManageMobileCardList } from "./_components/manage-mobile-card-list";
 import { ManageDesktopTable } from "./_components/manage-desktop-table";
+import { ResponsiveList } from "@/components/layout/responsive-list";
 import { ManageEditDialog } from "./_components/manage-edit-dialog";
 import { legacyEditFields } from "./_components/manage-edit-payload";
 import type { SubsidyItem, EditFormState } from "./_components/types";
@@ -557,35 +558,36 @@ export function SubsidiesManageClientPage({
         memberOptions={memberOptions}
       />
 
-      {/* モバイルカード一覧 (xl未満) */}
-      <div className="xl:hidden space-y-3">
-        <ManageMobileCardList
-          filteredItems={filteredItems}
-          getLinkedContext={getLinkedContext}
-          renderLinkedDetail={renderLinkedDetail}
-          renderItemBadges={renderGrantBadges}
-          openCards={openCards}
-          onToggleCard={toggleCard}
-          onStatusChange={handleStatusChange}
-          onEditClick={handleEditClick}
-          isReadOnly={isReadOnly}
-        />
-      </div>
-
-      {/* デスクトップテーブル (xl以上) */}
-      <ManageDesktopTable
-        filteredItems={filteredItems}
-        getLinkedContext={getLinkedContext}
-        renderLinkedDetail={renderLinkedDetail}
-        renderItemBadges={renderGrantBadges}
-        openDetailRows={openDetailRows}
-        onToggleDetailRow={toggleDetailRow}
-        onStatusChange={handleStatusChange}
-        onEditClick={handleEditClick}
-        onSortToggle={handleSortToggle}
-        sortKey={filters.sort}
-        sortOrder={filters.dir}
-        isReadOnly={isReadOnly}
+      <ResponsiveList
+        cards={
+          <ManageMobileCardList
+            filteredItems={filteredItems}
+            getLinkedContext={getLinkedContext}
+            renderLinkedDetail={renderLinkedDetail}
+            renderItemBadges={renderGrantBadges}
+            openCards={openCards}
+            onToggleCard={toggleCard}
+            onStatusChange={handleStatusChange}
+            onEditClick={handleEditClick}
+            isReadOnly={isReadOnly}
+          />
+        }
+        table={
+          <ManageDesktopTable
+            filteredItems={filteredItems}
+            getLinkedContext={getLinkedContext}
+            renderLinkedDetail={renderLinkedDetail}
+            renderItemBadges={renderGrantBadges}
+            openDetailRows={openDetailRows}
+            onToggleDetailRow={toggleDetailRow}
+            onStatusChange={handleStatusChange}
+            onEditClick={handleEditClick}
+            onSortToggle={handleSortToggle}
+            sortKey={filters.sort}
+            sortOrder={filters.dir}
+            isReadOnly={isReadOnly}
+          />
+        }
       />
 
       {/* 編集ダイアログ */}

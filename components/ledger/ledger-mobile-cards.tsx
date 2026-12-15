@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 出納帳のモバイル用カード表示。xl 未満で表示される。
+ * 出納帳のモバイル用カード表示。表示の切替は呼び出し側の ResponsiveList が行う。
  */
 
 import { useCallback, useState } from "react";
@@ -86,7 +86,7 @@ export function LedgerMobileCards({
   }, []);
 
   return (
-    <div className="xl:hidden space-y-3">
+    <>
       {rows.length === 0 ? (
         <EmptyState message="取引データがありません" />
       ) : (
@@ -301,6 +301,6 @@ export function LedgerMobileCards({
           );
         })
       )}
-    </div>
+    </>
   );
 }

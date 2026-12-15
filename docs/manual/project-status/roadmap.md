@@ -21,15 +21,13 @@
 
 ### 2026-12-03 のシステム調査で起票した Issue
 
-2026-12-03 に Claude Code でシステム全体を調査し、見つかった問題を #61〜#88 の Issue に分けました。2026-12-15 時点で、残っているのは次の 3 件です。
+2026-12-03 に Claude Code でシステム全体を調査し、見つかった問題を #61〜#88 の Issue に分けました。2026-12-15 時点で、残っているのは次の 1 件です。
 
 | Issue | 内容 |
 |-------|------|
 | [#79](https://github.com/tus-radio1/musenken-finance-app/issues/79) | 本番の Web Vitals を計測する（Speed Insights）と RLS の評価を最適化する |
-| [#80](https://github.com/tus-radio1/musenken-finance-app/issues/80) | UI 統一の段階 4（表とカードの共通ラッパー、サイドバーの共通化、日本語フォント） |
-| [#82](https://github.com/tus-radio1/musenken-finance-app/issues/82) | project-status ドキュメントの更新と、未使用コードの整理（このドキュメントの更新） |
 
-ほかの 25 件（#61〜#78、#81、#83〜#88）はクローズ済みです。一覧は [GitHub の Issue 検索](https://github.com/tus-radio1/musenken-finance-app/issues?q=is%3Aissue+%222026-12-03+%E3%81%AE%E3%82%B7%E3%82%B9%E3%83%86%E3%83%A0%E8%AA%BF%E6%9F%BB%22) で見られます。
+ほかの 27 件（#61〜#78、#80〜#88）はクローズ済みです。一覧は [GitHub の Issue 検索](https://github.com/tus-radio1/musenken-finance-app/issues?q=is%3Aissue+%222026-12-03+%E3%81%AE%E3%82%B7%E3%82%B9%E3%83%86%E3%83%A0%E8%AA%BF%E6%9F%BB%22) で見られます。
 
 ### 2026-10-25 時点の要約（当時の記録）
 
@@ -102,7 +100,7 @@ S1〜S3 では service-role クライアントを使っていたため、RLS で
 1. ~~意味を持つ色トークン（success・warning・info）、Badge のバリアント、ステータス表記の一元化。~~ **対応済み**：色トークンは `app/globals.css`、ステータス表記は `lib/status-display.ts` に集約。
 2. ~~`PageShell`・`PageHeader`、`(authenticated)/loading.tsx`、`AccessDenied`・`ErrorState`・`EmptyState` を作り、年度セレクタを統合する。~~ **対応済み**：`components/layout/page-shell.tsx`、`components/feedback/`、`app/(authenticated)/loading.tsx`。
 3. ~~既存画面への適用：`confirm()` を ConfirmDialog に置き換える、アクセシビリティを修正する（ラベルの紐づけ、アイコンボタンの名前、コントラスト）、色の直接指定を置き換える。~~ **対応済み（2026-10-24）**：フォームダイアログを `sm:max-w-4xl`、確認ダイアログを `sm:max-w-md` に統一。領収書・書類を添付するフォームは PC（1024px 以上）で「左に入力欄、右に書類」の 2 ペインにし、1366×768 でもスクロールせずに収まるようにした。送信ボタンは共通のフッターで右寄せにし、ConfirmDialog、ラベル関連付け、アイコン名と装飾アイコンの扱い、意味色トークンへの置き換えを反映した。
-4. 任意：表とカードを切り替える共通ラッパー、サイドバーの共通化、日本語フォント。→ [#80](https://github.com/tus-radio1/musenken-finance-app/issues/80) で対応予定。
+4. ~~任意：表とカードを切り替える共通ラッパー、サイドバーの共通化、日本語フォント。~~ **対応済み（2026-12-15、[#80](https://github.com/tus-radio1/musenken-finance-app/issues/80)）**：一覧 5 画面の表とカードの切替を `components/layout/responsive-list.tsx` の `ResponsiveList` に集約し、ナビ項目を `lib/navigation.ts` の 1 か所で定義した（サイドバー・ドロワー・ボトムナビの 3 つがここから作る）。和文は `next/font` の `Noto Sans JP` で表示する。ブレークポイントの方針は [ui-design.md](ui-design.md#実施状況2026-12-15段階-4) にある。
 
 ダイアログ幅のルールは `components/layout/page-shell.tsx` の `DIALOG_WIDTH_CLASS` に集約する。`confirm` は `sm:max-w-md`、`form` は `sm:max-w-4xl`。一覧テーブルを収めるダイアログができた場合のみ `wide` の追加を検討する。
 

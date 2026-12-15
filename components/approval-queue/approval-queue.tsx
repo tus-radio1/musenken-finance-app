@@ -16,6 +16,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, RefreshCw } from "lucide-react";
 import { ApprovalActions } from "@/components/approval-actions";
 import { StatusBadge } from "@/components/status-badge";
 import { EmptyState } from "@/components/feedback/empty-state";
+import { ResponsiveList } from "@/components/layout/responsive-list";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import {
@@ -206,63 +207,62 @@ export function ApprovalQueue({
             <EmptyState message="承認待ちの申請はありません" className="py-2 text-left text-xs" />
           )}
           {rows.length > 0 && (
-            <>
-              {/* モバイル表示 */}
-              <div className="space-y-3 xl:hidden">
-                <div className="flex items-center gap-2">
-                  <Select
-                    value={sort.key}
-                    onValueChange={(value) =>
-                      setSort((current) => ({ ...current, key: value as QueueSortKey }))
-                    }
-                  >
-                    <SelectTrigger className="w-36" aria-label="並び替え">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {SORT_KEYS.map((key) => (
-                        <SelectItem key={key} value={key}>
-                          {SORT_LABELS[key]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() =>
-                      setSort((current) => ({
-                        ...current,
-                        dir: current.dir === "asc" ? "desc" : "asc",
-                      }))
-                    }
-                  >
-                    {sort.dir === "asc" ? "昇順" : "降順"}
-                  </Button>
-                </div>
-                {sorted.map((row) => (
-                  <div key={row.id} className="space-y-2 rounded-lg border p-3 text-sm">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="truncate font-medium">{row.description}</div>
-                        <div className="text-xs text-muted-foreground">
-                          <GroupLink row={row} /> ・ {row.creatorName}
-                          {showYear && ` ・ ${row.fiscalYear}年度`}
-                        </div>
-                        <div className="text-xs text-muted-foreground">
-                          日付 {formatStoredDate(row.date)} ・ 申請日 {formatStoredDate(row.createdAt)}
-                        </div>
-                      </div>
-                      <div className="shrink-0 font-semibold">{formatCurrency(row.amount)}</div>
-                    </div>
-                    {renderAction(row)}
+            <ResponsiveList
+              cards={
+                <>
+                  <div className="flex items-center gap-2">
+                    <Select
+                      value={sort.key}
+                      onValueChange={(value) =>
+                        setSort((current) => ({ ...current, key: value as QueueSortKey }))
+                      }
+                    >
+                      <SelectTrigger className="w-36" aria-label="並び替え">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {SORT_KEYS.map((key) => (
+                          <SelectItem key={key} value={key}>
+                            {SORT_LABELS[key]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        setSort((current) => ({
+                          ...current,
+                          dir: current.dir === "asc" ? "desc" : "asc",
+                        }))
+                      }
+                    >
+                      {sort.dir === "asc" ? "昇順" : "降順"}
+                    </Button>
                   </div>
-                ))}
-              </div>
-
-              {/* デスクトップ表示 */}
-              <div className="hidden xl:block">
+                  {sorted.map((row) => (
+                    <div key={row.id} className="space-y-2 rounded-lg border p-3 text-sm">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="truncate font-medium">{row.description}</div>
+                          <div className="text-xs text-muted-foreground">
+                            <GroupLink row={row} /> ・ {row.creatorName}
+                            {showYear && ` ・ ${row.fiscalYear}年度`}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            日付 {formatStoredDate(row.date)} ・ 申請日 {formatStoredDate(row.createdAt)}
+                          </div>
+                        </div>
+                        <div className="shrink-0 font-semibold">{formatCurrency(row.amount)}</div>
+                      </div>
+                      {renderAction(row)}
+                    </div>
+                  ))}
+                </>
+              }
+              table={
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -293,8 +293,8 @@ export function ApprovalQueue({
                     ))}
                   </TableBody>
                 </Table>
-              </div>
-            </>
+              }
+            />
           )}
           {overflow > 0 && (
             <p className="text-xs text-muted-foreground">
