@@ -25,11 +25,14 @@ let itemStatus: string;
 let storedReceipt: string | null;
 let storedEvidence: string | null;
 let failUpdate: boolean;
+// A DB guard error that every write of the scenario fails with (null = none).
+let writeError: { code: string; message: string } | null;
 const events: string[] = [];
 
 function resolveQuery(call: QueryCall): QueryResult {
   if (call.table === "fiscal_years") return { data: { year: 2026 } };
   if (call.table === "update_own_subsidy_item" && call.op === "rpc") {
+    if (writeError) return { data: null, error: writeError };
     if (failUpdate) return { data: null, error: { code: "23503", message: "update failed" } };
     const patch = (call.payload as { p_patch: Record<string, unknown> }).p_patch;
     events.push("update");
@@ -57,11 +60,15 @@ function resolveQuery(call: QueryCall): QueryResult {
     };
   }
   if (call.op === "update") {
+    if (writeError) return { error: writeError };
     if (failUpdate) return { error: { message: "update failed" } };
     events.push("update");
     return { data: [{ id: ITEM_ID }] };
   }
-  if (call.op === "insert") events.push("insert");
+  if (call.op === "insert") {
+    if (writeError) return { error: writeError };
+    events.push("insert");
+  }
   return { error: null };
 }
 
@@ -150,6 +157,7 @@ beforeEach(() => {
   storedReceipt = null;
   storedEvidence = OWN_OLD_PATH;
   failUpdate = false;
+  writeError = null;
   userDb = createSupabaseMock(resolveQuery);
   adminDb = createSupabaseMock(resolveQuery);
 });
@@ -175,6 +183,16 @@ describe("createSubsidyItem evidence_url ownership", () => {
 
     expect(result).toEqual({ success: true });
     expect(events).toContain("insert");
+  });
+});
+
+describe("createSubsidyItem receipt guard errors", () => {
+  it("shows the Japanese message when the DB refuses the evidence path", async () => {
+    writeError = { code: "42501", message: "receipt_not_owned" };
+
+    const result = await createSubsidyItem({ ...NEW_ITEM, evidence_url: OWN_NEW_PATH });
+
+    expect(result).toEqual({ error: "自分でアップロードした書類だけ添付できます" });
   });
 });
 
@@ -236,6 +254,15 @@ describe("updateMySubsidyItem receipt / evidence paths", () => {
     expect(removeReplacedReceipt).not.toHaveBeenCalled();
   });
 
+  it("shows the Japanese message when the DB refuses the new evidence path", async () => {
+    writeError = { code: "23514", message: "receipt_object_invalid" };
+
+    const result = await updateMySubsidyItem(ITEM_ID, { evidence_url: OWN_NEW_PATH });
+
+    expect(result).toEqual({ error: "書類の形式またはサイズが正しくありません" });
+    expect(removeReplacedReceipt).not.toHaveBeenCalled();
+  });
+
   it("does not clean up when the update fails", async () => {
     failUpdate = true;
 
@@ -291,6 +318,16 @@ describe("updateSubsidyItem receipt / evidence paths", () => {
 
     expect(result).toEqual({ success: true });
     expect(updatePayload(userDb)?.receipt_url).toBeNull();
+    expect(removeReplacedReceipt).not.toHaveBeenCalled();
+  });
+
+  it("shows the Japanese message when the DB refuses the new receipt path", async () => {
+    storedReceipt = OWN_OLD_PATH;
+    writeError = { code: "23514", message: "receipt_object_missing" };
+
+    const result = await updateSubsidyItem(ITEM_ID, { receipt_url: OWN_NEW_PATH });
+
+    expect(result).toEqual({ error: "添付する書類が見つかりません。もう一度アップロードしてください" });
     expect(removeReplacedReceipt).not.toHaveBeenCalled();
   });
 

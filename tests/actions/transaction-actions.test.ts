@@ -594,6 +594,15 @@ describe("updateTransaction", () => {
     expect(txWrites("update")).toHaveLength(1);
   });
 
+  it("shows the Japanese receipt message when the DB refuses an unverified receipt on update", async () => {
+    transactionUpdateError = "receipt_upload_unverified";
+    transactionUpdateErrorCode = "23514";
+
+    const result = await updateTransaction(TX_ID, formValues());
+
+    expect(result).toEqual({ error: "書類のアップロードが完了していません。もう一度アップロードしてください" });
+  });
+
   it("keeps the fixed legacy accounting ID as submitted when system_config differs", async () => {
     const dbAccountingId = "99999999-9999-4999-8999-999999999999";
     const legacyFixedId = "00000000-0000-4000-8000-000000000000";
@@ -1157,6 +1166,18 @@ describe("createTransaction", () => {
 
     expect(result).toHaveProperty("error");
     expect(txWrites("insert")).toHaveLength(0);
+  });
+
+  it("shows the Japanese receipt message when the DB refuses the attached receipt", async () => {
+    userDb = createSupabaseMock((call) =>
+      call.table === "transactions" && call.op === "insert"
+        ? { error: { message: "receipt_object_missing", code: "23514" } }
+        : resolveQuery(call),
+    );
+
+    const result = await createTransaction(formValues(), `${ACTOR_ID}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.pdf`, TX_ID);
+
+    expect(result).toEqual({ error: "添付する書類が見つかりません。もう一度アップロードしてください" });
   });
 
   it("lets a member file into their own group and open groups", async () => {

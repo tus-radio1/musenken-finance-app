@@ -24,6 +24,7 @@ import {
   isReceiptPathOwnedBy,
 } from "@/lib/receipt-upload";
 import { removeReplacedReceipt } from "@/lib/receipt-storage";
+import { receiptAttachmentErrorMessage } from "@/lib/receipt-attachment-errors";
 import { discardReceiptUpload } from "@/app/actions";
 import { getStatusDisplay } from "@/lib/status-display";
 import {
@@ -118,6 +119,8 @@ async function persistSubsidyItem(
   });
 
   if (error) {
+    const receiptMessage = receiptAttachmentErrorMessage(error);
+    if (receiptMessage) return { error: receiptMessage };
     reportError(error, "Subsidy insert error");
     return { error: "支援金申請の登録に失敗しました" };
   }
@@ -246,6 +249,8 @@ export async function updateMySubsidyItem(
     }
     const guardMessage = getSubsidyItemGuardMessage(updateError);
     if (guardMessage) return { error: guardMessage };
+    const receiptMessage = receiptAttachmentErrorMessage(updateError);
+    if (receiptMessage) return { error: receiptMessage };
     if (updateError.code === "42501") {
       return {
         error: updateError.message.includes("owner")

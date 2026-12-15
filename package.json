@@ -17,6 +17,7 @@
     "test:coverage": "vitest run --coverage",
     "e2e": "playwright test",
     "report:orphans": "node scripts/report-orphan-receipts.mjs",
+    "cleanup:receipts": "node scripts/cleanup-receipt-uploads.mjs",
     "e2e:install": "playwright install chromium"
   },
   "dependencies": {
