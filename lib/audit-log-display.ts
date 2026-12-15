@@ -3,6 +3,7 @@ import type { Json } from "@/lib/database.types";
 import { formatCurrency } from "@/lib/format";
 import { JPY_DENOMINATIONS, jpyTotal, type JpyQuantities } from "@/lib/cash-count";
 import { getStatusDisplay } from "@/lib/status-display";
+import { financialAccountTypeLabel } from "@/lib/financial-accounts";
 
 export const AUDIT_PAGE_SIZE = 50;
 export const AUDIT_TABLE_LABELS = {
@@ -124,6 +125,51 @@ export function auditApprovalChanges(oldData: Json, newData: Json): AuditFieldCh
 export function auditValueText(value: Json | undefined): string {
   if (value === undefined) return "（なし）";
   return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/** Japanese names of the wallet (financial_accounts) columns shown in the change details. */
+const FINANCIAL_ACCOUNT_FIELD_LABELS: Record<string, string> = {
+  name: "名前",
+  type: "種別",
+  is_active: "状態",
+  display_order: "並び順",
+};
+
+/** Label of a changed field in the change details; tables without a label map show the column name. */
+export function auditFieldLabel(table: string, key: string): string {
+  if (table === "financial_accounts" && FINANCIAL_ACCOUNT_FIELD_LABELS[key]) {
+    return `${FINANCIAL_ACCOUNT_FIELD_LABELS[key]}（${key}）`;
+  }
+  return key;
+}
+
+/** Value of a changed field in the change details; wallet state and type are shown in Japanese. */
+export function auditFieldValueText(table: string, key: string, value: Json | undefined): string {
+  if (table === "financial_accounts") {
+    if (key === "is_active" && typeof value === "boolean") return value ? "有効" : "停止中";
+    if (key === "type" && typeof value === "string") return financialAccountTypeLabel(value);
+  }
+  return auditValueText(value);
+}
+
+/** Summary of a wallet change: name, type, and what an update did (rename, stop, resume). */
+function financialAccountSummary(oldData: Json, newData: Json, recordId: string): string {
+  const before = asRecord(oldData);
+  const after = asRecord(newData);
+  const data = { ...before, ...after };
+  const name = typeof data.name === "string" && data.name ? data.name : recordId;
+  const type = typeof data.type === "string" ? financialAccountTypeLabel(data.type) : undefined;
+  const changes: string[] = [];
+  if (oldData && newData) {
+    if (typeof before.name === "string" && before.name !== after.name) {
+      changes.push(`名前の変更: ${before.name} → ${auditValueText(after.name)}`);
+    }
+    if (typeof before.is_active === "boolean" && typeof after.is_active === "boolean"
+      && before.is_active !== after.is_active) {
+      changes.push(after.is_active ? "再開" : "停止");
+    }
+  }
+  return [name, type, ...changes].filter((part) => part !== undefined).join(" / ");
 }
 
 /** PR6 linked status metadata: filing record and partial acknowledgement. */
@@ -250,6 +296,7 @@ export function auditRecordSummary(table: string, oldData: Json, newData: Json, 
     return [data.date, data.description, typeof data.amount === "number" ? formatCurrency(data.amount) : undefined]
       .filter((value) => value !== undefined && value !== null && value !== "").join(" / ") || recordId;
   }
+  if (table === "financial_accounts") return financialAccountSummary(oldData, newData, recordId);
   if (table === "cash_counts") {
     const yen = Object.fromEntries(JPY_DENOMINATIONS.map((d) => [d.key, Number(data[d.key]) || 0])) as JpyQuantities;
     return [typeof data.counted_on === "string" ? data.counted_on : undefined, `日本円 ${formatCurrency(jpyTotal(yen))}`]

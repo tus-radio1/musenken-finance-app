@@ -6,7 +6,7 @@ import {
   AUDIT_ACTION_LABELS, AUDIT_APPROVAL_FIELD_LABELS, AUDIT_BREAK_GLASS_MARKER, AUDIT_FLAG_LABELS,
   AUDIT_PAGE_SIZE, AUDIT_TABLE_LABELS,
   auditActorDisplay, auditApprovalChanges, auditChangedFields, auditDateBounds, auditLogParamsSchema,
-  auditPageHref, auditRecordSummary, auditValueText, formatAuditTimestamp,
+  auditFieldLabel, auditFieldValueText, auditPageHref, auditRecordSummary, auditValueText, formatAuditTimestamp,
   isBreakGlassAuditLog, isLegacyIntentAuditLog,
 } from "@/lib/audit-log-display";
 import { getStatusDisplay } from "@/lib/status-display";
@@ -149,9 +149,9 @@ export default async function AuditLogsPage({ searchParams }: Props) {
               {changes.length === 0 ? <p className="mt-2">変更された項目はありません</p> : (
                 <dl className="mt-2 space-y-2">
                   {changes.map((change) => <div key={change.key} className="rounded bg-muted p-2">
-                    <dt className="font-medium break-all">{change.key}</dt>
+                    <dt className="font-medium break-all">{auditFieldLabel(log.table_name, change.key)}</dt>
                     <dd className="mt-1 whitespace-pre-wrap break-all">
-                      <span>{auditValueText(change.before)}</span>{" → "}<span>{auditValueText(change.after)}</span>
+                      <span>{auditFieldValueText(log.table_name, change.key, change.before)}</span>{" → "}<span>{auditFieldValueText(log.table_name, change.key, change.after)}</span>
                     </dd>
                   </div>)}
                 </dl>
