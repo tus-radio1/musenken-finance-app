@@ -68,7 +68,7 @@ staging Supabase の Auth 設定で Vercel preview 用の Site URL と Redirect 
     -H "apikey: $NEXT_PUBLIC_SUPABASE_ANON_KEY" | jq .disable_signup
   ```
 
-- `supabase/config.toml` の `[auth] enable_signup = false` はローカル環境用の設定です。デプロイワークフローは `config push` をしないため、リモートの設定は Dashboard で管理します。`[auth.email] enable_signup` は Email プロバイダの有効・無効を表すので `true` のままにします。
+- `supabase/config.toml` の `[auth] enable_signup = false` はローカル環境用の設定です。デプロイワークフローは `config push` をしないため、リモートの設定は Dashboard で管理します。`[auth.email] enabled` は Email プロバイダの有効・無効を表すので `true` のままにします（CLI 3.x で非推奨になった `[auth.email] enable_signup` を #276 で置き換えました）。
 
 ## 年度更新 cron の確認
 

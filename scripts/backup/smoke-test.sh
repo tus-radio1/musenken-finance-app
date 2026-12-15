@@ -146,10 +146,10 @@ done
 EXPECTED_COUNT=$((FIXTURE_COUNT + 1 + PAGED_PREFIX_COUNT))
 
 # The expected counts below assume an empty bucket, which is the case after
-# `supabase db reset --local` (the CI job does that first).
+# `supabase db reset` (the CI job does that first).
 run_quiet_to "list local receipts bucket" "$WORK/preexisting.txt" rclone lsf -R --files-only "SUPA:$BACKUP_S3_BUCKET"
 if [ -s "$WORK/preexisting.txt" ]; then
-  backup_fail "the local receipts bucket is not empty; run 'supabase db reset --local' first"
+  backup_fail "the local receipts bucket is not empty; run 'supabase db reset' first"
 fi
 run_quiet "upload fixtures to local receipts bucket" rclone copy "$FIXTURES" "SUPA:$BACKUP_S3_BUCKET"
 

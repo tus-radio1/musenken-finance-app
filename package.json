@@ -13,7 +13,7 @@
     "db:stop": "supabase stop",
     "db:reset": "supabase db reset",
     "db:status": "supabase status",
-    "db:types": "supabase gen types typescript --local > lib/database.types.ts",
+    "db:types": "supabase gen types typescript > lib/database.types.ts",
     "test:coverage": "vitest run --coverage",
     "e2e": "playwright test",
     "report:orphans": "node scripts/report-orphan-receipts.mjs",

@@ -19,7 +19,7 @@ PR で変わるもの:
 
 プローブを入れる理由: `deploy-db` はマイグレーションが変わったときしか動きません。マイグレーションの無い PR だけでは、v3 の `db push --remote` が staging でも本番でも実行されず、次に本物のマイグレーションが来た時に初めて試されることになります。プローブがあれば、staging（`develop` へのマージ）と本番（`main` へのリリース）の両方で、CI と同じ経路を確かめられます。
 
-この PR では対象外にしたもの（v3 では警告が出るだけで、v4 で削除されます）: `--local`、`--db-url`、`enable_signup`。v2 と v3 のどちらでも同じコマンドで動くので、ロールバックを難しくしないよう別 Issue（v4 対応）に回します。
+この PR では対象外にしたもの（v3 では警告が出るだけで、v4 で削除されます）: `--local`、`--db-url`、`enable_signup`。v2 と v3 のどちらでも同じコマンドで動くので、ロールバックを難しくしないよう別 Issue（v4 対応）に回します。その後 #276 で置き換えました（ロールバック時の注意は 6 を参照）。
 
 ## 2. 事前確認
 
@@ -141,16 +141,18 @@ npm run db:start
 npm run db:reset
 ```
 
-期待する結果: 起動時に `[inbucket]` のエラーは出ません。`enable_signup` の非推奨の警告（`auth.email.enable_signup is deprecated ...`）は出ます。v4 対応までの間は問題ありません。
+期待する結果: 起動時に `[inbucket]` のエラーは出ません。`enable_signup` の非推奨の警告（`auth.email.enable_signup is deprecated ...`）は出ます。v4 対応までの間は問題ありません。#276 で `enabled` に置き換えた後は、この警告も出ません。
 
 ### 5.3 Issue のクローズ
 
 - [ ] リリース PR の本文の `Closes #111` により、`main` へのマージで #111 が自動的に閉じることを確認する（閉じていなければ手動で閉じる）
-- [ ] v4 対応の別 Issue を作る（`--local` の削除、`--db-url` を `--remote=<url>` へ、`enable_signup` を `enabled` へ）
+- [ ] v4 対応の別 Issue を作る（`--local` の削除、`--db-url` を `--remote=<url>` へ、`enable_signup` を `enabled` へ）→ #276
 
 ## 6. ロールバック
 
 バージョンだけを戻す方法は使えません。v2 の `db push` には `--remote` が無く、`deploy-db` が失敗するためです。PR 全体を `git revert` します。
+
+#276 が入った後に戻す場合は、先に #276 の PR も revert します。#276 で入れた `db dump --remote=<url>`（`scripts/backup/dump-db.sh`）は v2 にありません。
 
 - [ ] 新しいブランチで、PR のマージコミットを revert する（`develop` の場合は `develop` 向け、`main` に出た後なら `develop` → `main` の順に PR を出す）
 
@@ -181,7 +183,7 @@ git checkout origin/develop -- supabase/migrations/20261221100000_issue111_cli_v
 | B3. `db push` が「local stack」を対象にしたというログ | `--remote` が付いていない | `ci.yml` の該当行を直す。本番の `deploy-db` に進む前に必ず直す（staging で気づける） |
 | B4. `db push` がプローブ以外のマイグレーションを適用しようとする | 環境の履歴とファイルが食い違っている | 適用する前に止める。`list_migrations` で環境の履歴と、`supabase/migrations/` の一覧を比べる |
 | B5. `deploy-db` が `deploy-tip-check` で失敗 | 承認を待つ間にブランチが進んだ | `ci.yml` の説明のとおり、先頭の実行の `deploy-db` を再実行する |
-| C1. 手動の `backup.yml` が `supabase db dump` で失敗（接続・証明書） | v3 の CA 固定とセッションプーラーの組み合わせ | ログの `Target:` の行（ホストとポートだけが出て、パスワードは出ない）を確認する。直らなければ、`backup.yml` の `version` だけを `2.120.0` に戻す PR を急いで出す（`dump-db.sh` は `--db-url` のままなので、v2 でもそのまま動く） |
+| C1. 手動の `backup.yml` が `supabase db dump` で失敗（接続・証明書） | v3 の CA 固定とセッションプーラーの組み合わせ | ログの `Target:` の行（ホストとポートだけが出て、パスワードは出ない）を確認する。直らなければ、`backup.yml` の `version` だけを `2.120.0` に戻す PR を急いで出す。#276 以降の `dump-db.sh` は v2 に無い `--remote=<url>` を使うので、同じ PR で該当行を `--db-url "$DB_URL"` に戻す |
 | C2. 手動の `backup.yml` が `check-dump.sh` で失敗 | v3 のダンプの形が変わった | `scripts/backup/check-dump.sh` の期待値を、v3 の出力に合わせて見直す。ロールのダンプで `GRANT SET ON PARAMETER "log_min_messages" ...` が無くなるのは想定内（復元には影響しない） |
 | D1. ローカルで `supabase db push` がローカルに適用された | v3 では `--remote` が無いとローカルが対象 | 想定どおりの動き。ホスト側に適用したいときだけ `--remote` を付ける |
 
