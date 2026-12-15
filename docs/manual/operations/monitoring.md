@@ -1,6 +1,6 @@
 # 監視の手順
 
-定期処理（バックアップ、年度切替）が止まったことは Healthchecks.io で、アプリのエラーは Sentry で検知する。通知はどちらも部の Gmail に届く。バックアップ自体の方針は [backup-restore.md](backup-restore.md) にある。
+定期処理（バックアップ、年度切替、領収書の日次清掃）が止まったことは Healthchecks.io で、アプリのエラーは Sentry で検知する。通知はどちらも部の Gmail に届く。バックアップ自体の方針は [backup-restore.md](backup-restore.md) にある。
 
 `（PR で導入予定）` と付いた項目は、まだ存在しない。導入状況は [README.md](README.md) を参照する。
 
@@ -14,8 +14,9 @@ Healthchecks は、期限までに成功の ping が届かないと「down」に
 | --- | --- | --- | --- | --- |
 | `backup-weekly` | `17 3 * * 1` | `Asia/Tokyo` | 1 日 | GitHub Actions の週次バックアップ（`.github/workflows/backup.yml`）。URL は GitHub の secret `HEALTHCHECKS_BACKUP_PING_URL` |
 | `fiscal-year-daily` | `0 0 * * *` | `Asia/Tokyo` | 2 時間 | Supabase 本番の pg_cron による年度切替。URL は本番 Vault の secret `healthchecks_fiscal_year_ping_url` |
+| `receipt-cleanup-daily` | `41 3 * * *` | `Asia/Tokyo` | 12 時間 | GitHub Actions の領収書の日次清掃（`.github/workflows/receipt-cleanup.yml`）。URL は GitHub の `receipt-cleanup` Environment の secret `HEALTHCHECKS_RECEIPT_CLEANUP_PING_URL`。未導入の間は作らない |
 
-Cron 形式のチェックに時間帯を指定できるかは、画面で確認する（要確認。S5 の作成時に確認する）。指定できない場合は、UTC の cron に直す（`backup-weekly` は `17 18 * * 0`、`fiscal-year-daily` は `0 15 * * *`）。
+Cron 形式のチェックに時間帯を指定できるかは、画面で確認する（要確認。S5 の作成時に確認する）。指定できない場合は、UTC の cron に直す（`backup-weekly` は `17 18 * * 0`、`fiscal-year-daily` は `0 15 * * *`、`receipt-cleanup-daily` は `41 18 * * *`）。
 
 ### 新しいチェックは、最初の ping が届くまで通知しない
 
@@ -241,3 +242,74 @@ Vercel の `NEXT_PUBLIC_SENTRY_DSN` を削除し、再デプロイする。再�
 ### 止めるとき
 
 Vercel の Speed Insights のタブで無効にする。コードはそのままでよい（スクリプトが返らなくなるだけで、画面の動きは変わらない）。
+
+## 6. `receipt-cleanup-daily`
+
+領収書の日次清掃（Issue #183）を見張る。清掃は、アップロード用の URL を発行してから 24 時間たっても取引・支援金に添付されなかったファイルを、本番の Storage から削除する。対象は、#183 以降に発行され、アップロード記録（`receipt_upload_intents`）のあるファイルだけである。既存の孤立ファイル 58 件と、取引・支援金・提出履歴・削除履歴のどれかが参照しているファイルは、削除されない。
+
+### 仕組み
+
+| 項目 | 内容 |
+| --- | --- |
+| ワークフロー | `.github/workflows/receipt-cleanup.yml`。毎日 03:41（JST）、GitHub Actions の cron `41 18 * * *`（UTC）。`main` だけで動く。`workflow_dispatch`（Run workflow）で手動実行もできる |
+| 実行内容 | `scripts/cleanup-receipt-uploads.mjs`（`npm run cleanup:receipts`）。候補の取得 → 1 件ごとに DB のロック下で参照を再確認 → Storage の API で削除 → 記録に `deleted_at` を付ける。SQL でファイルを消すことはしない |
+| Environment | `receipt-cleanup`（`main` ブランチだけに制限する。`staging` と `production` は DB のデプロイ専用なので使わない） |
+| secret | `SUPABASE_SERVICE_ROLE_KEY`（本番の service-role キー）、任意で `HEALTHCHECKS_RECEIPT_CLEANUP_PING_URL`。どちらも `receipt-cleanup` Environment に置く。値は Git・Issue・チャットに書かない |
+| 変数 | `SUPABASE_URL`（本番プロジェクトの URL。秘密ではない）、`RECEIPT_CLEANUP_APPLY`（`true` のときだけ、定期実行が実際に削除する） |
+| ログに出るもの | 件数だけ。ファイルのパスや利用者の ID は出さない設計である。出ていたら設計の不具合なので、すぐシステム担当に伝える |
+| 上限 | 1 回の実行で最大 5,000 件（500 件 × 10 回）。超えた分は翌日に回る |
+
+service-role キーは `receipt-cleanup` Environment の、この 1 ジョブだけが使う。バックアップ用の secret とは別に管理する。キーを入れ替えたときは、この secret も更新する。
+
+### 導入の手順（dry-run から始める）
+
+導入は、次の順に進める。途中で数字が想定と違えば、先へ進まずシステム担当に相談する。
+
+1. 前提を確かめる。Issue #183 のマイグレーション（`20261224100000`）が本番に反映されていて、アプリ側（アップロード記録の書き込み）も本番に出ている。アプリ側が出る前は記録が 0 件なので、清掃の対象も 0 件になる。
+2. GitHub の Settings → Environments で `receipt-cleanup` を作り、デプロイできるブランチを `main` だけにする。
+3. 上の表の secret と変数 `SUPABASE_URL` を設定する。`RECEIPT_CLEANUP_APPLY` は、まだ作らない。
+4. Healthchecks にチェック `receipt-cleanup-daily` を作る（周期と猶予は 1 節の表）。ping URL を secret に入れ、1 節の手順で手動に 1 回 ping して有効にする。
+5. Actions タブ → Receipt cleanup → Run workflow で、`apply` を **外したまま**（dry-run）手動実行する。ログに `receipt-cleanup mode=dry-run …` の 1 行が出て、成功する。`candidates` は、記録があり 24 時間以上たった未添付の件数で、`verified`（完了確認済み）と `never_verified`（完了確認がない。放置されたアップロード）の内訳が付く。
+6. 数日、定期実行（dry-run）を続け、`candidates` の数が想定の範囲にあることを確認する。必要なら、承認を受けたうえで `npm run report:orphans` を本番に対して実行し、`intent_state=` の件数と見比べる（本番への実行は [features.md](../project-status/features.md#読み取り専用の孤立ファイルレポート) のとおり事前承認が必要）。
+7. `apply` を **入れて** 1 回だけ手動実行する。ログに `receipt-cleanup mode=apply … deleted=<件数> retained=0 failed=0` が出て、成功する。`retained` は、候補を取得したあとに参照されたため残したファイルの件数で、0 でなくても異常ではない。
+8. 問題がなければ、変数 `RECEIPT_CLEANUP_APPLY` を `true` にする。翌日から、定期実行が実際に削除する。
+
+止めるときは、変数 `RECEIPT_CLEANUP_APPLY` を削除する（または `true` 以外にする）。ワークフローを変更する必要はない。定期実行は dry-run に戻る。
+
+### 何が起きると down になるか
+
+- 03:41（JST）から 12 時間以内に、成功の ping が届かなかった
+- ワークフローが実行されなかった（無効になっている、GitHub が実行を落とした）
+- ジョブが失敗し、`/fail` が送られた（すぐに down になる）
+
+dry-run でも、実行が成功すれば ping は届く。削除が有効になっているかは、Healthchecks では分からない。ログの `mode=` で見る。
+
+### 通知が来たときの最初の対応
+
+1. Actions タブで、Receipt cleanup の直近の実行を開く。
+2. 実行が見つからない、または無効になっている場合は、下の「60 日で定期実行が止まったとき」へ進む。
+3. 失敗していた場合は、ログの `receipt-cleanup …` の行と、その下のエラー行を見る。エラー行には、エラーコードと、利用者の ID・パスを伏せたメッセージが出る。
+4. 原因が一時的なもの（Storage や DB の一時的な障害）に見えるときは、Run workflow で手動実行する（`apply` は、定期実行が削除を有効にしているときだけ入れる）。失敗したファイルは記録を残してあり、翌日の実行でも再試行される。
+
+よくある原因:
+
+| 原因 | 見分け方 | 対応 |
+| --- | --- | --- |
+| service-role キーの入れ替え・失効 | `list_receipt_cleanup_candidates failed` に `401` や認証のエラー | `receipt-cleanup` Environment の secret `SUPABASE_SERVICE_ROLE_KEY` を更新する |
+| 本番プロジェクトの一時停止 | `fiscal-year-daily` や `backup-weekly` も down になる。接続できない旨のエラー（`fetch failed` など） | 本番プロジェクトを再開する（[backup-restore.md](backup-restore.md) の「一時停止からの再開」） |
+| マイグレーション未反映 | `list_receipt_cleanup_candidates failed` に `PGRST202` や `42883`（関数が存在しない） | #183 のマイグレーションが本番に反映されているかを確認する。反映されるまで、導入の手順の 1 に戻す |
+| 空の secret・変数 | `SUPABASE_URL (variable) or SUPABASE_SERVICE_ROLE_KEY (secret) is empty or missing` | `receipt-cleanup` Environment に設定する |
+| Storage の削除の失敗 | `storage remove failed`。`failed=` が 1 以上 | 一時的な障害なら翌日に自動で再試行される。数日続くときは、システム担当が Supabase の Storage の状態を確認する |
+| 1 回の上限に達した | ログの `capped=true`（失敗ではない） | 翌日以降に残りが処理される。何日も続くときは、アップロードが異常に増えていないかをシステム担当が確認する |
+
+### 60 日で定期実行が止まったとき
+
+2 節と同じ仕組みで、60 日間リポジトリに動きがないと、GitHub が定期実行を自動で無効にする。無効になると何も実行されず、気付けるのはこのチェックの down だけである。
+
+1. Actions タブ → Receipt cleanup → 無効になっていれば、Enable workflow を押す。
+2. Run workflow で、`main` に対して手動実行する。
+3. 成功したことと、Healthchecks のチェックが up に戻ったことを確認する。
+
+### 削除したファイルは戻せるか
+
+削除したファイルは、Supabase の Storage からは戻せない。ただし、対象は一度も添付されなかったファイルだけである。添付済みのファイルは削除されない。B2 の複製は「追加のみ」なので、削除の前に週次バックアップが動いていれば、そのファイルは B2 に残る（[backup-restore.md](backup-restore.md)）。発行から 24 時間で削除するため、B2 に入らないものもある。削除されたファイルは再び添付できない（削除の記録が残り、DB のトリガーが拒否する）。同じ領収書は、アップロードし直す。

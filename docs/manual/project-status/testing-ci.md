@@ -39,6 +39,7 @@
 
 - 領収書アップロード以外の Server Action（`app/actions.ts`、`app/login/actions.ts`、`app/(authenticated)/*/actions.ts`）は、認可チェック、DB 書き込み、`revalidatePath` を含むテストが不足しています。
 - 領収書アップロードは `tests/actions/receipt-upload-actions.test.ts` と `tests/lib/receipt-upload-controller.test.ts` で署名 URL 発行・完了確認・ブラウザ直接転送を検証し、`e2e/receipt-direct-upload.spec.ts` で 10 MiB PDF の添付を検証します。
+- 領収書の自動削除（Issue #183）は `tests/lib/receipt-cleanup.test.ts` で、偽のクライアントを使って検証します。dry-run が何も変更せずパスを出力しないこと、削除の順序（claim → Storage 削除 → `deleted_at`）、claim が拒否されたパスは残すこと、Storage 削除の失敗は失敗扱いで記録を残すこと、一覧取得のエラーで失敗すること、短いバッチと上限での停止、`verified_at` が null の場合を確認します。孤立ファイルレポートの分類（提出履歴を参照に数える、削除対象の記録、アップロード記録の状態、存在しない参照先）は `tests/lib/receipt-orphan-report.test.ts` です。実 DB・実 Storage での通し確認は、使い捨てのローカル Supabase で手動実行しました。
 - 認証のリダイレクト（`proxy.ts`。未ログインなら `/login` へ、ログイン済みで `/login` に来たら `/` へ）。
 - `lib/rate-limit.ts`（ログインは IP ごとに 15 分で 5 回まで）、`lib/auth/context.ts`、`lib/roles/access.ts`、`lib/image.ts`、`lib/teams.ts`、`lib/profiles.ts`。
 - マイグレーション内の RLS ポリシー 35 件（`grep -c "CREATE POLICY\|create policy" supabase/migrations/*.sql` の合計）。
