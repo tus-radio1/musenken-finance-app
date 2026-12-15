@@ -1,12 +1,53 @@
 import { describe, expect, it } from "vitest";
 import {
   AUDIT_TABLE_LABELS, auditActorDisplay, auditApprovalChanges, auditChangedFields, auditDateBounds, auditLogParamsSchema,
-  auditPageHref, auditRecordSummary, auditValueText, formatAuditTimestamp,
+  auditFieldLabel, auditFieldValueText, auditPageHref, auditRecordSummary, auditValueText, formatAuditTimestamp,
   isBreakGlassAuditLog, isLegacyIntentAuditLog,
 } from "@/lib/audit-log-display";
 import { formatCurrency } from "@/lib/format";
 
 const actor = "11111111-1111-4111-8111-111111111111";
+
+describe("wallet audit rows", () => {
+  const wallet = { id: "w1", name: "金庫", type: "cash", is_active: true, display_order: 10 };
+
+  it("labels the table and accepts it as a filter", () => {
+    expect(AUDIT_TABLE_LABELS.financial_accounts).toBe("財布");
+    expect(auditLogParamsSchema.parse({ table: "financial_accounts" })).toEqual({ page: 1, table: "financial_accounts" });
+  });
+  it("summarises an added wallet by name and type", () => {
+    expect(auditRecordSummary("financial_accounts", null, wallet, "w1")).toBe("金庫 / 金庫");
+    expect(auditRecordSummary("financial_accounts", null, { ...wallet, name: "みずほ", type: "bank" }, "w1"))
+      .toBe("みずほ / 銀行口座");
+  });
+  it("shows a rename with the old and new name", () => {
+    expect(auditRecordSummary("financial_accounts", wallet, { ...wallet, name: "現金金庫" }, "w1"))
+      .toBe("現金金庫 / 金庫 / 名前の変更: 金庫 → 現金金庫");
+  });
+  it("shows a deactivation as 停止 and a reactivation as 再開", () => {
+    expect(auditRecordSummary("financial_accounts", wallet, { ...wallet, is_active: false }, "w1"))
+      .toBe("金庫 / 金庫 / 停止");
+    expect(auditRecordSummary("financial_accounts", { ...wallet, is_active: false }, wallet, "w1"))
+      .toBe("金庫 / 金庫 / 再開");
+  });
+  it("summarises a deleted wallet from its old data and falls back to the record id", () => {
+    expect(auditRecordSummary("financial_accounts", wallet, null, "w1")).toBe("金庫 / 金庫");
+    expect(auditRecordSummary("financial_accounts", null, null, "w1")).toBe("w1");
+  });
+  it("labels the changed columns in Japanese and shows state and type as words", () => {
+    expect(auditFieldLabel("financial_accounts", "is_active")).toBe("状態（is_active）");
+    expect(auditFieldLabel("financial_accounts", "name")).toBe("名前（name）");
+    expect(auditFieldLabel("financial_accounts", "type")).toBe("種別（type）");
+    expect(auditFieldLabel("financial_accounts", "display_order")).toBe("並び順（display_order）");
+    expect(auditFieldLabel("financial_accounts", "updated_at")).toBe("updated_at");
+    expect(auditFieldLabel("transactions", "is_active")).toBe("is_active");
+    expect(auditFieldValueText("financial_accounts", "is_active", false)).toBe("停止中");
+    expect(auditFieldValueText("financial_accounts", "is_active", true)).toBe("有効");
+    expect(auditFieldValueText("financial_accounts", "type", "bank")).toBe("銀行口座");
+    expect(auditFieldValueText("financial_accounts", "display_order", 30)).toBe("30");
+    expect(auditFieldValueText("transactions", "is_active", true)).toBe("true");
+  });
+});
 
 describe("cash count audit rows", () => {
   it("labels the table and accepts it as a filter", () => {
