@@ -63,6 +63,7 @@ import {
   type ApprovalFields,
 } from "@/lib/transaction-approval";
 import { isReceiptPathOwnedBy } from "@/lib/receipt-upload";
+import { receiptAttachmentErrorMessage } from "@/lib/receipt-attachment-errors";
 import { removeReplacedReceipt, removeUnreferencedReceipt } from "@/lib/receipt-storage";
 import { captureError, reportError } from "@/lib/report-error";
 
@@ -391,6 +392,8 @@ async function persistTransaction(
     .insert(insertData);
 
   if (insertError) {
+    const receiptMessage = receiptAttachmentErrorMessage(insertError);
+    if (receiptMessage) return { error: receiptMessage };
     reportError(insertError, "createTransaction Insert error");
     return { error: "登録に失敗しました" };
   }
@@ -877,6 +880,8 @@ export async function updateTransaction(
     await updateQuery.select("id");
 
   if (updateError) {
+    const receiptMessage = receiptAttachmentErrorMessage(updateError);
+    if (receiptMessage) return { error: receiptMessage };
     reportError(updateError, "updateTransaction Update error");
     return { error: "更新に失敗しました。しばらくしてから再試行してください。" };
   }

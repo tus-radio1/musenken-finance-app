@@ -15,6 +15,7 @@ import {
   type CorrectLinkedPurchaseAllocationInput,
 } from "@/lib/subsidy-purchase";
 import { reportError } from "@/lib/report-error";
+import { receiptAttachmentErrorMessage } from "@/lib/receipt-attachment-errors";
 
 type Operation = typeof PURCHASE_OPERATIONS[number];
 async function executePurchase<T extends { transaction_id: string }>(schema: z.ZodType<T>, input: T, operation: Operation): Promise<PurchaseActionResult> {
@@ -29,6 +30,9 @@ async function executePurchase<T extends { transaction_id: string }>(schema: z.Z
   try {
     const { data, error } = await auth.supabase.rpc(operation, args as Database["public"]["Functions"][Operation]["Args"]);
     if (error) {
+      // Receipt guard errors share SQLSTATEs with other purchase errors (23514 reads as an invariant failure): map them first.
+      const receiptMessage = receiptAttachmentErrorMessage(error);
+      if (receiptMessage) return { error: receiptMessage };
       const key = purchaseErrorKey(error);
       if (key === "unknown") reportError(error, `purchase RPC ${operation}`);
       // Keep uploads on failure: even a transport failure may follow a commit.

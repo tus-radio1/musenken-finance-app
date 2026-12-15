@@ -83,4 +83,19 @@ test("uploads an exact-limit PDF directly to Storage and rejects limit plus one 
   expect(infoError).toBeNull();
   expect(storedFile?.size).toBe(MAX_RECEIPT_FILE_SIZE_BYTES);
   expect(storedFile?.contentType).toBe("application/pdf");
+
+  // Issuance recorded an intent and completion verified it (size, MIME and leading bytes).
+  const { data: intent, error: intentError } = await localAdmin()
+    .from("receipt_upload_intents")
+    .select("owner_id, expected_size, expected_mime, verified_at, deleted_at")
+    .eq("path", transaction!.receipt_url!)
+    .single();
+  expect(intentError).toBeNull();
+  expect(intent).toMatchObject({
+    expected_size: MAX_RECEIPT_FILE_SIZE_BYTES,
+    expected_mime: "application/pdf",
+    deleted_at: null,
+  });
+  expect(intent?.verified_at).not.toBeNull();
+  expect(transaction!.receipt_url!.startsWith(`${intent?.owner_id}/`)).toBe(true);
 });

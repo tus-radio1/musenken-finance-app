@@ -27,6 +27,7 @@ import {
 } from "@/lib/roles/permissions";
 import { readLedgerTransactions, readWalletBalances } from "@/lib/ledger-data";
 import { captureError, reportError } from "@/lib/report-error";
+import { receiptAttachmentErrorMessage } from "@/lib/receipt-attachment-errors";
 
 // Raised by the transfer RPCs when no fiscal year covers the date (Issue #66).
 const TRANSFER_NO_FISCAL_YEAR_MESSAGE = "No fiscal year covers the transfer date";
@@ -200,6 +201,8 @@ export async function createTransfer(params: {
     });
     const mapped = mapTransferRpcError(rpcError, "create");
     if (mapped) return mapped;
+    const receiptMessage = receiptAttachmentErrorMessage(rpcError);
+    if (receiptMessage) return { error: receiptMessage };
     captureError(rpcError, "createTransfer RPC error");
     return { error: "資金移動の作成に失敗しました" };
   }
